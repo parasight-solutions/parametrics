@@ -229,31 +229,37 @@ Local development uses fixed ports:
 
 Set API runtime values in `apps/api/.env` and frontend build values in each frontend's `.env`. The legacy Vite app proxies `/api` to `VITE_API_BASE_URL` or `http://localhost:5050` and uses `strictPort`, so startup fails rather than silently choosing a different port when `3000` is unavailable.
 
-Run only the API:
+Install and run the API from its own directory. The development command starts the HTTP server, workers, and scheduler together:
 
 ```bash
-npm run -w @parametrics/api dev:api
-```
-
-Run only API and web locally, without workers or scheduler:
-
-```bash
-npm run dev:http
-```
-
-Run all local backend roles together:
-
-```bash
-npm run -w @parametrics/api dev
-```
-
-From the repo root, the existing convenience command starts API, workers, scheduler, and web:
-
-```bash
+cd apps/api
+npm install
 npm run dev
 ```
 
-The root `npm run dev` command starts the API, worker, scheduler, and web dev processes with the fixed local ports. Use `npm run dev:http` when debugging HTTP route or frontend behavior and you do not want worker/scheduler side effects.
+Run only the API HTTP server when worker and scheduler side effects are not wanted:
+
+```bash
+npm run dev:api
+```
+
+Install and run the legacy frontend independently:
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Install and run the new frontend independently:
+
+```bash
+cd apps/client
+npm install
+npm run dev
+```
+
+There is no root npm workspace or root development command. Each application owns its manifest, lockfile, dependencies, and runtime commands.
 
 Use the single-process API command when debugging HTTP route behavior or auth behavior so worker/scheduler side effects do not confuse the run.
 
@@ -262,19 +268,20 @@ Use the single-process API command when debugging HTTP route behavior or auth be
 Recommended API command for a process manager:
 
 ```bash
-npm run -w @parametrics/api start
+cd apps/api
+npm run start
 ```
 
 Recommended worker command for a process manager:
 
 ```bash
-npm run -w @parametrics/api start:workers
+npm run start:workers
 ```
 
 Recommended scheduler command for a process manager:
 
 ```bash
-npm run -w @parametrics/api start:scheduler
+npm run start:scheduler
 ```
 
 Run workers and scheduler as separate process-manager services using their package commands. Do not rely on one combined command for production/staging.

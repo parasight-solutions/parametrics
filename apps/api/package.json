@@ -18,6 +18,7 @@
     "backfill:google-post-urls": "node src/scripts/backfill.google-post-urls.js",
     "posts:recover": "node src/scripts/recover.google-posts.js",
     "reviews:dedupe": "node src/scripts/cleanup.duplicate-google-reviews.js",
+    "posts:requeue-due": "node src/scripts/requeue_due_posts.mjs",
 
     "migrate": "node src/scripts/migrate.js",
     "seed": "node src/scripts/seed.js",

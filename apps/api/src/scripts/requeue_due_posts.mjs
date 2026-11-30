@@ -1,6 +1,6 @@
-import "../apps/api/src/startup/env.js";
-import { col } from "../apps/api/src/lib/mongo.js";
-import { makeQueue } from "../apps/api/src/lib/queues.js";
+import "../startup/env.js";
+import { col } from "../lib/mongo.js";
+import { makeQueue } from "../lib/queues.js";
 
 const WINDOW_HOURS = Number(process.env.REQUEUE_WINDOW_HOURS || 24);
 const LIMIT = Number(process.env.REQUEUE_LIMIT || 200);
@@ -12,21 +12,21 @@ const q = makeQueue("post-generate");
 
 const rows = await posts.find(
   { ai_status: "pending", planned_for: { $lte: until } },
-  { projection: { _id: 0, id: 1 } }
+  { projection: { _id: 0, id: 1 } },
 ).limit(LIMIT).toArray();
 
-let n = 0;
-for (const r of rows) {
-  const postId = String(r.id || "").trim();
+let enqueued = 0;
+for (const row of rows) {
+  const postId = String(row.id || "").trim();
   if (!postId) continue;
   await q.add("generate", { postId }, {
     jobId: `gen_${postId}`,
     removeOnComplete: 1000,
     removeOnFail: 1000,
   });
-  n++;
+  enqueued += 1;
 }
 
-console.log(`enqueued ${n} due posts (<= ${until.toISOString()})`);
+console.log(`enqueued ${enqueued} due posts (<= ${until.toISOString()})`);
 await q.close();
 process.exit(0);
