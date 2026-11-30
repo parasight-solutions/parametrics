@@ -65,8 +65,8 @@ const Reviews = () => {
         loading: false,
         onSuccess: ({ data }) => {
           setReviews(data?.reviews || []);
-          setTotalPages(data?.pagination?.totalPages);
-          setLastSyncedAt(data?.lastSyncedAt);
+          setTotalPages(data?.pagination?.totalPages || 0);
+          setLastSyncedAt(data?.lastSyncedAt || null);
         },
         onError: () => {
           setReviews(null);

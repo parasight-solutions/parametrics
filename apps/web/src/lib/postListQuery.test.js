@@ -17,7 +17,7 @@ describe("buildPostListQuery", () => {
     );
   });
 
-  it("omits inactive filters while retaining pagination defaults", () => {
+  it("uses the explicit all sentinel while retaining pagination defaults", () => {
     expect(
       buildPostListQuery({
         locationId: "location-1",
@@ -25,6 +25,12 @@ describe("buildPostListQuery", () => {
         keyword: "   ",
         status: "all",
       }),
-    ).toBe("?page=1&perPage=10");
+    ).toBe("?locationId=all&page=1&perPage=10");
+  });
+
+  it("keeps an empty location selection explicit when show all is disabled", () => {
+    expect(buildPostListQuery({ locationId: "", showAll: false })).toBe(
+      "?locationId=&page=1&perPage=10",
+    );
   });
 });

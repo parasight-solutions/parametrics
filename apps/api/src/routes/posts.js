@@ -25,7 +25,11 @@ import {
   requireOwnedLocation,
   toApiError,
 } from "../services/ownership.js";
-import { requireOwnedOrganizationLocationAccess } from "../services/organizationAccess.js";
+import {
+  isMembershipAssignedToLocation,
+  isOrganizationRoleAllowed,
+  requireOwnedOrganizationLocationAccess,
+} from "../services/organizationAccess.js";
 import { auditQueued, auditSuccess } from "../services/auditLog.js";
 import {
   buildPostListFilter,
@@ -153,11 +157,11 @@ async function assertLocationAccessible(accessToken, loc) {
   }
 }
 
-async function mapLocationsById(userId, locationIds) {
+async function mapLocationsById(userId, locationIds, getCollection = col) {
   const ids = Array.from(new Set((locationIds || []).filter(Boolean)));
   if (!ids.length) return new Map();
 
-  const locations = await col("locations");
+  const locations = await getCollection("locations");
   const rows = await locations
     .find(
       { user_id: userId, id: { $in: ids } },
@@ -275,7 +279,51 @@ export async function publishPostNow(
   }
 }
 
-router.get("/", authenticate, async (req, res) => {
+export async function listAuthorizedPostLocations(
+  { userId },
+  { getCollection = col } = {},
+) {
+  const locationsCollection = await getCollection("locations");
+  const locations = await locationsCollection.find(
+    { user_id: userId, provider: "google" },
+    { projection: { _id: 0 } },
+  ).toArray();
+  const organizationIds = Array.from(new Set(
+    locations.map((location) => location.organization_id).filter(Boolean),
+  ));
+  if (!organizationIds.length) return [];
+
+  const membersCollection = await getCollection("organization_members");
+  const memberships = await membersCollection.find({
+    user_id: userId,
+    status: "active",
+    organization_id: { $in: organizationIds },
+  }).toArray();
+  const membershipsByOrganization = new Map(
+    memberships.map((membership) => [membership.organization_id, membership]),
+  );
+
+  return locations.filter((location) => {
+    const membership = membershipsByOrganization.get(location.organization_id);
+    return isOrganizationRoleAllowed(membership?.role, LOCATION_READ_ROLES)
+      && isMembershipAssignedToLocation(membership, {
+        clientId: location.client_id,
+        locationId: location.id,
+      });
+  });
+}
+
+function toIsoTimestamp(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+export async function getPosts(req, res, {
+  getCollection = col,
+  requireAccess = requireOwnedOrganizationLocationAccess,
+  listAuthorizedLocations = listAuthorizedPostLocations,
+} = {}) {
   try {
     const userId = req.user.user_id;
     const { keyword, status, page, perPage } = normalizePostListQuery(
@@ -285,36 +333,55 @@ router.get("/", authenticate, async (req, res) => {
       .toString()
       .trim();
 
-    const postsCol = await col("posts");
-    let q = { user_id: userId };
+    if (!locationId) {
+      return sendSuccess(res, { data: {
+        posts: [],
+        pagination: { page, perPage, total: 0, totalPages: 0 },
+        lastSyncedAt: null,
+      }, message: "Posts loaded" });
+    }
 
-    if (locationId) {
-      const { location: loc } = await requireOwnedOrganizationLocationAccess({
+    let q;
+    let authorizedLocationIds;
+    let lastSyncedAt = null;
+    if (locationId === "all") {
+      const authorizedLocations = await listAuthorizedLocations(
+        { userId },
+        { getCollection },
+      );
+      authorizedLocationIds = authorizedLocations.map((location) => location.id);
+      q = { user_id: userId, location_id: { $in: authorizedLocationIds } };
+    } else {
+      const { location: loc } = await requireAccess({
         userId,
         locationId,
         provider: "google",
         allowedRoles: LOCATION_READ_ROLES,
       });
+      authorizedLocationIds = [loc.id];
       q = {
         user_id: userId,
         organization_id: loc.organization_id,
         client_id: loc.client_id,
         location_id: loc.id,
       };
+      lastSyncedAt = toIsoTimestamp(loc.post_sync?.last_success_at);
     }
+
+    const postsCol = await getCollection("posts");
 
     let matchingLocationIds = [];
     if (keyword) {
-      const locations = await col("locations");
+      const locations = await getCollection("locations");
       const locationFilter = {
         user_id: userId,
+        id: { $in: authorizedLocationIds },
         $or: [
           { title: createKeywordRegex(keyword) },
           { name: createKeywordRegex(keyword) },
           { provider_location_name: createKeywordRegex(keyword) },
         ],
       };
-      if (locationId) locationFilter.id = q.location_id;
       const matchingLocations = await locations
         .find(locationFilter, { projection: { _id: 0, id: 1 } })
         .toArray();
@@ -341,6 +408,7 @@ router.get("/", authenticate, async (req, res) => {
     const locMap = await mapLocationsById(
       userId,
       rows.map((r) => r.location_id),
+      getCollection,
     );
 
     const posts = rows.map((p) => {
@@ -376,11 +444,14 @@ router.get("/", authenticate, async (req, res) => {
         total,
         totalPages: total ? Math.ceil(total / perPage) : 0,
       },
+      lastSyncedAt,
     }, message: "Posts loaded" });
   } catch (e) {
     return toApiError(res, e);
   }
-});
+}
+
+router.get("/", authenticate, getPosts);
 
 router.get("/provider", authenticate, syncRateLimit, async (req, res) => {
   try {

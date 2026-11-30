@@ -54,7 +54,7 @@ const STATUS_OPTIONS = [
 
 const Posts = () => {
   const { notify } = useNotify();
-  const { activeLocation, locations, setDisbledLocationUpdate } = useLocation();
+  const { activeLocation, setDisbledLocationUpdate } = useLocation();
 
   const navigate = useNavigate();
 
@@ -62,7 +62,7 @@ const Posts = () => {
 
   const [totalPages, setTotalPages] = useState(0);
   const [posts, setPosts] = useState([]);
-  const [lastSyncByLocation, setLastSyncByLocation] = useState({});
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   const [deletingPostIds, setDeletingPostIds] = useState(() => new Set());
   const deletingPostIdsRef = useRef(new Set());
@@ -86,18 +86,24 @@ const Posts = () => {
   );
 
   const fetchPosts = useCallback(() => {
-    const apiParams = { locationId: activeLocation, ...getParams() };
+    const { showAll, ...rest } = getParams();
 
-    if (getParams()?.showAll) {
-      delete apiParams.locationId;
-    }
-    delete apiParams.showAll;
+    const apiParams = {
+      locationId: showAll ? "all" : activeLocation || "",
+      ...rest,
+    };
 
-    callApi("postsLoading", () => postsEndpoints.getPosts(apiParams), {
+    return callApi("postsLoading", () => postsEndpoints.getPosts(apiParams), {
       loading: false,
       onSuccess: ({ data }) => {
-        setPosts(data?.posts || []);
-        setTotalPages(data?.pagination?.totalPages);
+        setPosts(data.posts || []);
+        setTotalPages(data.pagination?.totalPages || 0);
+        setLastSyncedAt(data.lastSyncedAt || null);
+      },
+      onError: () => {
+        setPosts([]);
+        setTotalPages(0);
+        setLastSyncedAt(null);
       },
     });
   }, [callApi, activeLocation, getParams]);
@@ -145,12 +151,6 @@ const Posts = () => {
       {
         onSuccess: ({ data }) => {
           const summary = data?.summary || {};
-          if (data?.lastSyncedAt) {
-            setLastSyncByLocation((prev) => ({
-              ...prev,
-              [activeLocation]: data.lastSyncedAt,
-            }));
-          }
 
           notify.msgSuccess(
             `Posts synced: ${summary.inserted || 0} imported, ${summary.updated || 0} updated.`,
@@ -199,14 +199,6 @@ const Posts = () => {
     { label: "Error" },
     { label: "Actions" },
   ];
-
-  const activeLocationDetails = locations?.find(
-    (location) =>
-      location?.id === activeLocation || location?.value === activeLocation,
-  );
-  const lastSyncedAt =
-    lastSyncByLocation[activeLocation] ||
-    activeLocationDetails?.post_sync?.last_success_at;
 
   const tableBody = posts?.map((post) => {
     const {

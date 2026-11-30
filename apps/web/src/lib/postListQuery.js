@@ -7,7 +7,7 @@ export function buildPostListQuery({
   perPage = 10,
 } = {}) {
   const params = new URLSearchParams();
-  if (!showAll && locationId) params.set("locationId", locationId);
+  params.set("locationId", showAll ? "all" : String(locationId || ""));
 
   const cleanKeyword = String(keyword).trim();
   if (cleanKeyword) params.set("keyword", cleanKeyword);
