@@ -53,6 +53,7 @@ import { deletePostWithProvider } from "../services/postDeletion.js";
 import { buildPostDeletionTombstone, upsertPostDeletionTombstone } from "../services/postDeletionTombstones.js";
 import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSync.js";
 import { runManualPostSync } from "../services/manualPostSync.js";
+import { parsePostScheduleAt } from "../services/postSchedule.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 
 const router = Router();
@@ -138,7 +139,7 @@ function normalizeCreateBody(body = {}) {
     languageCode: languageCode ? String(languageCode).trim() : null,
     topicType: topicType ? String(topicType).trim().toUpperCase() : null,
     publishNow,
-    scheduleAt: scheduleAt ? new Date(scheduleAt) : null,
+    scheduleAt: scheduleAt ? String(scheduleAt).trim() : null,
   };
 }
 
@@ -552,9 +553,18 @@ router.post(
       const userId = req.user.user_id;
       const b = normalizeCreateBody(req.body);
 
-      if (!b.publishNow && b.scheduleAt) {
-        if (Number.isNaN(b.scheduleAt.getTime())) {
-          return postError(res, 400, "bad_request", "invalid scheduleAt");
+      let scheduledAt = null;
+      if (!b.publishNow) {
+        try {
+          scheduledAt = parsePostScheduleAt(b.scheduleAt);
+          if (!scheduledAt) throw new Error("scheduleAt required");
+        } catch {
+          return postError(
+            res,
+            400,
+            "invalid_schedule_at",
+            "scheduleAt must be a future ISO 8601 timestamp with Z or an explicit UTC offset",
+          );
         }
       }
 
@@ -627,7 +637,7 @@ router.post(
         language_code: b.languageCode || "en-US",
         call_to_action_type: b.callToActionType || null,
         status: b.publishNow ? "queued" : "scheduled",
-        scheduled_at: b.publishNow ? null : b.scheduleAt,
+        scheduled_at: b.publishNow ? null : scheduledAt,
         ai_status: "done",
         ai_error: null,
         ai_generated_at: now,
@@ -756,9 +766,16 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
       enqueue = true;
     } else if (scheduleAtRaw !== undefined) {
       if (scheduleAtRaw) {
-        const dt = new Date(scheduleAtRaw);
-        if (Number.isNaN(dt.getTime())) {
-          return postError(res, 400, "bad_request", "invalid scheduleAt");
+        let dt;
+        try {
+          dt = parsePostScheduleAt(scheduleAtRaw);
+        } catch {
+          return postError(
+            res,
+            400,
+            "invalid_schedule_at",
+            "scheduleAt must be a future ISO 8601 timestamp with Z or an explicit UTC offset",
+          );
         }
         $set.status = "scheduled";
         $set.scheduled_at = dt;

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import dayjs from "dayjs";
 import { useNavigate, useParams } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
 import { X } from "lucide-react";
@@ -15,6 +14,12 @@ import CustomTextarea from "../../components/ui/CustomTextarea";
 import CustomTimepicker from "../../components/ui/CustomTimepicker";
 
 import { validateWebsite } from "../../utils/formValidations";
+import {
+  getLocalTimeZone,
+  localScheduleToUtc,
+  utcScheduleToLocalInput,
+  validateLocalSchedule,
+} from "../../utils/postSchedule";
 
 import { postsEndpoints } from "../../services/posts.service";
 
@@ -69,9 +74,7 @@ const PostFormPage = () => {
         const { post } = data || {};
         reset({
           ...post,
-          scheduleAt: post?.scheduled_at
-            ? dayjs(post.scheduled_at).format("YYYY-MM-DDTHH:mm")
-            : "",
+          scheduleAt: utcScheduleToLocalInput(post?.scheduled_at),
         });
       },
     });
@@ -82,7 +85,7 @@ const PostFormPage = () => {
     const payload = {
       ...data,
       imageFile,
-      scheduleAt: scheduleAt ? dayjs(scheduleAt).toISOString() : null,
+      scheduleAt: localScheduleToUtc(scheduleAt),
       publishNow: scheduleAt ? false : true,
     };
 
@@ -157,14 +160,14 @@ const PostFormPage = () => {
         {/* Schedule */}
         <FormField
           id="scheduleAt"
-          label="Schedule"
+          label={`Schedule — Local time (${getLocalTimeZone()})`}
           colSpan="col-span-2 md:col-span-1"
           error={errors.scheduleAt?.message}
         >
           <CustomTimepicker
             id="scheduleAt"
             placeholder="Select Data & Time"
-            {...register("scheduleAt")}
+            {...register("scheduleAt", { validate: validateLocalSchedule })}
           />
         </FormField>
 

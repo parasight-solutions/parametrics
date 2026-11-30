@@ -63,6 +63,19 @@ test("buildSuccess redacts nested provider diagnostics from public data", () => 
   });
 });
 
+test("buildSuccess serializes Date values as ISO timestamps", () => {
+  const scheduledAt = new Date("2026-11-30T12:30:00.000Z");
+
+  const body = buildSuccess({
+    data: { post: { scheduled_at: scheduledAt } },
+  });
+
+  assert.equal(
+    body.data.post.scheduled_at,
+    "2026-11-30T12:30:00.000Z",
+  );
+});
+
 test("buildError returns exact keys and normalizes one or many errors", () => {
   assert.deepEqual(
     buildError({

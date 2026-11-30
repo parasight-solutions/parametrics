@@ -75,6 +75,9 @@ function sanitizePublicData(value, errorContext = false, seen = new WeakSet()) {
     return value.map((item) => sanitizePublicData(item, errorContext, seen));
   }
   if (!value || typeof value !== "object") return value;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
   if (seen.has(value)) return null;
   seen.add(value);
 

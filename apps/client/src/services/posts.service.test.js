@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import api from "./api.service";
 import { buildCreatePostFormData, postsEndpoints } from "./posts.service";
 
-vi.mock("./api.service", () => ({ default: { post: vi.fn() } }));
+vi.mock("./api.service", () => ({
+  default: { post: vi.fn(), patch: vi.fn() },
+}));
 
 describe("buildCreatePostFormData", () => {
   it("serializes scalar values and gives a file priority over URL", () => {
@@ -19,6 +21,25 @@ describe("buildCreatePostFormData", () => {
     expect(form.get("scheduleAt")).toBeNull();
     expect(form.get("imageFile")).toBe(file);
     expect(form.get("imageUrl")).toBeNull();
+  });
+
+  it("preserves the UTC ISO schedule in create multipart data", () => {
+    const form = buildCreatePostFormData({
+      publishNow: false,
+      scheduleAt: "2026-11-30T12:30:00.000Z",
+    });
+    expect(form.get("scheduleAt")).toBe("2026-11-30T12:30:00.000Z");
+  });
+});
+
+describe("postsEndpoints.updatePost", () => {
+  it("preserves the UTC ISO schedule in edit JSON", () => {
+    const body = {
+      publishNow: false,
+      scheduleAt: "2026-11-30T12:30:00.000Z",
+    };
+    postsEndpoints.updatePost("post-1", body);
+    expect(api.patch).toHaveBeenCalledWith("/posts/post-1", body);
   });
 });
 
