@@ -34,9 +34,7 @@ Existing local alias:
 npm run -w @parametrics/api dev:api
 ```
 
-The API process imports `apps/api/src/startup/env.js`, mounts Express routes, runs `ensureIndexes()`, and then starts listening on `PORT` or `5050`.
-
-For local development, `npm run dev:prepare` writes `apps/api/.env.local` with the resolved `PORT`, `APP_PUBLIC_API_BASE`, `APP_URL`, and `CORS_ORIGINS`. The API startup env loader reads this generated local file before the checked-in app env candidates so the prepared local API/web mapping stays aligned.
+The API process imports `apps/api/src/startup/env.js`, loads missing values from `apps/api/.env`, mounts Express routes, runs `ensureIndexes()`, and then starts listening on `PORT` or `5050`. Values injected by the operating environment take precedence over the file.
 
 The API command does not start workers or the scheduler.
 
@@ -223,37 +221,17 @@ Current scheduler shutdown behavior: no explicit `SIGTERM`/`SIGINT` handlers are
 
 ## Local Development
 
-Prepare deterministic local API and web ports before starting local HTTP processes:
-
-```bash
-npm run dev:prepare
-```
-
-Preferred local ports:
+Local development uses fixed ports:
 
 - API: `5050`
-- Web: `5173`
+- Legacy web: `3000`
+- New client: `5000`
 
-If a preferred port is unavailable, the helper chooses the next available port at or above the preferred value. It writes ignored project-local files:
-
-- `apps/api/.env.local`
-- `apps/web/.env.local`
-
-For unusual local setups, `PARAMETRICS_API_PORT` and `PARAMETRICS_WEB_PORT` can be set before running the helper to use different preferred starting points. The helper still checks availability and picks the next available port from each starting point.
-
-The generated mapping includes:
-
-- API actual port and URL.
-- Web actual port and origin.
-- `VITE_API_BASE_URL` for the web app.
-- `CORS_ORIGINS` containing the chosen local web origin.
-
-The helper prints the final API URL, web URL, `VITE_API_BASE_URL`, and `CORS_ORIGINS`. Vite reads `apps/web/.env.local`, uses the prepared web port, proxies `/api` to the prepared API URL, and uses `strictPort` so it does not silently move to a different port after preparation.
+Set API runtime values in `apps/api/.env` and frontend build values in each frontend's `.env`. The legacy Vite app proxies `/api` to `VITE_API_BASE_URL` or `http://localhost:5050` and uses `strictPort`, so startup fails rather than silently choosing a different port when `3000` is unavailable.
 
 Run only the API:
 
 ```bash
-npm run dev:prepare
 npm run -w @parametrics/api dev:api
 ```
 
@@ -266,7 +244,6 @@ npm run dev:http
 Run all local backend roles together:
 
 ```bash
-npm run dev:prepare
 npm run -w @parametrics/api dev
 ```
 
@@ -276,7 +253,7 @@ From the repo root, the existing convenience command starts API, workers, schedu
 npm run dev
 ```
 
-The root `npm run dev` command runs `npm run dev:prepare` first, then starts the existing API, worker, scheduler, and web dev processes. Use `npm run dev:http` when debugging HTTP route or frontend behavior and you do not want worker/scheduler side effects.
+The root `npm run dev` command starts the API, worker, scheduler, and web dev processes with the fixed local ports. Use `npm run dev:http` when debugging HTTP route or frontend behavior and you do not want worker/scheduler side effects.
 
 Use the single-process API command when debugging HTTP route behavior or auth behavior so worker/scheduler side effects do not confuse the run.
 
@@ -339,12 +316,12 @@ This task verifies:
 The full checklist and smoke plan is in `docs/proof/s2-32-deployment-readiness.md`. Runtime rules found there that apply to every deployed environment:
 
 - Set `NODE_ENV=production` on staging as well. The app only distinguishes `development`/`test` from everything else. Express shows stack traces in error responses for any value other than `production`; S2-32 observed this for an unknown CORS origin under `NODE_ENV=staging`.
-- Do not leave `.env*` files inside the deployed checkout. `startup/env.js` fills any missing or blank variable from `apps/api/.env.local`, `<repo>/.env`, and `apps/api/.env`; `config.js` and `lib/mongo.js` also load `.env` files. Inject the environment from a process-manager env file outside the repo (mode `0600`) and set every required variable explicitly.
+- Do not leave real `.env` files inside the deployed checkout. API entry points load missing values only from `apps/api/.env`; production should inject every required value through the process manager so no file is needed.
 - `REDIS_URL` is ignored by `lib/queues.js`. Only `REDIS_HOST`/`REDIS_PORT`/`REDIS_TLS` are read, and there is no password support, so Redis must sit on a private network.
 - Rate-limit client identity uses the first `X-Forwarded-For` value, which is client-controlled. `trust proxy` is not set. Run one API process (fork mode) and treat login rate limiting as bypassable until a follow-up fixes the identity key.
 - `/api/v1/debug/*` routes are mounted in every environment; block them at the reverse proxy.
 - `/uploads` is served from `process.cwd()/uploads` (`apps/api/uploads` with the package command). Point it at persistent disk.
-- The web bundle bakes `VITE_API_BASE_URL` at build time, and Vite loads `apps/web/.env.local` during `vite build`. Build on a clean checkout with `VITE_API_BASE_URL` exported in the shell. It is required even behind a same-origin proxy, because `GoogleConnect.jsx` falls back to `http://localhost:5050`.
+- The web bundle bakes `VITE_API_BASE_URL` at build time. Build on a clean checkout with `VITE_API_BASE_URL` exported in the shell. It is required even behind a same-origin proxy, because `GoogleConnect.jsx` falls back to `http://localhost:5050`.
 - Start order: Redis/Mongo → API → workers → scheduler. Stop order for incidents: scheduler → workers → API.
 - `GET /api/v1/health` is liveness only; it does not check Mongo or Redis.
 - `lib/mongo.js` logs the Mongo host on connect with credentials masked. S2-32 fixed a fallback that printed the raw URI, password included, for multi-host (non-SRV) connection strings.

@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import "../startup/env.js";
 import { ensureAccessToken } from '../integrations/google.store.js'
 
 const uid = process.argv[2]

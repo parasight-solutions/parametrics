@@ -80,7 +80,7 @@ function computeRedirectUri(req) {
 }
 
 function postConnectRedirect() {
-  return process.env.GOOGLE_POST_CONNECT_REDIRECT || 'http://localhost:5173/integrations/google/connected';
+  return process.env.GOOGLE_POST_CONNECT_REDIRECT || 'http://localhost:3000/integrations/google/connected';
 }
 
 function decodeJwtPayload(idToken) {

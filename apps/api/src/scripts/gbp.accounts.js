@@ -1,5 +1,5 @@
 // apps/api/src/scripts/gbp.accounts.js
-import "dotenv/config";
+import "../startup/env.js";
 import { getActiveGoogleIntegration, ensureAccessToken } from "../integrations/google.store.js";
 
 if (!process.argv[2]) {

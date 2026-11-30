@@ -2,33 +2,18 @@
 import { MongoClient } from "mongodb";
 import dotenv from "dotenv";
 import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-function findUpEnv(startDir) {
-  let dir = startDir;
-  while (true) {
-    const p = path.join(dir, ".env");
-    if (fs.existsSync(p)) return p;
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
+import { getApiEnvCandidates } from "../startup/envPaths.js";
 
 // Load .env only if not already present (prevents overriding prod env)
 if (!process.env.MONGODB_URI && !process.env.MONGO_URI && !process.env.MONGO_DB) {
-  const envPath = findUpEnv(__dirname);
+  const [envPath] = getApiEnvCandidates();
   if (envPath) dotenv.config({ path: envPath });
 }
 
 const uri =
   process.env.MONGODB_URI ||
   process.env.MONGO_URI ||
-  "mongodb://127.0.0.1:27017";
+  "mongodb://localhost:27017";
 
 const dbName =
   process.env.MONGO_DB ||

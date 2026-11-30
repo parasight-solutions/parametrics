@@ -1,4 +1,4 @@
-import "dotenv/config"
+import "../startup/env.js";
 import { col } from '../lib/mongo.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'

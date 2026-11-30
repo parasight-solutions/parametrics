@@ -1,9 +1,8 @@
 // apps/api/src/startup/env.js
 import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { assertSafeJwtConfig } from "../lib/authConfig.js";
+import { getApiEnvCandidates } from "./envPaths.js";
 
 const FLAG = "__PARAMETRICS_ENV_LOADED__";
 
@@ -30,26 +29,11 @@ function loadFile(filePath) {
   return { loaded: true, applied };
 }
 
-function resolveRepoRoot() {
-  // Prefer deriving from this file location (works even if cwd is different)
-  const __filename = fileURLToPath(import.meta.url);
-  const __dirname = path.dirname(__filename);
-  // env.js is: apps/api/src/startup/env.js -> go up 4 levels to repo root
-  return path.resolve(__dirname, "../../../../");
-}
-
 if (!globalThis[FLAG]) {
   globalThis[FLAG] = true;
 
-  const repoRoot = resolveRepoRoot();
-  const candidates = [
-    path.join(repoRoot, "apps/api/.env.local"),
-    path.join(repoRoot, ".env"),
-    path.join(repoRoot, "apps/api/.env"),
-  ];
-
   const loaded = [];
-  for (const f of candidates) {
+  for (const f of getApiEnvCandidates()) {
     const out = loadFile(f);
     if (out.loaded) loaded.push({ file: f, applied: out.applied });
   }

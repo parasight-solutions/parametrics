@@ -1,6 +1,5 @@
-import dotenv from 'dotenv'
 import { getJwtSecret } from './lib/authConfig.js'
-dotenv.config()
+import "./startup/env.js";
 
 export const config = {
   port: parseInt(process.env.PORT || '5050', 10),
@@ -9,6 +8,6 @@ export const config = {
   redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
   encKeyB64: process.env.ENCRYPTION_KEY_BASE64 || '',
   defaultTz: process.env.DEFAULT_TZ || 'UTC',
-  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:5000')
     .split(',').map(s => s.trim())
 }

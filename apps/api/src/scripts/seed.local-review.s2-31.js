@@ -50,7 +50,7 @@ const FIXTURE_MEMBERSHIPS = Object.freeze([
 ]);
 
 function mongoHost() {
-  const uri = process.env.MONGODB_URI || process.env.MONGO_URI || "mongodb://127.0.0.1:27017";
+  const uri = process.env.MONGODB_URI || process.env.MONGO_URI || "mongodb://localhost:27017";
   if (uri.startsWith("mongodb+srv://")) return { host: "(srv)", local: false };
   const afterScheme = uri.replace(/^mongodb:\/\//, "");
   const hostPart = afterScheme.split("@").pop().split(/[/?]/)[0];
@@ -64,7 +64,7 @@ export function assertLocalReviewEnvironment(env = process.env) {
   }
   const { host, local } = mongoHost();
   if (!local) {
-    throw new Error(`refusing to run against non-local MongoDB host (${host}); set MONGODB_URI=mongodb://127.0.0.1:27017`);
+    throw new Error(`refusing to run against non-local MongoDB host (${host}); set MONGODB_URI=mongodb://localhost:27017`);
   }
   return host;
 }

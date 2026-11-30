@@ -1,6 +1,6 @@
 // apps/api/src/services/postGenerator.js
 // apps/api/src/services/postGenerator.js
-import "dotenv/config";
+import "../startup/env.js";
 import fs from "node:fs";
 import path from "node:path";
 import OpenAI from "openai";

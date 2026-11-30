@@ -11,6 +11,10 @@ node_modules
 *.env_bak
 *_env
 *_env_bak*
+
+# Safe templates are committed; real environment files remain ignored.
+!.env.example
+!**/.env.example
 dist
 logs
 *.log
