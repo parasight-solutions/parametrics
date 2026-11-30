@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { Skeleton } from "antd";
+import { Empty, Skeleton } from "antd";
 import { RefreshCcw, Search } from "lucide-react";
 
 import FormField from "../../components/ui/FormField";
@@ -67,6 +67,11 @@ const Reviews = () => {
           setReviews(data?.reviews || []);
           setTotalPages(data?.pagination?.totalPages);
           setLastSyncedAt(data?.lastSyncedAt);
+        },
+        onError: () => {
+          setReviews(null);
+          setTotalPages(null);
+          setLastSyncedAt(null);
         },
       },
     );
@@ -172,7 +177,7 @@ const Reviews = () => {
       <div className="flex flex-col gap-3">
         {loading?.reviewsLoading ? (
           <Skeleton active />
-        ) : (
+        ) : reviews?.length ? (
           reviews?.map((review) => (
             <ReviewCard
               key={review?.id}
@@ -180,6 +185,8 @@ const Reviews = () => {
               onReply={fetchReviews}
             />
           ))
+        ) : (
+          <Empty description="No Reviews available..." />
         )}
       </div>
 

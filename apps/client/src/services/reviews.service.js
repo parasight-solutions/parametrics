@@ -6,4 +6,7 @@ export const reviewsEndpoints = {
   getReviews: (params) => api.get(`reviews`, { params }),
 
   replyToReview: (reviewId, body) => api.put(`reviews/${reviewId}/reply`, body),
+
+  suggestReply: (reviewId, body = {}) =>
+    api.post(`reviews/${reviewId}/suggest-reply`, body),
 };

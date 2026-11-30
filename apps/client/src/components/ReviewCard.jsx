@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Pen, Star } from "lucide-react";
+import { Pen, Sparkles, Star } from "lucide-react";
 
 import Badge from "./ui/Badge";
 import FormField from "./ui/FormField";
@@ -14,6 +14,7 @@ import useApi from "../hooks/useApi";
 import { reviewsEndpoints } from "../services/reviews.service";
 
 import { useNotify } from "../context/notification/useNotify";
+import { applySuggestedReply } from "../utils/reviewReplyDraft";
 
 const ReviewCard = ({ review, onReply }) => {
   const { notify } = useNotify();
@@ -37,8 +38,12 @@ const ReviewCard = ({ review, onReply }) => {
   );
 
   const [draftReply, setDraftReply] = useState(null);
+  const [confirmSuggestionReplace, setConfirmSuggestionReplace] =
+    useState(false);
+  const suggestionInFlight = useRef(false);
 
   const isReplying = loading?.replying;
+  const isSuggesting = loading?.suggestingReply;
   const isEditing = draftReply !== null;
   const isEditable = isEditing || !hasReply;
   const reply = isEditing ? draftReply : ogReply;
@@ -50,10 +55,55 @@ const ReviewCard = ({ review, onReply }) => {
 
   const cancleEditing = () => {
     setDraftReply(null);
+    setConfirmSuggestionReplace(false);
   };
 
   const handleReplyEdit = (e) => {
     setDraftReply(e.target.value);
+    setConfirmSuggestionReplace(false);
+  };
+
+  const suggestReply = (confirmed = false) => {
+    if (!id || isUnavailable || isReplying || suggestionInFlight.current)
+      return;
+
+    const currentDraft = draftReply ?? ogReply;
+    const draftCheck = applySuggestedReply({
+      originalReply: ogReply,
+      draftReply: currentDraft,
+      suggestion: "pending",
+      confirmed,
+    });
+
+    if (draftCheck.needsConfirmation) {
+      setConfirmSuggestionReplace(true);
+      return;
+    }
+
+    setConfirmSuggestionReplace(false);
+    suggestionInFlight.current = true;
+    callApi("suggestingReply", () => reviewsEndpoints.suggestReply(id), {
+      onSuccess: ({ data }) => {
+        const next = applySuggestedReply({
+          originalReply: ogReply,
+          draftReply: currentDraft,
+          suggestion: data?.suggestedReply,
+          confirmed: true,
+        });
+
+        setDraftReply(next.draftReply);
+      },
+      onError: (error) => {
+        notify.msgError(
+          error?.message ||
+            error?.errors?.[0]?.message ||
+            "Unable to generate a reply suggestion right now.",
+        );
+      },
+      atLast: () => {
+        suggestionInFlight.current = false;
+      },
+    });
   };
 
   const saveReply = () => {
@@ -66,12 +116,10 @@ const ReviewCard = ({ review, onReply }) => {
         onSuccess: async (res) => {
           await onReply();
           notify.msgSuccess(res?.message || "Reply posted!");
+          cancleEditing();
         },
         onError: (error) => {
           notify.msgError(error?.message || "Error posting reply!");
-        },
-        atLast: () => {
-          cancleEditing();
         },
       },
     );
@@ -96,6 +144,7 @@ const ReviewCard = ({ review, onReply }) => {
 
                 return (
                   <Star
+                    key={idx}
                     size={16}
                     className={
                       isFilled
@@ -120,16 +169,30 @@ const ReviewCard = ({ review, onReply }) => {
         id={id}
         label="Reply"
         attachment={
-          !isUnavailable &&
-          hasReply && (
-            <button
-              onClick={isEditing ? cancleEditing : startEditing}
-              className="flex items-center gap-1 text-green-500 hover:text-green-600 cursor-pointer"
-              disabled={isReplying}
-            >
-              <Pen size={14} />
-              {isEditing ? "Cancle Edit" : "Edit"}
-            </button>
+          !isUnavailable && (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => suggestReply(false)}
+                className="flex items-center gap-1 text-purple-600 hover:text-purple-700 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                disabled={isReplying || isSuggesting}
+              >
+                <Sparkles size={14} />
+                {isSuggesting ? "Suggesting..." : "Suggest Reply"}
+              </button>
+
+              {hasReply && (
+                <button
+                  type="button"
+                  onClick={isEditing ? cancleEditing : startEditing}
+                  className="flex items-center gap-1 text-green-500 hover:text-green-600 cursor-pointer"
+                  disabled={isReplying || isSuggesting}
+                >
+                  <Pen size={14} />
+                  {isEditing ? "Cancel Edit" : "Edit"}
+                </button>
+              )}
+            </div>
           )
         }
         className="px-1"
@@ -139,9 +202,31 @@ const ReviewCard = ({ review, onReply }) => {
           placeholder={`Reply to (${displayName})`}
           value={reply}
           onChange={handleReplyEdit}
-          disabled={!isEditable || isReplying}
+          disabled={!isEditable || isReplying || isSuggesting}
         />
       </FormField>
+
+      {confirmSuggestionReplace && (
+        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-purple-50 border border-purple-200 rounded-md">
+          <span>Your unsaved draft will be replaced by the suggestion.</span>
+          <div className="flex items-center gap-2">
+            <CustomButton
+              type="button"
+              name="Keep Draft"
+              variant="white"
+              sizeVariant="small"
+              onClick={() => setConfirmSuggestionReplace(false)}
+            />
+            <CustomButton
+              type="button"
+              name="Replace Draft"
+              sizeVariant="small"
+              loading={isSuggesting}
+              onClick={() => suggestReply(true)}
+            />
+          </div>
+        </div>
+      )}
 
       {!isUnavailable && (
         <CustomButton

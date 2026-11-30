@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { getReviews, queueReviewSync, replyToReview } from "./reviews.js";
+import { getReviews, queueReviewSync, replyToReview, suggestReviewReply } from "./reviews.js";
 import { connection } from "../lib/queues.js";
 
 after(() => connection.disconnect());
@@ -198,6 +198,97 @@ test("reviews endpoint preserves the previous successful timestamp while sync st
   });
   assert.equal(res.body.data.lastSyncedAt, "2026-11-25T08:00:00.000Z");
   assert.equal(res.body.data.sync.status, "failed");
+});
+
+test("authorized manager receives an AI suggestion without publishing or updating the review", async () => {
+  const res = response();
+  let updates = 0;
+  let providerCalls = 0;
+  await suggestReviewReply({
+    user: { user_id: "user-1" }, params: { id: "review-1" }, body: { tone: "friendly" }, headers: {},
+  }, res, {
+    getCollection: async (name) => name === "reviews" ? {
+      findOne: async () => ({
+        id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+        location_id: "location-1", provider: "google", provider_sync_status: "active",
+        comment: "Great service", starRating: 5, reviewer: { displayName: "Ada" },
+      }),
+      updateOne: async () => { updates += 1; },
+    } : { findOne: async () => ({ id: "org-1", name: "Example" }) },
+    requireAccess: async ({ allowedRoles }) => {
+      assert.deepEqual(allowedRoles, ["owner", "admin", "manager"]);
+      return { location: {
+        id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+        provider: "google", title: "Central",
+      }, membership: { role: "manager" } };
+    },
+    generateSuggestion: async ({ tone }) => {
+      assert.equal(tone, "friendly");
+      return { suggestedReply: "Thank you for your kind feedback.", modelUsed: "test-model" };
+    },
+    updateProviderReply: async () => { providerCalls += 1; },
+    auditSuccess: async () => {}, auditFailure: async () => {},
+  });
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.data, { suggestedReply: "Thank you for your kind feedback." });
+  assert.equal(res.body.message, "Reply suggestion generated");
+  assert.equal(updates, 0);
+  assert.equal(providerCalls, 0);
+});
+
+test("missing and unavailable reviews cannot generate suggestions", async () => {
+  for (const fixture of [
+    { review: null, status: 404, code: "not_found" },
+    { review: { id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", location_id: "location-1", provider: "google", provider_sync_status: "unavailable" }, status: 409, code: "review_unavailable" },
+  ]) {
+    const res = response();
+    await suggestReviewReply({ user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {} }, res, {
+      getCollection: async () => ({ findOne: async () => fixture.review }),
+      requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1" }, membership: { role: "manager" } }),
+      generateSuggestion: async () => { throw new Error("must not generate"); },
+      auditSuccess: async () => {}, auditFailure: async () => {},
+    });
+    assert.equal(res.statusCode, fixture.status);
+    assert.equal(res.body.errors[0].code, fixture.code);
+  }
+});
+
+test("viewer denial is preserved and invalid tones are rejected", async () => {
+  const denied = response();
+  await suggestReviewReply({ user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {} }, denied, {
+    getCollection: async () => ({ findOne: async () => ({ id: "review-1", user_id: "user-1", provider: "google", location_id: "location-1" }) }),
+    requireAccess: async () => { const error = new Error("forbidden"); error.status = 403; error.code = "forbidden"; throw error; },
+    auditFailure: async () => {},
+  });
+  assert.equal(denied.statusCode, 403);
+
+  const invalid = response();
+  let reads = 0;
+  await suggestReviewReply({ user: { user_id: "user-1" }, params: { id: "review-1" }, body: { tone: "salesy" }, headers: {} }, invalid, {
+    getCollection: async () => { reads += 1; }, auditFailure: async () => {},
+  });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(invalid.body.errors[0].code, "invalid_tone");
+  assert.equal(reads, 0);
+});
+
+test("OpenAI failures return a safe review_ai_unavailable response", async () => {
+  const logged = [];
+  const res = response();
+  await suggestReviewReply({ user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {} }, res, {
+    getCollection: async (name) => name === "reviews" ? { findOne: async () => ({
+      id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+      location_id: "location-1", provider: "google", comment: "Hello", starRating: 4,
+    }) } : { findOne: async () => ({ id: "org-1", name: "Example" }) },
+    requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1" }, membership: { role: "manager" } }),
+    generateSuggestion: async () => { throw new Error("secret provider body"); },
+    auditFailure: async () => {}, logger: { warn: (entry) => logged.push(entry) },
+  });
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.errors[0].code, "review_ai_unavailable");
+  assert.equal(JSON.stringify(res.body).includes("secret provider body"), false);
+  assert.deepEqual(Object.keys(logged[0]).sort(), ["code", "locationId", "reviewId"]);
 });
 
 test("successful provider reply persists a reply that classifies as replied", async () => {

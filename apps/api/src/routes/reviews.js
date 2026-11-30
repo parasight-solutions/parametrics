@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { col } from "../lib/mongo.js";
 import { authenticate } from "../middleware/auth.js";
 import { makeQueue } from "../lib/queues.js";
-import { mutationRateLimit, syncRateLimit } from "../middleware/rateLimit.js";
+import { generationRateLimit, mutationRateLimit, syncRateLimit } from "../middleware/rateLimit.js";
 import { getGoogleIntegrationById, ensureAccessToken } from "../integrations/google.store.js";
 import { updateReviewReply } from "../integrations/google.js";
 import {
@@ -21,6 +21,10 @@ import {
   readReviewListFacet,
 } from "../services/reviewList.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
+import {
+  generateReviewReplySuggestion,
+  normalizeReviewReplyTone,
+} from "../services/reviewAi.js";
 
 const router = Router();
 const reviewSyncQueue = makeQueue("review-sync");
@@ -324,6 +328,92 @@ export async function queueReviewSync(req, res, {
 
 // POST /api/v1/reviews/sync  { locationId, force?: boolean }
 router.post("/sync", authenticate, syncRateLimit, queueReviewSync);
+
+export async function suggestReviewReply(req, res, {
+  getCollection = col,
+  requireAccess = requireOwnedOrganizationLocationAccess,
+  generateSuggestion = generateReviewReplySuggestion,
+  auditSuccess: writeSuccessAudit = auditSuccess,
+  auditFailure: writeFailureAudit = auditFailure,
+  logger = console,
+} = {}) {
+  let auditTarget = {};
+  try {
+    const userId = req.user.user_id;
+    const id = String(req.params.id || "").trim();
+    if (!id) return reviewError(res, 400, "bad_request", "review id required");
+    const tone = normalizeReviewReplyTone(req.body?.tone);
+
+    const reviews = await getCollection("reviews");
+    const review = await reviews.findOne({ id, user_id: userId, provider: "google" });
+    if (!review) return reviewError(res, 404, "not_found", "review not found");
+
+    const { location: loc, membership } = await requireAccess({
+      userId,
+      locationId: review.location_id,
+      provider: "google",
+      allowedRoles: LOCATION_OPERATION_ROLES,
+    });
+    assertDocMatchesLocationScope(review, loc, "review");
+    auditTarget = {
+      target_type: "review",
+      target_id: id,
+      organization_id: loc.organization_id,
+      client_id: loc.client_id,
+      location_id: loc.id,
+      provider: "google",
+      metadata: { membership_role: membership.role, tone },
+    };
+
+    if (["missing", "unavailable"].includes(review.provider_sync_status)) {
+      return sendError(res, {
+        statusCode: 409,
+        message: "This review is currently unavailable on Google.",
+        errors: [{ code: "review_unavailable", message: "A reply suggestion cannot be generated for this review." }],
+      });
+    }
+
+    const organizations = await getCollection("orgs");
+    const organization = await organizations.findOne(
+      { id: loc.organization_id },
+      { projection: {
+        _id: 0, name: 1, industry: 1, description: 1, brand_voice: 1,
+        language_code: 1, onboarding: 1,
+      } },
+    ) || {};
+    const generated = await generateSuggestion({ review, organization, location: loc, tone });
+
+    await writeSuccessAudit(req, "review.reply.suggest", {
+      ...auditTarget,
+      metadata: { ...auditTarget.metadata, model: generated.modelUsed || null },
+    });
+    return sendSuccess(res, {
+      data: { suggestedReply: generated.suggestedReply },
+      message: "Reply suggestion generated",
+    });
+  } catch (error) {
+    await writeFailureAudit(req, "review.reply.suggest", {
+      ...auditTarget,
+      metadata: {
+        ...(auditTarget.metadata || {}),
+        reason: error?.code === "review_ai_invalid_output" ? error.code : "review_ai_failed",
+      },
+    });
+    if (error?.status && error?.code) return toApiError(res, error);
+    logger.warn?.({
+      reviewId: auditTarget.target_id || String(req.params?.id || "") || null,
+      locationId: auditTarget.location_id || null,
+      code: error?.code === "review_ai_invalid_output" ? error.code : "review_ai_failed",
+    });
+    return sendError(res, {
+      statusCode: 503,
+      message: "Unable to generate a reply suggestion right now.",
+      errors: [{ code: "review_ai_unavailable", message: "Please try again or write a reply manually." }],
+    });
+  }
+}
+
+router.post("/:id/suggest-reply", authenticate, generationRateLimit, suggestReviewReply);
 
 export async function replyToReview(req, res, {
   getCollection = col,
