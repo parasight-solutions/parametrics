@@ -36,6 +36,10 @@ import useListParams from "../../hooks/useListParams";
 
 import { useLocation } from "../../context/location/useLocation";
 
+import pdfLogo from "../../assets/pdf.svg";
+import imageLogo from "../../assets/image-logo.png";
+import excelLogo from "../../assets/microsoft-excel.svg";
+
 const DEFAULT_RANGE = 30;
 
 const RANGE_OPTIONS = [
@@ -44,7 +48,12 @@ const RANGE_OPTIONS = [
   { value: 90, label: "90 Days" },
 ];
 
-const EXPORT_OPTIONS = ["CSV", "SVG", "PNG", "PDF"];
+const EXPORT_OPTIONS = [
+  { type: "CSV", icon: excelLogo },
+  { type: "SVG", icon: imageLogo },
+  { type: "PNG", icon: imageLogo },
+  { type: "PDF", icon: pdfLogo },
+];
 
 const CHART_COLORS = ["#4C9AFF", "#FF6B9A", "#9B9BFF", "#6EDC72", "#FFA940"];
 
@@ -263,16 +272,16 @@ const Dashboard = () => {
 
           <Popover
             content={
-              <div className="p-2 w-[150px] flex flex-col gap-1">
-                {EXPORT_OPTIONS.map((type) => (
+              <div className="p-2 w-37.5 flex flex-col gap-1">
+                {EXPORT_OPTIONS.map(({ type, icon }) => (
                   <button
                     key={type}
                     type="button"
                     disabled={detailsLoading || !details?.metrics?.length}
                     onClick={() => handleExport(type)}
-                    className="px-3 py-1.5 font-medium text-left text-sm bg-gray-100 hover:bg-gray-200 rounded cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-3 py-1.5 flex items-center gap-1.5 font-medium text-left text-sm bg-gray-100 hover:bg-gray-200 rounded cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {type}
+                    <img src={icon} alt={type} className="size-4.5" /> {type}
                   </button>
                 ))}
               </div>
