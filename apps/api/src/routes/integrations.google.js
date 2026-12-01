@@ -25,6 +25,12 @@ import { ensureGoogleIntegrationIndexes } from "../integrations/google.indexes.j
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import { requireOwnedOrganizationLocationAccess } from "../services/organizationAccess.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
+import {
+  getGoogleSelection,
+  resolveCanonicalGoogleIntegration,
+  saveGoogleSelection,
+  toSelectionState,
+} from "../services/googleSelection.js";
 
 const router = Router()
 const LOCATION_READ_ROLES = Object.freeze(["owner", "admin", "manager", "viewer"]);
@@ -36,6 +42,11 @@ const LOCAL_ACCESS_CODES = new Set([
   "organization_role_required",
   "organization_scope_required",
   "scope_mismatch",
+  "selection_version_required",
+  "selection_version_conflict",
+  "invalid_google_integration",
+  "invalid_google_account",
+  "google_identity_migration_required",
 ]);
 
 // --- Google OAuth constants ---
@@ -165,6 +176,141 @@ function normalizeAccountResourceName(v) {
   e.code = "bad_request";
   throw e;
 }
+
+export function normalizeSelectedAccountResourceName(value) {
+  const accountName = String(value || "").trim();
+  if (!/^accounts\/\d+$/.test(accountName)) {
+    throw Object.assign(new Error('providerAccountName must match "accounts/<id>"'), { status: 400, code: "invalid_google_account" });
+  }
+  return accountName;
+}
+
+async function selectionContext(userId) {
+  const [selection, integrations] = await Promise.all([
+    getGoogleSelection(userId),
+    listGoogleIntegrations(userId),
+  ]);
+  return { selection, canonical: resolveCanonicalGoogleIntegration(integrations, selection), integrations };
+}
+
+export function locationFirstSelectionEnabled(env = process.env) {
+  return String(env.LOCATION_FIRST_GOOGLE_SELECTION_ENABLED || "false").trim().toLowerCase() === "true";
+}
+
+export async function resolveSelectedLocationScope(userId, suppliedAccountName, suppliedIntegrationId, dependencies = {}) {
+  const getSelection = dependencies.getSelection || getGoogleSelection;
+  const getIntegration = dependencies.getIntegration || getGoogleIntegrationById;
+  const ensureToken = dependencies.ensureToken || ensureAccessToken;
+  const fetchAccounts = dependencies.fetchAccounts || listAccounts;
+  const selection = await getSelection(userId);
+  if (!selection) throw Object.assign(new Error("Select a Google Business Profile account first"), { status: 409, code: "google_selection_required" });
+  if (suppliedAccountName && normalizeAccountResourceName(suppliedAccountName) !== selection.provider_account_name) {
+    throw Object.assign(new Error("Supplied account does not match the selected Google account"), { status: 409, code: "google_account_selection_mismatch" });
+  }
+  if (suppliedIntegrationId && String(suppliedIntegrationId) !== selection.integration_id) {
+    throw Object.assign(new Error("Supplied integration does not match the selected Google identity"), { status: 409, code: "google_identity_selection_mismatch" });
+  }
+  const integration = await getIntegration(userId, selection.integration_id);
+  if (!integration || integration.active === false || integration.needs_reauth === true || integration.provider_subject !== selection.provider_subject) {
+    throw Object.assign(new Error("Selected Google identity requires revalidation"), { status: 409, code: "google_selection_revalidation_required" });
+  }
+  const { access_token } = await ensureToken(integration);
+  const accounts = await fetchAccounts(access_token);
+  if (!(accounts?.accounts || []).some((account) => account?.name === selection.provider_account_name)) {
+    throw Object.assign(new Error("Selected Google account is no longer accessible"), { status: 409, code: "google_selection_revalidation_required" });
+  }
+  return { accountName: selection.provider_account_name, integrationId: integration.id, access_token, integ: integration };
+}
+
+export function hasSelectedLocationBindingConflict(existing, selected) {
+  return Boolean(existing && (
+    (existing.integration_id && existing.integration_id !== selected.integrationId) ||
+    (existing.provider_account_name && existing.provider_account_name !== selected.accountName)
+  ));
+}
+
+export function selectProviderLocationsForImport(providerLocations, body, locationFirst) {
+  const rows = Array.isArray(providerLocations) ? providerLocations : [];
+  if (!locationFirst) return rows;
+  if (body?.importAll === true) return rows;
+  const names = Array.isArray(body?.locationNames)
+    ? new Set(body.locationNames.map((value) => String(value || "").trim()).filter(Boolean))
+    : new Set();
+  if (!names.size) {
+    throw Object.assign(new Error("locationNames or importAll=true is required"), { status: 400, code: "google_location_import_scope_required" });
+  }
+  return rows.filter((location) => names.has(location?.name));
+}
+
+router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
+  try {
+    const userId = String(req.user?.user_id || "").trim();
+    const { selection, canonical } = await selectionContext(userId);
+    const state = toSelectionState(selection, canonical);
+    if (selection && state.selectionStatus === "valid") {
+      try {
+        const { access_token } = await ensureAccessToken(canonical.integration);
+        const accounts = await listAccounts(access_token);
+        if (!(accounts?.accounts || []).some((account) => account?.name === selection.provider_account_name)) {
+          state.selectionStatus = "revalidation_required";
+        }
+      } catch {
+        state.connected = false;
+        state.selectionStatus = "revalidation_required";
+      }
+    }
+    return sendSuccess(res, {
+      data: state,
+      message: "Google account selection loaded",
+    });
+  } catch (error) {
+    if (sendAccessFailure(res, error)) return;
+    console.error("[integrations.google/selection:get] failed", error?.code || error?.message || error);
+    return googleError(res, 500, "selection_load_failed", "Unable to load Google account selection");
+  }
+});
+
+router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
+  try {
+    const userId = String(req.user?.user_id || "").trim();
+    const integrationId = String(req.body?.integrationId || "").trim();
+    const accountName = normalizeSelectedAccountResourceName(req.body?.providerAccountName);
+    if (!integrationId || !accountName) {
+      return googleError(res, 400, "bad_request", "integrationId and providerAccountName are required");
+    }
+    const { canonical } = await selectionContext(userId);
+    if (canonical.status === "migration_required") {
+      return googleError(res, 409, "google_identity_migration_required", "Multiple Google identities require explicit migration");
+    }
+    const integration = await getGoogleIntegrationById(userId, integrationId);
+    if (!integration || integration.active === false || integration.needs_reauth === true) {
+      return googleError(res, 403, "invalid_google_integration", "Google integration is not available to this user");
+    }
+    const { access_token } = await ensureAccessToken(integration);
+    const accounts = await listAccounts(access_token);
+    if (!(accounts?.accounts || []).some((account) => account?.name === accountName)) {
+      return googleError(res, 403, "google_account_not_accessible", "Google account is not accessible through this identity");
+    }
+    const selection = await saveGoogleSelection({
+      userId,
+      integration,
+      providerAccountName: accountName,
+      expectedVersion: req.body?.expectedVersion,
+    });
+    return sendSuccess(res, {
+      data: toSelectionState(selection, { status: "connected", integration }),
+      message: "Google account selection saved",
+    });
+  } catch (error) {
+    if (sendAccessFailure(res, error)) return;
+    const status = Number(error?.status || error?.http_status || 0);
+    if (status >= 400 && status < 500) {
+      return googleError(res, status, error?.code || "bad_request", error?.message || "Unable to save Google account selection");
+    }
+    console.error("[integrations.google/selection:put] failed", error?.code || error?.message || error);
+    return googleError(res, 502, "selection_save_failed", "Unable to validate or save Google account selection");
+  }
+});
 
 // Map accountName ("accounts/..") -> integration doc (for multi-connection support)
 const ACCOUNT_TO_INTEG_CACHE = new Map(); // userId -> { ts, map: Map(accountName -> integrationId) }
@@ -766,6 +912,7 @@ router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
 // ---------------------------
 router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
   try {
+    const locationFirst = locationFirstSelectionEnabled();
     let accountName;
     try {
       accountName = normalizeAccountResourceName(req.query.accountName);
@@ -773,12 +920,16 @@ router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
       return googleError(res, e.http_status || 400, e.code || "bad_request", e.message || "Invalid account name");
     }
 
-    if (!accountName) {
+    if (!accountName && !locationFirst) {
       return googleError(res, 400, 'bad_request', 'accountName required');
     }
 
     const integrationId = String(req.query.integrationId || "") || null;
-    const { access_token } = await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    const selectedScope = locationFirst
+      ? await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId)
+      : await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    accountName = selectedScope.accountName || accountName;
+    const { access_token } = selectedScope;
     const data = await listLocations(access_token, accountName);
 
     return sendSuccess(res, { data: { locations: (data.locations || []).map(normalizeLocation) }, message: 'Google locations loaded' });
@@ -789,7 +940,8 @@ router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
       return googleError(res, 409, "reauth_required", "Google connection expired/revoked. Please reconnect Google.", "access_revoked");
     }
 
-    return googleError(res, 502, 'locations_list_failed', 'Unable to load Google locations');
+    const status = Number(err?.status || 502);
+    return googleError(res, status, err?.code || 'locations_list_failed', status < 500 ? err.message : 'Unable to load Google locations');
   }
 });
 
@@ -799,6 +951,7 @@ router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
 // ---------------------------
 router.post('/locations/import', authenticate, syncRateLimit, async (req, res) => {
   try {
+    const locationFirst = locationFirstSelectionEnabled();
     let accountName;
     try {
       accountName = normalizeAccountResourceName(req.body?.accountName);
@@ -806,13 +959,17 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       return googleError(res, e.http_status || 400, e.code || "bad_request", e.message || "Invalid account name");
     }
 
-    if (!accountName) {
+    if (!accountName && !locationFirst) {
       return googleError(res, 400, 'bad_request', 'accountName required');
     }
 
     // const integ = await getActiveGoogleIntegration(req.user.user_id)
     const integrationId = String(req.body?.integrationId || "") || null;
-    const { access_token, integ } = await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    const selectedScope = locationFirst
+      ? await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId)
+      : await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    accountName = selectedScope.accountName || accountName;
+    const { access_token, integ } = selectedScope;
     if (!integ) {
       await auditFailure(req, "google.locations.import", {
         target_type: "location",
@@ -825,9 +982,10 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
     // const { access_token } = await ensureAccessToken(integ)
     const data = await listLocations(access_token, accountName)
 
-    const list = data.locations || []
+    const list = selectProviderLocationsForImport(data.locations, req.body, locationFirst)
     const locations = await col('locations')
     let upserted = 0
+    let conflicted = 0
 
     for (const loc of list) {
       const norm = normalizeLocation(loc)
@@ -851,8 +1009,14 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
         integration_id: integ.id,
       }
 
+      const identity = { user_id: req.user.user_id, provider: 'google', provider_location_name: doc.provider_location_name };
+      const existing = locationFirst ? await locations.findOne(identity) : null;
+      if (hasSelectedLocationBindingConflict(existing, { integrationId: integ.id, accountName })) {
+        conflicted++;
+        continue;
+      }
       await locations.updateOne(
-        { user_id: req.user.user_id, provider: 'google', provider_location_name: doc.provider_location_name },
+        identity,
         { $set: doc, $setOnInsert: { id: crypto.randomUUID(), created_at: new Date() } },
         { upsert: true }
       )
@@ -866,7 +1030,8 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       metadata: { accountName, integration_id: integ.id, upserted },
     });
 
-    return sendSuccess(res, { data: { inserted: upserted }, message: 'Google locations imported' })
+    const responseData = locationFirst ? { inserted: upserted, conflicted } : { inserted: upserted };
+    return sendSuccess(res, { data: responseData, message: 'Google locations imported' })
   } catch (err) {
     console.error('[integrations.google/locations.import] failed', err?.status || '', err?.body || err?.message || err)
     await auditFailure(req, "google.locations.import", {
@@ -874,7 +1039,8 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       provider: "google",
       metadata: { reason: err?.message || "locations_import_failed", status: err?.status || null },
     });
-    return googleError(res, err?.http_status || err?.status || 502, 'locations_import_failed', 'Unable to import Google locations')
+    const status = Number(err?.http_status || err?.status || 502);
+    return googleError(res, status, err?.code || 'locations_import_failed', status < 500 ? err.message : 'Unable to import Google locations')
   }
 })
 

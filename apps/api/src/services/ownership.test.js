@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { toApiError } from "./ownership.js";
+import {
+  assertResourceMatchesUserLocation,
+  buildUserLocationScopeFilter,
+  requireUserLocationAccess,
+  toApiError,
+} from "./ownership.js";
 
 function response() {
   return {
@@ -41,4 +46,56 @@ test("toApiError redacts unexpected server exception messages", () => {
     success: false,
     errors: [{ code: "server_error", message: "An unexpected error occurred" }],
   });
+});
+
+function collectionWith(doc) {
+  return { findOne: async (query) => {
+    if (!doc) return null;
+    return Object.entries(query).every(([key, value]) => doc[key] === value) ? doc : null;
+  } };
+}
+
+const googleLocation = Object.freeze({
+  id: "loc-1", user_id: "user-1", provider: "google", status: "active",
+  integration_id: "int-1", provider_account_name: "accounts/1",
+  provider_location_name: "locations/1",
+});
+
+test("requireUserLocationAccess accepts an owned active location without tenancy fields", async () => {
+  const result = await requireUserLocationAccess("user-1", "loc-1", {
+    provider: "google", locationsCollection: collectionWith(googleLocation),
+  });
+  assert.equal(result, googleLocation);
+  assert.deepEqual(buildUserLocationScopeFilter(result, { status: "published" }), {
+    user_id: "user-1", location_id: "loc-1", status: "published",
+  });
+});
+
+for (const [name, userId, locationId, doc, options, code] of [
+  ["foreign", "user-2", "loc-1", googleLocation, {}, "not_found"],
+  ["missing", "user-1", "missing", googleLocation, {}, "not_found"],
+  ["disabled", "user-1", "loc-1", { ...googleLocation, status: "disabled" }, {}, "location_disabled"],
+  ["provider mismatch", "user-1", "loc-1", googleLocation, { provider: "facebook" }, "not_found"],
+]) {
+  test(`requireUserLocationAccess rejects ${name} locations`, async () => {
+    await assert.rejects(
+      requireUserLocationAccess(userId, locationId, { ...options, locationsCollection: collectionWith(doc) }),
+      (error) => error.code === code,
+    );
+  });
+}
+
+test("requireUserLocationAccess rejects a foreign integration binding for remote operations", async () => {
+  await assert.rejects(requireUserLocationAccess("user-1", "loc-1", {
+    provider: "google", requireProviderBinding: true,
+    locationsCollection: collectionWith(googleLocation),
+    integrationsCollection: collectionWith({ id: "int-1", user_id: "user-2", provider: "google", active: true }),
+  }), (error) => error.code === "invalid_provider_binding");
+});
+
+test("assertResourceMatchesUserLocation rejects cross-user resources", () => {
+  assert.throws(
+    () => assertResourceMatchesUserLocation({ user_id: "user-2", location_id: "loc-1" }, googleLocation, "post"),
+    (error) => error.code === "scope_mismatch",
+  );
 });

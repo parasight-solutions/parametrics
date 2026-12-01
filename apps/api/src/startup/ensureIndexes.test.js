@@ -4,7 +4,27 @@ import {
   ensurePostDeletionTombstoneIndexes,
   ensureReviewDuplicateArchiveIndexes,
   ensureReviewIndexes,
+  ensureLocationFirstIndexes,
 } from "./ensureIndexes.js";
+
+test("location-first indexes are additive and preference ownership is unique", async () => {
+  const created = [];
+  const make = (collectionName) => ({
+    collectionName,
+    listIndexes: () => ({ toArray: async () => [] }),
+    createIndex: async (key, options) => created.push({ collectionName, key, options }),
+  });
+  await ensureLocationFirstIndexes({
+    preferences: make("google_user_preferences"), locations: make("locations"),
+    posts: make("posts"), reportRuns: make("report_runs"),
+  });
+  assert.deepEqual(created, [
+    { collectionName: "google_user_preferences", key: { user_id: 1 }, options: { unique: true, name: "uniq_google_user_preferences_user" } },
+    { collectionName: "locations", key: { user_id: 1, id: 1 }, options: { name: "idx_locations_user_id" } },
+    { collectionName: "posts", key: { user_id: 1, location_id: 1, created_at: -1 }, options: { name: "idx_posts_user_location_created_at" } },
+    { collectionName: "report_runs", key: { user_id: 1, location_id: 1, created_at: -1 }, options: { name: "idx_report_runs_user_location_created_at" } },
+  ]);
+});
 
 test("tombstone indexes include unique resource identity and no TTL", async () => {
   const created = [];

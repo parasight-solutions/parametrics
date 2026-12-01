@@ -148,6 +148,22 @@ export async function ensureReviewDuplicateArchiveIndexes(collection) {
   });
 }
 
+export async function ensureLocationFirstIndexes({ preferences, locations, posts, reportRuns }) {
+  await ensureIndex(preferences, { user_id: 1 }, {
+    unique: true,
+    name: "uniq_google_user_preferences_user",
+  });
+  await ensureIndex(locations, { user_id: 1, id: 1 }, {
+    name: "idx_locations_user_id",
+  });
+  await ensureIndex(posts, { user_id: 1, location_id: 1, created_at: -1 }, {
+    name: "idx_posts_user_location_created_at",
+  });
+  await ensureIndex(reportRuns, { user_id: 1, location_id: 1, created_at: -1 }, {
+    name: "idx_report_runs_user_location_created_at",
+  });
+}
+
 export async function ensureIndexes() {
   // ---------------------------------------------------------------------------
   // auth_sessions
@@ -518,6 +534,14 @@ export async function ensureIndexes() {
 
   await ensureIndex(reportRuns, { status: 1, created_at: -1 }, {
     name: "idx_report_runs_status_created_at",
+  });
+
+  const googleUserPreferences = await col("google_user_preferences");
+  await ensureLocationFirstIndexes({
+    preferences: googleUserPreferences,
+    locations,
+    posts,
+    reportRuns,
   });
 
   // ---------------------------------------------------------------------------

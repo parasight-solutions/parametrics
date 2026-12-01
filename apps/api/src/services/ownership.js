@@ -129,3 +129,58 @@ export function assertDocMatchesLocationScope(doc, locationDoc, entityName = "re
 
     return doc;
 }
+
+export async function requireUserLocationAccess(userId, locationId, options = {}) {
+    const uid = cleanStr(userId, 200);
+    const lid = cleanStr(locationId, 200);
+    const provider = cleanStr(options.provider, 100);
+    if (!uid) throw makeError(401, "unauthorized", "authenticated user required");
+    if (!lid) throw makeError(400, "bad_request", "locationId required");
+
+    const locations = options.locationsCollection || await col("locations");
+    const query = { user_id: uid, id: lid };
+    if (provider) query.provider = provider;
+    const location = await locations.findOne(query);
+    if (!location) throw makeError(404, "not_found", "location not found");
+    if (location.active === false || ["disabled", "deleted", "inactive"].includes(cleanStr(location.status, 40).toLowerCase())) {
+        throw makeError(409, "location_disabled", "location is disabled");
+    }
+
+    if (options.requireProviderBinding) {
+        const integrationId = cleanStr(location.integration_id, 200);
+        const accountName = cleanStr(location.provider_account_name, 300);
+        const providerLocationName = cleanStr(location.provider_location_name, 500);
+        if (!integrationId || !accountName || !providerLocationName) {
+            throw makeError(409, "invalid_provider_binding", "location provider binding is incomplete");
+        }
+        const integrations = options.integrationsCollection || await col("integrations");
+        const integration = await integrations.findOne({
+            id: integrationId,
+            user_id: uid,
+            provider: provider || cleanStr(location.provider, 100),
+        });
+        if (!integration || integration.active === false || integration.needs_reauth === true) {
+            throw makeError(409, "invalid_provider_binding", "location provider binding is invalid");
+        }
+    }
+    return location;
+}
+
+export function buildUserLocationScopeFilter(location, extra = {}) {
+    const userId = cleanStr(location?.user_id, 200);
+    const locationId = cleanStr(location?.id, 200);
+    if (!userId || !locationId) throw makeError(409, "location_scope_invalid", "location ownership is incomplete");
+    return { user_id: userId, location_id: locationId, ...extra };
+}
+
+export function assertResourceMatchesUserLocation(resource, location, entityName = "resource") {
+    if (!resource) throw makeError(404, "not_found", `${entityName} not found`);
+    const expectedUserId = cleanStr(location?.user_id, 200);
+    const expectedLocationId = cleanStr(location?.id, 200);
+    const gotUserId = cleanStr(resource.user_id, 200);
+    const gotLocationId = cleanStr(resource.location_id, 200);
+    if (!expectedUserId || !expectedLocationId || gotUserId !== expectedUserId || gotLocationId !== expectedLocationId) {
+        throw makeError(409, "scope_mismatch", `${entityName} does not match user/location scope`);
+    }
+    return resource;
+}
