@@ -285,3 +285,55 @@ The read-only command is `npm run audit:location-first -- --db <database-name>`.
 Verification evidence: 28 initial focused/regression tests passed, followed by focused selection/import tests. The complete backend command ran 426 tests: 425 passed and one pre-existing Reviews assertion failed because the expected fixture contains `sync.last_synced_at: {}` while the standardized response serializes the Date as an ISO string. Running that Reviews file alone reproduced the same 20/21 result. All changed backend JavaScript files passed `node --check`, package JSON parsed successfully, and `git diff --check` passed. No real Google API call, database audit, commit, push, merge, deployment, or feature-flag enablement was performed.
 
 Phase 2 should validate real audit output, resolve identity/binding conflicts explicitly, and migrate location bindings behind a separate rollout gate before any Posts or Reviews scope cutover. Rollback for Phase 1 is to leave the feature flag false and remove the new endpoints/helpers/index initialization and audit command; no domain data requires rollback. Preference documents, if any are created later, should be retained or backed up rather than silently deleted.
+
+## Phase 1.1 hardening — 1 December 2026
+
+The migration audit now resolves child ownership by the composite `{user_id, location_id}` rather than `location_id` alone. It separately reports duplicate location IDs, cross-user ID collisions, same-owner ambiguous locations, foreign-user references, genuinely missing locations, and orphaned resources. Historical report runs use `user_id` when present or `requested_by_user_id` for legacy records; contradictory values are conflicts, while organization-only historical reports remain compatibility records rather than false ownership orphans. Projected MongoDB cursors are processed in 500-record batches; only compact location, integration, preference, and organization lookup state plus sanitized findings remain in memory. The audit remains read-only.
+
+Enabled location imports no longer perform `findOne()` followed by an unconditional update. One conditional upsert matches the authenticated user/provider/provider-location identity and permits only the selected integration/account binding or an empty legacy binding. The existing unique provider-location index resolves concurrent inserts: the winner inserts while duplicate-key losers are returned as conflicts. Existing matching records update without changing `id`; contradictory bindings cannot match and are reported as conflicts. Responses distinguish `inserted`, `updated`, and `conflicted`. Disabled feature-flag behavior retains the legacy write and response contract.
+
+The Reviews regression fixture now expects the documented ISO serialization for `sync.last_synced_at`; production serialization was not changed.
+
+### Audit execution safety
+
+The normal local command remains:
+
+```bash
+cd apps/api
+npm run audit:location-first -- --db parametrics
+```
+
+The command accepts an environment URI only when it resolves to `localhost`, `127.0.0.1`, or `[::1]`. A remote URI inherited from `.env` is rejected before `MongoClient` is created. A remote read requires an explicit URI, `--allow-remote-readonly`, and `--confirm-db` exactly matching `--db`. Before any real execution, independently verify the URI host, database name, backup/restore readiness, and that the credentials have read-only access. Do not paste an unredacted remote URI into tickets, logs, or audit output.
+
+Example redacted output:
+
+```json
+{
+  "database": "parametrics",
+  "connection": "local",
+  "mode": "read-only",
+  "summary": {
+    "scanned": 1250,
+    "eligible": 18,
+    "conflicted": 3,
+    "orphaned": 1,
+    "skipped": 24
+  },
+  "collections": {
+    "locations": { "scanned": 20 },
+    "posts": { "scanned": 600 },
+    "reviews": { "scanned": 500 }
+  },
+  "details": {
+    "duplicateLocationIds": [],
+    "crossUserLocationIdCollisions": [],
+    "missingLocations": [{ "collection": "posts", "id": "post-redacted", "userId": "user-redacted", "locationId": "location-redacted" }],
+    "foreignLocationReferences": [],
+    "legacyReports": [{ "collection": "report_runs", "id": "run-redacted" }]
+  }
+}
+```
+
+Review the results in this order: cross-user location collisions and contradictory report ownership; duplicate IDs and ambiguous references; missing locations/orphans; invalid integration and selected-account bindings; ambiguous AI profile sources; then legacy reports and organization/client compatibility counts. Any ownership conflict blocks Phase 2 for the affected records. Do not infer an owner from organization membership, provider names, timestamps, or majority values.
+
+Verification: the final focused hardening group passed 101/101. The complete backend suite passed 436/436, including organization authorization, Posts lifecycle, Reviews synchronization/replies, Reports, recurrence-related services, ownership, selection concurrency, import races, and audit safety. The documented local audit command was invoked only far enough to validate configuration; the configured remote environment URI was rejected before connection, so no production or local database audit occurred. The feature flag remains disabled and no database record was changed.

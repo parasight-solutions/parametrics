@@ -49,3 +49,43 @@ test("location-first audit detects ownership, identity, binding, report and AI c
   assert.equal(JSON.stringify(first).includes("must-not-leak"), false);
   assert.equal(JSON.stringify(first).includes("private/path"), false);
 });
+
+test("location-first audit resolves child ownership by user and location id", async () => {
+  const db = fakeDb({
+    locations: [
+      { _id: "mongo-a", id: "shared", user_id: "u1", provider: "google", integration_id: "i1", provider_account_name: "accounts/1", provider_location_name: "locations/1", organization_id: "o1" },
+      { _id: "mongo-b", id: "shared", user_id: "u2", provider: "google", integration_id: "i2", provider_account_name: "accounts/2", provider_location_name: "locations/2", organization_id: "o2" },
+      { _id: "mongo-c", id: "same-owner-duplicate", user_id: "u1", provider: "google", integration_id: "i1", provider_account_name: "accounts/1", provider_location_name: "locations/3", organization_id: "o1" },
+      { _id: "mongo-d", id: "same-owner-duplicate", user_id: "u1", provider: "google", integration_id: "i1", provider_account_name: "accounts/1", provider_location_name: "locations/4", organization_id: "o1" },
+    ],
+    integrations: [
+      { id: "i1", user_id: "u1", provider: "google", provider_subject: "s1" },
+      { id: "i2", user_id: "u2", provider: "google", provider_subject: "s2" },
+    ],
+    posts: [
+      { id: "owned", user_id: "u2", location_id: "shared" },
+      { id: "foreign", user_id: "u3", location_id: "shared" },
+      { id: "missing", user_id: "u1", location_id: "absent" },
+      { id: "ambiguous", user_id: "u1", location_id: "same-owner-duplicate" },
+    ],
+    reviews: [], recurrence_rules: [], reports: [],
+    report_runs: [
+      { id: "legacy-owned", requested_by_user_id: "u2", location_id: "shared", organization_id: "o2" },
+      { id: "legacy-org-only", organization_id: "o1" },
+      { id: "contradictory", user_id: "u1", requested_by_user_id: "u2", location_id: "shared" },
+    ],
+    orgs: [{ id: "o1", user_id: "u1" }, { id: "o2", user_id: "u2" }],
+    google_user_preferences: [],
+  });
+
+  const result = await runLocationFirstAudit(db);
+  assert.equal(db.writes(), 0);
+  assert.equal(result.details.duplicateLocationIds.length, 2);
+  assert.equal(result.details.crossUserLocationIdCollisions.length, 1);
+  assert.deepEqual(result.details.missingLocations.map((row) => row.id), ["missing"]);
+  assert.deepEqual(result.details.foreignLocationReferences.map((row) => row.id).sort(), ["contradictory", "foreign"]);
+  assert.deepEqual(result.details.ambiguousLocationReferences.map((row) => row.id), ["ambiguous"]);
+  assert.equal(result.details.legacyReports.some((row) => row.id === "legacy-owned"), false);
+  assert.equal(result.details.legacyReports.some((row) => row.id === "legacy-org-only"), true);
+  assert.ok(result.summary.conflicted >= 5);
+});

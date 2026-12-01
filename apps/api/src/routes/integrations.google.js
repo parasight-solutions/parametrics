@@ -222,13 +222,6 @@ export async function resolveSelectedLocationScope(userId, suppliedAccountName, 
   return { accountName: selection.provider_account_name, integrationId: integration.id, access_token, integ: integration };
 }
 
-export function hasSelectedLocationBindingConflict(existing, selected) {
-  return Boolean(existing && (
-    (existing.integration_id && existing.integration_id !== selected.integrationId) ||
-    (existing.provider_account_name && existing.provider_account_name !== selected.accountName)
-  ));
-}
-
 export function selectProviderLocationsForImport(providerLocations, body, locationFirst) {
   const rows = Array.isArray(providerLocations) ? providerLocations : [];
   if (!locationFirst) return rows;
@@ -240,6 +233,29 @@ export function selectProviderLocationsForImport(providerLocations, body, locati
     throw Object.assign(new Error("locationNames or importAll=true is required"), { status: 400, code: "google_location_import_scope_required" });
   }
   return rows.filter((location) => names.has(location?.name));
+}
+
+export async function upsertSelectedLocationAtomic({ collection, identity, document, newId, now = new Date() }) {
+  const filter = {
+    ...identity,
+    $and: [
+      { $or: [{ integration_id: document.integration_id }, { integration_id: { $exists: false } }, { integration_id: null }, { integration_id: "" }] },
+      { $or: [{ provider_account_name: document.provider_account_name }, { provider_account_name: { $exists: false } }, { provider_account_name: null }, { provider_account_name: "" }] },
+    ],
+  };
+  try {
+    const result = await collection.updateOne(
+      filter,
+      { $set: document, $setOnInsert: { id: newId, created_at: now } },
+      { upsert: true },
+    );
+    if (Number(result?.upsertedCount || 0) > 0 || result?.upsertedId) return "inserted";
+    if (Number(result?.matchedCount || 0) > 0) return "updated";
+    return "conflict";
+  } catch (error) {
+    if (Number(error?.code) === 11000) return "conflict";
+    throw error;
+  }
 }
 
 router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
@@ -984,7 +1000,8 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
 
     const list = selectProviderLocationsForImport(data.locations, req.body, locationFirst)
     const locations = await col('locations')
-    let upserted = 0
+    let inserted = 0
+    let updated = 0
     let conflicted = 0
 
     for (const loc of list) {
@@ -1010,27 +1027,35 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       }
 
       const identity = { user_id: req.user.user_id, provider: 'google', provider_location_name: doc.provider_location_name };
-      const existing = locationFirst ? await locations.findOne(identity) : null;
-      if (hasSelectedLocationBindingConflict(existing, { integrationId: integ.id, accountName })) {
-        conflicted++;
-        continue;
+      if (locationFirst) {
+        const outcome = await upsertSelectedLocationAtomic({
+          collection: locations,
+          identity,
+          document: doc,
+          newId: crypto.randomUUID(),
+        });
+        if (outcome === "inserted") inserted++;
+        else if (outcome === "updated") updated++;
+        else conflicted++;
+      } else {
+        await locations.updateOne(
+          identity,
+          { $set: doc, $setOnInsert: { id: crypto.randomUUID(), created_at: new Date() } },
+          { upsert: true }
+        )
+        inserted++
       }
-      await locations.updateOne(
-        identity,
-        { $set: doc, $setOnInsert: { id: crypto.randomUUID(), created_at: new Date() } },
-        { upsert: true }
-      )
-
-      upserted++
     }
 
     await auditSuccess(req, "google.locations.import", {
       target_type: "location",
       provider: "google",
-      metadata: { accountName, integration_id: integ.id, upserted },
+      metadata: locationFirst
+        ? { accountName, integration_id: integ.id, inserted, updated, conflicted }
+        : { accountName, integration_id: integ.id, upserted: inserted },
     });
 
-    const responseData = locationFirst ? { inserted: upserted, conflicted } : { inserted: upserted };
+    const responseData = locationFirst ? { inserted, updated, conflicted } : { inserted };
     return sendSuccess(res, { data: responseData, message: 'Google locations imported' })
   } catch (err) {
     console.error('[integrations.google/locations.import] failed', err?.status || '', err?.body || err?.message || err)

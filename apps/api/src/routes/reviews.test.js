@@ -98,7 +98,7 @@ test("reviews endpoint authorizes before running a tenant-scoped facet", async (
       pagination: { page: 2, perPage: 10, total: 25, totalPages: 3 },
       counts: { total: 3, replied: 1, unreplied: 2 },
       lastSyncedAt: "2026-11-26T10:34:43.073Z",
-      sync: { status: "ok", last_synced_at: {}, filter: {
+      sync: { status: "ok", last_synced_at: "2026-11-26T10:34:43.073Z", filter: {
         user_id: "owner-1",
         organization_id: "org-1",
         client_id: "client-1",

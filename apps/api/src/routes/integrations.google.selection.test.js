@@ -5,8 +5,8 @@ import {
   locationFirstSelectionEnabled,
   normalizeSelectedAccountResourceName,
   resolveSelectedLocationScope,
-  hasSelectedLocationBindingConflict,
   selectProviderLocationsForImport,
+  upsertSelectedLocationAtomic,
 } from "./integrations.google.js";
 import { toSelectionState } from "../services/googleSelection.js";
 
@@ -49,15 +49,48 @@ test("selected location scope revalidates provider access and returns only persi
   assert.equal(result.integrationId, "int-1");
 });
 
-test("selected-account import preserves and reports contradictory location bindings", () => {
-  assert.equal(hasSelectedLocationBindingConflict({ integration_id: "int-2", provider_account_name: "accounts/1" }, { integrationId: "int-1", accountName: "accounts/1" }), true);
-  assert.equal(hasSelectedLocationBindingConflict({ integration_id: "int-1", provider_account_name: "accounts/1" }, { integrationId: "int-1", accountName: "accounts/1" }), false);
-});
-
 test("selected-account import requires selected locations or explicit importAll", () => {
   const rows = [{ name: "locations/1" }, { name: "locations/2" }];
   assert.deepEqual(selectProviderLocationsForImport(rows, { locationNames: ["locations/2"] }, true), [{ name: "locations/2" }]);
   assert.deepEqual(selectProviderLocationsForImport(rows, { importAll: true }, true), rows);
   assert.throws(() => selectProviderLocationsForImport(rows, {}, true), (error) => error.code === "google_location_import_scope_required");
   assert.deepEqual(selectProviderLocationsForImport(rows, {}, false), rows);
+});
+
+test("selected-account location import uses one binding-conditional upsert", async () => {
+  let observed;
+  const collection = {
+    updateOne: async (filter, update, options) => {
+      observed = { filter, update, options };
+      return { matchedCount: 0, upsertedCount: 1 };
+    },
+  };
+  const result = await upsertSelectedLocationAtomic({
+    collection,
+    identity: { user_id: "u1", provider: "google", provider_location_name: "locations/1" },
+    document: { integration_id: "i1", provider_account_name: "accounts/1", title: "One" },
+    newId: "stable-new-id",
+    now: new Date("2026-12-01T00:00:00.000Z"),
+  });
+  assert.equal(result, "inserted");
+  assert.equal(observed.options.upsert, true);
+  assert.equal(observed.update.$setOnInsert.id, "stable-new-id");
+  assert.deepEqual(observed.filter.$and[0].$or[0], { integration_id: "i1" });
+});
+
+test("selected-account location import distinguishes updates and duplicate-key race conflicts", async () => {
+  const updated = await upsertSelectedLocationAtomic({
+    collection: { updateOne: async () => ({ matchedCount: 1, upsertedCount: 0 }) },
+    identity: { user_id: "u1", provider: "google", provider_location_name: "locations/1" },
+    document: { integration_id: "i1", provider_account_name: "accounts/1" },
+    newId: "unused",
+  });
+  assert.equal(updated, "updated");
+  const conflicted = await upsertSelectedLocationAtomic({
+    collection: { updateOne: async () => { throw Object.assign(new Error("duplicate"), { code: 11000 }); } },
+    identity: { user_id: "u1", provider: "google", provider_location_name: "locations/1" },
+    document: { integration_id: "i2", provider_account_name: "accounts/2" },
+    newId: "unused",
+  });
+  assert.equal(conflicted, "conflict");
 });
