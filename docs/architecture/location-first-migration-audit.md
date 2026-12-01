@@ -1,0 +1,271 @@
+# Location-First Architecture Migration Audit
+
+Date: 1 December 2026
+
+Branch audited: `refactor/location-first-architecture`
+
+HEAD audited: `45875ad1c20f067735d70dc0cf4e3bd37b617ebc`
+
+## Executive decision
+
+ParaMetrics can move from `User -> Organization -> Client -> Location` to `User -> Google identity -> selected GBP account -> Location`, but this is not a safe delete-and-rename migration. The existing location documents already contain the essential ownership tuple (`user_id`, `id`) and provider binding (`integration_id`, `provider_account_name`, `provider_location_name`). However, authorization adds mandatory organization membership, reports use organization/client as part of their contract and storage partition, and AI generation reads its business profile from an organization through `ai_org_id`.
+
+Use an **expand -> audit/backfill -> dual-read/dual-write -> cut over -> contract** migration. Never infer an owner for a record missing `user_id` or `location_id`. Preserve organizations, clients, memberships, legacy report files, and legacy scope fields until verification and a separately approved contract phase.
+
+## Audit baseline
+
+- The working tree was clean: no staged or unstaged changes.
+- Local and remote `main` and `refactor/location-first-architecture` pointed to `45875ad`.
+- Local and remote `feat/automatic-google-post-sync` both pointed to `c3c5de1`; no fetch, ref update, merge, or write was performed.
+- The repository is not operated as a root npm workspace. `apps/api`, `apps/web`, and `apps/client` each have their own package manifest, lockfile, environment contract, and runtime commands.
+- This audit made no application or database mutation and ran no full test suite.
+
+## Current and target ownership
+
+Current effective authorization is:
+
+1. authenticate the user;
+2. load a location by `{ user_id, id }`;
+3. require active membership in the location's `organization_id` and optionally enforce client/location assignments;
+4. query the resource using `{ user_id, organization_id, client_id, location_id }`.
+
+Target authorization is:
+
+1. authenticate the user;
+2. load a location by `{ user_id, id, provider: "google" }`;
+3. validate that its selected identity/account binding is internally consistent;
+4. query every child resource by `{ user_id, location_id }`, adding provider resource identity where the operation talks to Google.
+
+`user_id + location_id` is the security boundary. A provider name, account name, integration ID, organization/client value, or frontend-supplied tenant scope must never grant access.
+
+## Collection and index migration matrix
+
+| Collection | Current ownership / joins | Target and migration action | Index action |
+|---|---|---|---|
+| `users` | Login identity; no selected GBP account | Keep user ownership. Reference one canonical Google identity and one selected account through a dedicated preference document | Keep identity indexes; no destructive change |
+| `auth_sessions` | `user_id`; cookie session | Unchanged | Keep token hash and TTL indexes |
+| `integrations` | Multiple Google connections per user; `provider_subject`; legacy org/client fields | Preserve encrypted tokens and all existing rows. Select one canonical Google connection per user; extra connections become compatibility records until resolved | Keep subject uniqueness. Add/verify one selected canonical connection per user without dropping legacy indexes first |
+| `locations` | Owned by `user_id`; provider resources; integration/account binding; org/client joins | Becomes the primary tenant resource. Retain immutable `user_id`, provider location identity, selected account and integration binding. Quarantine conflicts instead of rebinding silently | Existing unique `{user_id, provider, provider_location_name}` is the target duplicate barrier. Add `{user_id,id}` unique/partial only after duplicate audit |
+| `orgs` | Business profile, timezone, brand/onboarding and membership root | Preserve read-only during compatibility. Copy unambiguous business configuration into location AI profiles; do not delete in migration phases | Freeze indexes; drop only in a separately approved contract migration |
+| `clients` | Organization child and default location grouping | Preserve read-only for legacy records; no target application entity | Freeze indexes; defer removal |
+| `organization_members` | Role and assigned client/location authorization | Preserve records. Stop using them for target authorization. Member management routes/UI require temporary compatibility and eventual removal when the future Members model is designed | Keep indexes while compatibility endpoints exist |
+| `location_org_map` | Legacy explicit location-to-org mapping | Read-only migration evidence; not target state | Keep unique user/location until cutover is verified |
+| `posts` | User/org/client/location scope; Google account/location; recurrence and lifecycle state | Authorize/query by user/location. Preserve provider identity, atomic publish/delete claims, tombstones, retry state, schedules, `recurrence_key`, and future posts. Retain legacy fields as historical metadata initially | Add location-first list/scheduler indexes before retiring org-prefixed indexes |
+| `post_deletion_tombstones` | Provider resource key plus account/location and legacy org/client | Keep exact provider resource uniqueness and user/location audit scope; tombstones must remain authoritative to all import/sync paths | Keep `provider_resource_key` unique; add user/location lookup if audit shows need |
+| `reviews` | User/org/client/location; canonical Google review identity | Query by user/location. Preserve `provider_review_id`, provider name history, reply, availability and reconciliation behavior | Existing unique `{user_id,location_id,provider,provider_review_id}` is target protection; retire org/client list index only after query cutover |
+| `review_sync_state` | Unique user/location plus redundant org/client | Already target-shaped for identity. Stop writing/reading org/client after cutover but retain old values | Keep unique user/location; retire org/client index later |
+| `review_duplicate_archive` | User/location archive | Unchanged; remains rollback evidence | Keep source-review uniqueness and user/location index |
+| `recurrence_rules` | User/org/client/location; one rule per user/location | Authorize and plan by user/location; preserve timestamps, last/next run, cadence, and enabled state | Existing unique user/location is target index; retire org/client index later |
+| `location_ai_profiles` (new) | N/A | One profile per user/location containing migrated business name, website, industry, description, timezone, language, tone, keywords, brand and migration provenance/version | Unique `{user_id,location_id}`; never create from ambiguous ownership |
+| `reports` | Mandatory organization; optional client/location; definition uniqueness contains org/client | Make location mandatory and persist user/location. Preserve old definitions and storage references for legacy downloads | Add target unique `{user_id,location_id,report_key}` partial to new-format documents before cutover; do not drop legacy uniques yet |
+| `report_runs` | Organization/client/location; requested user; report definition | New runs require user/location; retain legacy scope and `storage_key` for existing runs | Add user/location/created and user/location/status indexes; preserve legacy indexes during compatibility |
+| `audit_logs` | Actor, org and location fields | Keep historical org value; new events require actor user and location where applicable | Add actor/location/time if required by observed queries; do not rewrite history |
+
+Fields named `org_id`, `organization_id`, `client_id`, and `ai_org_id` currently provide either authorization scope, joins, report partitioning, or AI configuration—not independent ownership. `provider_account_name`, `integration_id`, and provider location names identify the remote resource but do not replace `user_id + location_id` authorization.
+
+## Authorization replacement
+
+Replace the current guard family in stages:
+
+| Current helper | Replacement |
+|---|---|
+| `requireOwnedLocation` | Retain as the primitive; strengthen it to return the canonical Google binding and reject disabled/conflicted locations |
+| `requireOwnedOrganizationLocationAccess` | `requireUserLocationAccess(userId, locationId, { provider, operation })` |
+| `requireOrganizationLocationAccess` | Remove from target routes; callers must start with authenticated user ownership |
+| `requireOrganizationMembership` / `requireOrganizationRole` | Compatibility-only for legacy org/member endpoints; not a target location authorization source |
+| `buildLocationScopeFilter` | Return `{user_id, location_id}`; optionally add provider identity for remote mutations |
+| `assertDocMatchesLocationScope` | Compare `user_id` and `location_id`, then validate immutable provider resource identity when relevant |
+
+Temporary member policy: preserve all member documents and keep existing organization/member endpoints behind their current authorization while marked deprecated. Do not translate a membership into location ownership and do not grant a member access under the new model. Hide/remove member navigation only when target routes are ready; the future Members design must decide how shared access returns.
+
+## Google identity and selected-account contract
+
+Current code correctly supports reconnecting the same Google subject by upserting `{user_id, provider, provider_subject}`, encrypts tokens, and refreshes tokens without exposing them. It also supports multiple connections and chooses accounts from request parameters. The missing target primitive is a persisted, server-validated selected account.
+
+Recommended persistent document: `google_user_preferences` with one row per user:
+
+```json
+{
+  "user_id": "usr_...",
+  "integration_id": "int_...",
+  "provider_subject": "google-subject",
+  "provider_account_name": "accounts/123",
+  "selected_at": "2026-12-01T00:00:00.000Z",
+  "validated_at": "2026-12-01T00:00:00.000Z"
+}
+```
+
+Use a unique `user_id` index and conditional update/versioning. This keeps connection secrets in `integrations` and selection state out of user/auth documents.
+
+Proposed APIs:
+
+- `GET /api/v1/integrations/google/selection` returns connection health, selected account, and validation state; never tokens.
+- `PUT /api/v1/integrations/google/selection` accepts `{integrationId, providerAccountName}`. The server loads that user's active integration and confirms the exact account is returned by Google before persisting.
+- `GET /api/v1/integrations/google/accounts` lists accounts only for the canonical identity.
+- `GET /api/v1/integrations/google/locations` uses the persisted account; it does not trust a frontend account name.
+- `POST /api/v1/integrations/google/locations/import` accepts selected provider location names (or an explicit `all` option), resolves the account/integration server-side, and upserts only under the authenticated user.
+
+Same-subject reconnection updates the canonical integration and keeps encrypted refresh-token behavior. Users with multiple subjects require explicit selection; migration must not guess from `is_active`. Locations bound to another identity/account are reported as conflicts and remain untouched unless the chosen identity proves access to that exact account and location. The existing unique location provider identity prevents repeat imports. Phase 0/1 must not revoke or delete extra integrations.
+
+## Domain impact
+
+### Posts
+
+All list, detail, create, schedule/edit, publish, sync, recovery and delete paths eventually resolve an owned location, but queries then add organization/client scope. Convert them to user/location scope. Keep the atomic publishing claim, stale-attempt conditions, Google-first deletion, deletion recovery, provider URL backfill, sync tombstone rechecks, and deterministic recovery IDs unchanged. The scheduler's instant comparison is independent of organization scope.
+
+### Reviews
+
+List, full sync, absence reconciliation, reply, and AI suggestion begin from a user-owned location but add organization membership and compound scope. Cut them over to user/location. Preserve canonical `{user_id,location_id,provider,provider_review_id}`, account-path reconciliation, duplicate archives, reply publishing, queue leases, complete-snapshot protections, and provider error mapping.
+
+### AI recurrence
+
+The active planner uses `services/recurrencePlanner.js`; `jobs/recurrence.js` appears to be an older duplicate and is removable only after runtime/import proof. Today the planner requires an organization binding, generated posts store `ai_org_id`, and the generation worker reads organization timezone, name, site, industry, description, onboarding, language/tone/keywords, and brand.
+
+Create a versioned location AI profile by copying an organization profile only when user, location, and organization mapping are unambiguous. One organization serving multiple locations intentionally produces one profile snapshot per location. During transition, dual-read the location profile first and the legacy organization only for explicitly marked unmigrated records. Ambiguous/missing cases disable new planning and enter a conflict report; they must not delete recurrence rules or already scheduled posts. Preserve recurrence timestamps, `planned_for`, `auto_publish_at`, `recurrence_key`, and future scheduled posts.
+
+### Reports
+
+Reports are the strongest dependency. Create/list/history/download require `organization_id`; definitions and runs persist org/client; unique indexes are org/client variants; storage paths are organization-partitioned; renderers display organization/client metadata.
+
+The target contract makes `locationId` mandatory. New definitions/runs persist `user_id`, `location_id`, `requested_by_user_id`, and a schema version. New storage keys should be user/location/run partitioned. Existing report rows and files retain their current `storage_key`; download uses the stored key and a legacy authorization adapter until each run is verified. Do not move, delete, or rename existing files during the initial migration.
+
+## Exact file impact matrix
+
+### Backend
+
+| Classification | Files / areas | Required change |
+|---|---|---|
+| Required | `src/services/ownership.js`, `organizationAccess.js`, `locationBinding.js` | Add location-first guards and scope assertions; keep compatibility guards isolated |
+| Required | `src/routes/integrations.google.js`, `locations.js`, `auth.google.js`; `src/integrations/google.store.js` | Canonical identity selection, persisted account, server-derived import scope, conflict reporting |
+| Required | `src/routes/posts.js`; `src/services/postDetails.js`, `postSync.js`, `postRecoveryCli.js`, `postDeletion.js`, `googlePosts.js` | Remove org/client authorization/query dependency while preserving lifecycle safety |
+| Required | `src/routes/reviews.js`, `integrations.google.extras.js`; `src/services/reviewSync.js`, `reviewSyncDocument.js`, `reviewDuplicateCleanup.js` | Location-first scope with canonical review identity unchanged |
+| Required | `src/routes/recurrence.js`; `src/services/recurrencePlanner.js`, `postGenerator.js`; `src/workers/postGenerate.worker.js` | Location AI profile and removal of `ai_org_id` dependency |
+| Required | `src/routes/reports.js`; `src/services/reportService.js`, `reportStore.js`, `reportStorage.js`, `reportPdf.js`, `reportXlsx.js` | Mandatory location contracts, new storage partition, legacy download adapter |
+| Required | `src/startup/ensureIndexes.js` and corresponding focused tests | Add target indexes before read/write cutover; preserve legacy indexes |
+| Compatibility | `src/routes/orgs.js`, `locationOrg.js`; `src/services/organizationMembers*.js`, `clients.js`; tenancy/member scripts | Freeze/deprecate, preserve data and current security until later contract phase |
+| Optional/removable after proof | `src/jobs/recurrence.js`, legacy org/client response fields, old tenancy seed/migration tooling | Remove only after imports, process entrypoints, and rollback window are verified |
+
+Every focused route/service test carrying org/client fixtures is impacted even when runtime behavior is preserved; update fixtures only in the implementation phase.
+
+### New frontend (`apps/client`)
+
+| Classification | Exact files | Impact |
+|---|---|---|
+| Required | `src/pages/private/Integrations.jsx`, `src/services/integrations.service.js` | One identity, persisted GBP account selection, location import and conflict states; fix organization-labelled notifications |
+| Required | `src/context/location/LocationContext.jsx`, `src/hooks/useLocations.js`, `src/components/Header.jsx` | Location list becomes the sole business scope; clear invalid persisted selection |
+| Required | `src/pages/private/Dashboard.jsx`, `Posts.jsx`, `PostFormPage.jsx`, `Reviews.jsx`, `RecurranceLab.jsx`, `Reports.jsx`; related service files | Send only location scope and consume location-first contracts; preserve existing operation locks |
+| Removable | `src/pages/private/OrganizationMembers.jsx`, its route in `App.jsx`, Members entry in `SideBar.jsx` | Hide/remove because Members is deferred; do not delete backend member data |
+| Optional | `src/session.js` active-location persistence | Keep; namespace/version the key only if incompatible location IDs are introduced |
+
+### Legacy frontend (`apps/web`)
+
+| Classification | Exact files | Impact |
+|---|---|---|
+| Required | `src/pages/Integrations.jsx`, `integrations/GoogleAccounts.jsx`, `GoogleLocationsImport.jsx`, `Locations.jsx` | Replace request-selected account/integration with persisted selection |
+| Required | `src/components/ActiveLocationPicker.jsx`; `src/pages/Dashboard.jsx`, `Posts.jsx`, `NewPost.jsx`, `Reviews.jsx`, `Recurrence.jsx`, `ReportHistory.jsx` | Location-only scope and mandatory location reports |
+| Required | `src/components/RecurrenceLab.jsx` | Replace `/location-org` and inline org profile editing with location AI profile contract |
+| Required | `src/lib/reportHistory.js`, `src/reportDownloads.js` | Remove frontend organization/client requirements; retain display of legacy metadata |
+| Removable/deferred | `src/pages/OrganizationMembers.jsx`, `src/lib/memberManagement.js`, route in `App.jsx`, nav in `AppShell.jsx` | Remove from navigation/application when target cutover starts; preserve records and compatibility API |
+
+## Read-only database audit queries
+
+Run only against a declared database and save the output before any migration. These pipelines contain no `$merge` or `$out`.
+
+```javascript
+// Missing canonical ownership by collection
+for (const name of ["locations","posts","reviews","review_sync_state","recurrence_rules","reports","report_runs"]) {
+  print(name, db.getCollection(name).countDocuments({$or:[{user_id:{$exists:false}},{user_id:null},{user_id:""}]}),
+    db.getCollection(name).countDocuments({$or:[{location_id:{$exists:false}},{location_id:null},{location_id:""}]}));
+}
+
+// Duplicate imported Google locations
+db.locations.aggregate([
+  {$match:{provider:"google"}},
+  {$group:{_id:{user_id:"$user_id",provider:"$provider",provider_location_name:"$provider_location_name"},ids:{$push:"$id"},n:{$sum:1}}},
+  {$match:{n:{$gt:1}}}
+]);
+
+// Multiple Google identities/connections per user
+db.integrations.aggregate([
+  {$match:{provider:"google",active:{$ne:false}}},
+  {$group:{_id:"$user_id",subjects:{$addToSet:"$provider_subject"},integration_ids:{$push:"$id"},n:{$sum:1}}},
+  {$match:{$expr:{$or:[{$gt:[{$size:"$subjects"},1]},{$gt:["$n",1]}]}}}
+]);
+
+// Child documents whose owner or legacy scope disagrees with their location
+db.posts.aggregate([
+  {$lookup:{from:"locations",localField:"location_id",foreignField:"id",as:"location"}},
+  {$set:{location:{$first:"$location"}}},
+  {$match:{$expr:{$or:[{$eq:["$location",null]},{$ne:["$user_id","$location.user_id"]},
+    {$ne:["$organization_id","$location.organization_id"]},{$ne:["$client_id","$location.client_id"]}]}}},
+  {$project:{id:1,user_id:1,location_id:1,organization_id:1,client_id:1,location:1}}
+]);
+
+// Repeat the preceding lookup/mismatch pattern for reviews, review_sync_state,
+// recurrence_rules, reports, report_runs and tombstones using their relevant fields.
+
+// Locations whose integration/account binding is incomplete or contradictory
+db.locations.aggregate([
+  {$match:{provider:"google"}},
+  {$lookup:{from:"integrations",localField:"integration_id",foreignField:"id",as:"integration"}},
+  {$set:{integration:{$first:"$integration"}}},
+  {$match:{$expr:{$or:[{$eq:["$integration",null]},{$ne:["$user_id","$integration.user_id"]},
+    {$in:["$provider_account_name",[null,""]]},{$in:["$provider_location_name",[null,""]]}]}}}
+]);
+
+// Organization profile ambiguity for location AI migration
+db.locations.aggregate([
+  {$lookup:{from:"orgs",let:{uid:"$user_id",oid:"$organization_id"},pipeline:[
+    {$match:{$expr:{$and:[{$eq:["$user_id","$$uid"]},{$eq:["$id","$$oid"]}]}}}
+  ],as:"orgs"}},
+  {$project:{id:1,user_id:1,organization_id:1,org_count:{$size:"$orgs"}}},
+  {$match:{org_count:{$ne:1}}}
+]);
+
+// Report inventory by schema and storage contract
+db.report_runs.aggregate([{$group:{_id:{has_user:{$ne:[{$type:"$user_id"},"missing"]},has_location:{$ne:[{$type:"$location_id"},"missing"]},has_storage:{$ne:[{$type:"$storage_key"},"missing"]}},n:{$sum:1}}}]);
+```
+
+Equivalent mismatch pipelines must be run for every child collection before a write migration. Missing or conflicting records go to a reviewed conflict manifest; they are never assigned by majority, account name similarity, organization membership, or creation time.
+
+## Migration order, idempotency and rollback
+
+1. **Phase 1 — ownership and selection foundation (recommended next):** add the location-first guard and scope helper alongside existing helpers; add `google_user_preferences`; add read/set selection APIs; add dry-run inventory tooling and target indexes. Do not alter domain writes yet.
+2. **Phase 2 — location bindings:** validate/backfill only unambiguous integration/account bindings, emit conflict manifests, and make imports use the persisted selection. Dual-write new canonical scope fields.
+3. **Phase 3 — Posts and Reviews:** cut reads/writes/queues to user/location behind compatibility flags. Preserve all provider lifecycle protections and legacy fields.
+4. **Phase 4 — AI profiles and recurrence:** create idempotent per-location profile snapshots, dual-read, then cut generation/planning away from organizations.
+5. **Phase 5 — Reports:** create location definitions/runs and new storage keys; keep legacy download resolution until every stored artifact is verified.
+6. **Phase 6 — frontends:** update account selection, location scope, reports, recurrence, and navigation in both frontends. Remove organization/member UI exposure while preserving data.
+7. **Phase 7 — contract (separate approval):** stop dual writes, observe a rollback window, then consider removing org/client routes, fields, indexes and collections. Members remain preserved until their future design.
+
+Every migration write must use a deterministic key, `$setOnInsert` or a compare-and-set version, record a migration version/provenance, be safe to rerun, and produce counts for scanned/eligible/changed/unchanged/conflicted/skipped/failed. Apply mode must require an explicit flag, backup confirmation where destructive risk exists, and a reviewed dry-run artifact.
+
+Rollback is phase-local: disable target feature flags, return reads to legacy scope, retain dual-written canonical fields, and leave new indexes in place unless they cause a demonstrated issue. Restore modified documents from scoped backups using recorded IDs/versions. Legacy reports continue through their stored keys. Never roll back by deleting locations, integrations, memberships, reports, files, tombstones, reviews, posts, recurrence rules, or generated schedules.
+
+## Verification and test strategy
+
+- Guard tests: owned/foreign/missing/disabled/conflicted location; forged integration/account; cross-user document IDs.
+- Google tests: same-subject reconnect, unauthorized account selection, stale selection, multiple identities, account/location mismatch, concurrent duplicate import.
+- Posts: list/create/edit/schedule/publish/sync/delete/recovery races and tombstone non-resurrection under location-only scope.
+- Reviews: full reconciliation, canonical account-path change, absence safety, duplicate cleanup, reply and AI suggestion under location-only scope.
+- Recurrence: exact preservation of next/last timestamps and future posts; unambiguous profile migration; conflict disables new planning without data loss.
+- Reports: mandatory location, foreign access denial, new key generation, legacy download, renderer metadata, history pagination.
+- Frontends: selected account persistence, organization/account switching replacement, invalid active-location clearing, every location-dependent page, and removal of member navigation.
+- Migration tests: dry-run has zero writes; rerun idempotency; concurrent execution; partial failure resume; conflict manifest stability; pre/post count and index comparison; rollback rehearsal.
+
+Phase gates require focused tests, index/query-plan evidence for high-volume lists and workers, `git diff --check`, a database backup, reviewed dry-run output, canary users, and monitoring. Full-suite and deployment verification belong to implementation phases, not this audit.
+
+## Risks and blockers
+
+1. Existing rows missing user/location or disagreeing with their location are hard blockers; ownership must not be guessed.
+2. Multiple Google subjects per user require product/user selection, not automatic consolidation.
+3. A selected account can become inaccessible after token/account permission changes; all remote jobs must revalidate and fail closed.
+4. Organization business settings may be shared by locations; migration must snapshot deliberately and version profiles.
+5. Report storage cannot be repartitioned safely without an inventory and dual resolver.
+6. Old workers and new API processes running mixed scope logic can create races; deployments require compatible dual-read/dual-write ordering.
+7. Removing membership authorization intentionally removes shared access. This matches the approved target but must be explicit in rollout communications.
+8. Legacy org/client indexes may remain necessary until all queries and rollback windows are complete; premature drops can cause outages.
+
+## Recommended Phase 1 scope
+
+Implement only the foundation: a tested `requireUserLocationAccess`/location-scope API, a one-row-per-user Google selection store, authenticated read/update selection endpoints with live Google validation, selected-account-only location discovery/import, target additive indexes, and a read-only/dry-run audit command producing the conflict manifests above. Keep all domain routes on their current behavior during this phase, preserve all legacy data and encrypted tokens, and protect the rollout with a disabled-by-default compatibility flag.
