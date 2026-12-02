@@ -75,7 +75,11 @@ const PostFormPage = () => {
       onSuccess: ({ data }) => {
         const { post } = data || {};
         const postLocation = post?.location_id || post?.locationId;
-        if (locationFirstUi && (!activeLocation || postLocation !== activeLocation)) return;
+        if (
+          locationFirstUi &&
+          (!activeLocation || postLocation !== activeLocation)
+        )
+          return;
         setEditablePostId(postId);
         reset({
           ...post,
@@ -87,7 +91,13 @@ const PostFormPage = () => {
   }, [activeLocation, callApi, postId, reset]);
 
   const onSubmit = (data) => {
-    if (locationFirstUi && (!activeLocation || data.locationId !== activeLocation || (postId && editablePostId !== postId))) return;
+    if (
+      locationFirstUi &&
+      (!activeLocation ||
+        data.locationId !== activeLocation ||
+        (postId && editablePostId !== postId))
+    )
+      return;
     const { scheduleAt } = data;
     const payload = {
       ...data,
@@ -128,8 +138,17 @@ const PostFormPage = () => {
     fetchPost();
   }, [fetchPost]);
 
-  if (locationFirstUi && (!activeLocation || (postId && editablePostId !== postId))) {
-    return <p role="status">{loading?.postLoading ? "Loading post…" : "Select the post’s location before editing or publishing."}</p>;
+  if (
+    locationFirstUi &&
+    (!activeLocation || (postId && editablePostId !== postId))
+  ) {
+    return (
+      <p role="status">
+        {loading?.postLoading
+          ? "Loading post…"
+          : "Select the post’s location before editing or publishing."}
+      </p>
+    );
   }
 
   return (

@@ -8,7 +8,10 @@ import { commonEndpoints } from "../../services/common.service";
 
 import { getActiveLocationId, setActiveLocationId } from "../../session";
 import { useAuth } from "../auth/useAuth";
-import { locationFirstRequest, locationFirstUi } from "../../services/locationFirst.service";
+import {
+  locationFirstRequest,
+  locationFirstUi,
+} from "../../services/locationFirst.service";
 
 export const LocationProvider = ({ children }) => {
   const { loading, callApi } = useApi({ locationsLoading: true });
@@ -52,20 +55,36 @@ export const LocationProvider = ({ children }) => {
       return;
     }
     const controller = new AbortController();
-    locationFirstRequest("/locations?scope=selected", { signal: controller.signal }).then(({ data }) => {
-      if (controller.signal.aborted) return;
-      if (data.scope !== "selected") throw new Error("Selected-account locations require the updated API.");
-      const rows = data.locations || [];
-      const saved = getActiveLocationId();
-      const current = rows.some(({ id }) => id === saved) ? saved : "";
-      setActiveLocation(current);
-      setActiveLocationId(current);
-      setLocations(rows.map((row) => ({ ...row, value: row.id, label: row.title || row.id })));
-      setScopeError("");
-      setScopeLoaded(true);
-    }).catch((error) => {
-      if (!controller.signal.aborted) setScopeError(error.message || "Unable to load selected account locations.");
-    });
+    locationFirstRequest("/locations?scope=selected", {
+      signal: controller.signal,
+    })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        if (data.scope !== "selected")
+          throw new Error(
+            "Selected-account locations require the updated API.",
+          );
+        const rows = data.locations || [];
+        const saved = getActiveLocationId();
+        const current = rows.some(({ id }) => id === saved) ? saved : "";
+        setActiveLocation(current);
+        setActiveLocationId(current);
+        setLocations(
+          rows.map((row) => ({
+            ...row,
+            value: row.id,
+            label: row.title || row.id,
+          })),
+        );
+        setScopeError("");
+        setScopeLoaded(true);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setScopeError(
+            error.message || "Unable to load selected account locations.",
+          );
+      });
     return () => controller.abort();
   }, [fetchLocations, isAuthenticated, revision]);
 
@@ -73,9 +92,14 @@ export const LocationProvider = ({ children }) => {
     <LocationContext.Provider
       value={{
         locations: !locationFirstUi || scopeLoaded ? locations : [],
-        locationsLoading: locationFirstUi ? !scopeLoaded && !scopeError : loading?.locationsLoading,
+        locationsLoading: locationFirstUi
+          ? !scopeLoaded && !scopeError
+          : loading?.locationsLoading,
         handleLocationChange,
-        activeLocation: isAuthenticated && (!locationFirstUi || scopeLoaded) ? activeLocation : "",
+        activeLocation:
+          isAuthenticated && (!locationFirstUi || scopeLoaded)
+            ? activeLocation
+            : "",
         scopeLoaded: !locationFirstUi || scopeLoaded,
         scopeError,
         refreshLocations,

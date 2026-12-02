@@ -333,20 +333,22 @@ const Posts = () => {
         </FormField>
 
         {/* Show All */}
-        {!locationFirstUi && <FormField
-          id="showAll"
-          label="Show All Locations"
-          colSpan="lg:mt-8 col-span-12 lg:col-span-6"
-          type="checkbox"
-        >
-          <CustomCheckbox
+        {!locationFirstUi && (
+          <FormField
             id="showAll"
-            checked={params?.showAll}
-            onChange={(e) =>
-              changeParams("showAll", e.target.checked ? true : false)
-            }
-          />
-        </FormField>}
+            label="Show All Locations"
+            colSpan="lg:mt-8 col-span-12 lg:col-span-6"
+            type="checkbox"
+          >
+            <CustomCheckbox
+              id="showAll"
+              checked={params?.showAll}
+              onChange={(e) =>
+                changeParams("showAll", e.target.checked ? true : false)
+              }
+            />
+          </FormField>
+        )}
 
         <div className="col-span-12 lg:col-span-6">
           <CustomInput
