@@ -559,3 +559,21 @@ Using an approved read-only Redis/BullMQ inspection account, inspect `post-publi
 6. Roll back a domain by setting its flag to false and restarting all API and worker processes. No data rollback is required because compatibility fields and response contracts remain intact.
 
 Final verification evidence: the four-configuration Phase 3 command passed 115/115 tests with zero failures (4 explicit flag-matrix tests, 104 core authorization/worker/synchronization/lifecycle tests, and 7 Posts listing tests). The complete backend suite passed 451/451 with zero failures, skips, or cancellations. Focused JavaScript syntax checks and `git diff --check` passed. The API package does not define separate lint or production-build scripts; no frontend source changed, so no unrelated frontend build was run. No migration, flag activation, provider mutation, deployment, merge, commit, or push was performed by this gate.
+## Phase 4 — Location AI Profiles and Recurrence
+
+Phase 4 adds schema-versioned `location_ai_profiles` snapshots keyed by a unique `{user_id, location_id}` index. Profiles carry the existing business identity, website, industry, description, timezone, language, brand, voice, keywords, onboarding settings, source Organization ID and timestamps. The existing prompt interfaces consume the snapshot. Review authorization and Google reply operations keep their separate policy.
+
+With `LOCATION_FIRST_AI_RECURRENCE_ENABLED=true`, Recurrence uses exact user/location ownership and validates the canonical Google binding for planning. Missing, ambiguous or unsupported profiles block new planning for the affected location. The planner retains the recurrence key and uses insert-only occurrence upserts. Generation claims draft Posts and fences writes by attempt ID and lifecycle status. Transient generation failures can retry within the BullMQ limit. Existing scheduled Posts are excluded. Both Phase 3 flags and the Phase 4 flag default to false. Disabled Phase 4 continues to use Organization context.
+
+Run from `apps/api`, substituting the intended user ID and fresh dry-run checksum. Both commands also accept an exact `--location-id` for a narrower run.
+
+```powershell
+npm run migrate:location-ai-profiles -- --db parametrics --user-id "<user-id>"
+npm run migrate:location-ai-profiles -- --db parametrics --user-id "<user-id>" --apply --confirm-db parametrics --backup-confirmed --approve-location-ai-profile-migration --manifest-sha256 "<checksum>"
+```
+
+Remote access requires `LOCATION_AI_PROFILE_MIGRATION_MONGODB_URI` from an approved secret source and `--allow-remote-migration`. Use read-only credentials for dry-run. The dry run emits statuses and fingerprints without profile content. Apply requires the unique index, rechecks the reviewed state and only inserts missing profiles. Existing profiles and manual edits are preserved. Resolve ownership and mapping conflicts before apply and regenerate the checksum when source state changes.
+
+Activation requires the unique index, reviewed migration results, valid canonical bindings, and coordinated API and generation worker upgrades. Review pending generation jobs and verify recurrence and Review suggestions in staging. To roll back, set Phase 4 to false across all processes and restart them. Retain the profiles and legacy Organization configuration.
+
+Verification used local-only database settings and test fixtures. The focused Phase 4 suite passed 49/49 and the full backend suite passed 453/453. An earlier worker unit-test run attempted a connection to the configured remote MongoDB because it initialized an unused collection. The run was interrupted, collection initialization was made conditional, and the mocked test writes stayed in memory. No live migration ran. The canonical PRD update is pending Google Drive connector access.

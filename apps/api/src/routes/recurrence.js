@@ -7,11 +7,13 @@ import { authenticate } from "../middleware/auth.js";
 import { generationRateLimit, mutationRateLimit } from "../middleware/rateLimit.js";
 import { planForRule } from "../services/recurrencePlanner.js";
 import {
-  buildLocationScopeFilter,
   toApiError,
 } from "../services/ownership.js";
-import { requireOwnedOrganizationLocationAccess } from "../services/organizationAccess.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
+import {
+  buildAiRecurrenceScope,
+  requireAiRecurrenceLocationAccess,
+} from "../services/locationAiProfile.js";
 
 const router = Router();
 
@@ -61,7 +63,7 @@ router.get("/", authenticate, async (req, res) => {
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc } = await requireOwnedOrganizationLocationAccess({
+    const { location: loc } = await requireAiRecurrenceLocationAccess({
       userId,
       locationId,
       provider: "google",
@@ -70,7 +72,7 @@ router.get("/", authenticate, async (req, res) => {
 
     const rules = await col("recurrence_rules");
     const rule = await rules.findOne(
-      buildLocationScopeFilter(loc),
+      buildAiRecurrenceScope(loc),
       { projection: { _id: 0 } }
     );
 
@@ -89,7 +91,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc, membership } = await requireOwnedOrganizationLocationAccess({
+    const { location: loc, membership, authorizationMode } = await requireAiRecurrenceLocationAccess({
       userId,
       locationId,
       provider: "google",
@@ -101,7 +103,9 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role },
+      metadata: authorizationMode === "user_location"
+        ? { authorization_mode: "user_location" }
+        : { membership_role: membership?.role || null },
     };
 
     const body = req.body || {};
@@ -155,7 +159,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
     const now = new Date();
 
     const existing = await rules.findOne(
-      buildLocationScopeFilter(loc),
+      buildAiRecurrenceScope(loc),
       { projection: { id: 1, enabled: 1, mode: 1 } }
     );
 
@@ -193,7 +197,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
     delete setDoc.created_at;
 
     await rules.updateOne(
-      buildLocationScopeFilter(loc),
+      buildAiRecurrenceScope(loc),
       {
         $set: setDoc,
         $setOnInsert: { created_at: now },
@@ -214,10 +218,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       if (disabling || autoToManual) {
         await posts.updateMany(
           {
-            user_id: userId,
-            organization_id: loc.organization_id,
-            client_id: loc.client_id,
-            location_id: locationId,
+            ...buildAiRecurrenceScope(loc),
             recurrence_rule_id: ruleId,
             provider_post_name: null,
             status: { $in: ["scheduled", "queued"] },
@@ -239,7 +240,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
     }
 
     const saved = await rules.findOne(
-      buildLocationScopeFilter(loc),
+      buildAiRecurrenceScope(loc),
       { projection: { _id: 0 } }
     );
 
@@ -267,7 +268,7 @@ router.get("/posts", authenticate, async (req, res) => {
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc } = await requireOwnedOrganizationLocationAccess({
+    const { location: loc } = await requireAiRecurrenceLocationAccess({
       userId,
       locationId,
       provider: "google",
@@ -278,10 +279,7 @@ router.get("/posts", authenticate, async (req, res) => {
     const rows = await posts
       .find(
         {
-          user_id: userId,
-          organization_id: loc.organization_id,
-          client_id: loc.client_id,
-          location_id: locationId,
+          ...buildAiRecurrenceScope(loc),
           recurrence_rule_id: { $ne: null },
         },
         { projection: { _id: 0 } }
@@ -305,7 +303,7 @@ router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => 
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc, membership } = await requireOwnedOrganizationLocationAccess({
+    const { location: loc, membership, authorizationMode } = await requireAiRecurrenceLocationAccess({
       userId,
       locationId,
       provider: "google",
@@ -317,13 +315,15 @@ router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => 
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role },
+      metadata: authorizationMode === "user_location"
+        ? { authorization_mode: "user_location" }
+        : { membership_role: membership?.role || null },
     };
 
     const rules = await col("recurrence_rules");
     const rule = await rules.findOne(
       {
-        ...buildLocationScopeFilter(loc),
+        ...buildAiRecurrenceScope(loc),
         enabled: true,
       },
       { projection: { _id: 0 } }

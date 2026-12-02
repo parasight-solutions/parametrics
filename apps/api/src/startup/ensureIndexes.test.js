@@ -5,7 +5,22 @@ import {
   ensureReviewDuplicateArchiveIndexes,
   ensureReviewIndexes,
   ensureLocationFirstIndexes,
+  ensureLocationAiProfileIndexes,
 } from "./ensureIndexes.js";
+
+test("location AI profiles enforce one profile per user and location", async () => {
+  const created = [];
+  const collection = {
+    collectionName: "location_ai_profiles",
+    listIndexes: () => ({ toArray: async () => [] }),
+    createIndex: async (key, options) => created.push({ key, options }),
+  };
+  await ensureLocationAiProfileIndexes(collection);
+  assert.deepEqual(created, [{
+    key: { user_id: 1, location_id: 1 },
+    options: { unique: true, name: "uniq_location_ai_profiles_user_location" },
+  }]);
+});
 
 test("location-first indexes are additive and preference ownership is unique", async () => {
   const created = [];

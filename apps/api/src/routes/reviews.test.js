@@ -267,6 +267,41 @@ test("authorized manager receives an AI suggestion without publishing or updatin
   assert.equal(providerCalls, 0);
 });
 
+test("Phase 4 Review suggestions use the location profile without reading Organizations", async () => {
+  const res = response();
+  let organizationReads = 0;
+  let businessContext;
+  await suggestReviewReply({
+    user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {},
+  }, res, {
+    env: { LOCATION_FIRST_AI_RECURRENCE_ENABLED: "true", LOCATION_FIRST_REVIEWS_AUTH_ENABLED: "false" },
+    getCollection: async (name) => {
+      if (name === "reviews") return { findOne: async () => ({
+        id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+        location_id: "location-1", provider: "google", provider_sync_status: "active",
+      }) };
+      if (name === "location_ai_profiles") return {
+        find: () => ({ limit: () => ({ toArray: async () => [{
+          user_id: "user-1", location_id: "location-1", schema_version: 1, name: "Profile business",
+        }] }) }),
+      };
+      organizationReads += 1;
+      return { findOne: async () => ({ name: "Wrong Organization" }) };
+    },
+    requireAccess: async () => ({ location: {
+      id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+    }, membership: { role: "owner" } }),
+    generateSuggestion: async ({ organization }) => {
+      businessContext = organization;
+      return { suggestedReply: "Thank you.", modelUsed: "test" };
+    },
+    auditSuccess: async () => {}, auditFailure: async () => {},
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(organizationReads, 0);
+  assert.equal(businessContext.name, "Profile business");
+});
+
 test("missing and unavailable reviews cannot generate suggestions", async () => {
   for (const fixture of [
     { review: null, status: 404, code: "not_found" },

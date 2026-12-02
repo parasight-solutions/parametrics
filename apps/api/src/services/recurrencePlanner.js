@@ -3,10 +3,15 @@
 import crypto from "crypto";
 import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
-import { makeQueue } from "../lib/queues.js";
 import { resolveCanonicalLocationScope } from "./locationBinding.js";
+import {
+  locationFirstAiRecurrenceEnabled,
+  requireAiRecurrenceLocationAccess,
+  requireLocationAiProfile,
+} from "./locationAiProfile.js";
+import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
 
-const genQ = makeQueue("post-generate");
+let genQ;
 
 const LIMIT_UPSERTS_PER_RULE = 200;
 
@@ -49,6 +54,7 @@ function timesInWindow(dayLocal, count, winStartMin, winEndMin) {
 }
 
 async function enqueueGenerate(postId) {
+  genQ ||= (await import("../lib/queues.js")).makeQueue("post-generate");
   const jobId = `gen_${postId}`;
 
   try {
@@ -103,16 +109,16 @@ export async function ensurePlannerIndexesOnce() {
   _indexesReady = true;
 }
 
-export async function planForRule(rule) {
-  await ensurePlannerIndexesOnce();
+export async function planForRule(rule, dependencies = {}) {
+  await (dependencies.ensureIndexes || ensurePlannerIndexesOnce)();
 
-  const posts = await col("posts");
-  const locations = await col("locations");
-  const rules = await col("recurrence_rules");
-  const mapCol = await col("location_org_map");
+  const getCollection = dependencies.getCollection || col;
+  const posts = await getCollection("posts");
+  const rules = await getCollection("recurrence_rules");
+  const env = dependencies.env || process.env;
 
   const tz = rule.timezone || "Asia/Kolkata";
-  const nowLocal = DateTime.utc().setZone(tz);
+  const nowLocal = (dependencies.now ? DateTime.fromJSDate(dependencies.now) : DateTime.utc()).setZone(tz);
 
   const winStartMin = parseHHMM(rule.window_start || "10:00") ?? 600;
   const winEndMin = parseHHMM(rule.window_end || "18:00") ?? 1080;
@@ -123,36 +129,59 @@ export async function planForRule(rule) {
   const endLocal = nowLocal.startOf("day").plus({ days: PLAN_HORIZON_DAYS });
   const endMs = endLocal.toMillis();
 
-  const loc = await locations.findOne(
-    { id: rule.location_id, user_id: rule.user_id, provider: "google" },
-    {
-      projection: {
-        _id: 0,
-        id: 1,
-        title: 1,
-        name: 1,
-        provider_location_name: 1,
-        provider_account_name: 1,
-        integration_id: 1,
-        organization_id: 1,
-        client_id: 1,
-        org_id: 1,
-      },
-    }
-  );
+  const locationFirst = locationFirstAiRecurrenceEnabled(env);
+  const loc = locationFirst
+    ? (await (dependencies.requireAccess || requireAiRecurrenceLocationAccess)({
+        userId: rule.user_id,
+        locationId: rule.location_id,
+        provider: "google",
+        env,
+      })).location
+    : await (await getCollection("locations")).findOne(
+        { id: rule.location_id, user_id: rule.user_id, provider: "google" },
+        {
+          projection: {
+            _id: 0,
+            id: 1,
+            title: 1,
+            name: 1,
+            provider_location_name: 1,
+            provider_account_name: 1,
+            integration_id: 1,
+            organization_id: 1,
+            client_id: 1,
+            org_id: 1,
+          },
+        }
+      );
 
-  const map = await mapCol.findOne(
+  const map = locationFirst ? null : await (await getCollection("location_org_map")).findOne(
     { user_id: rule.user_id, location_id: rule.location_id },
     { projection: { _id: 0, location_id: 1, org_id: 1, organization_id: 1 } }
   );
 
   const scope = resolveCanonicalLocationScope(loc, map);
-  if (!scope.effective.organization_id) {
+  if (!locationFirst && !scope.effective.organization_id) {
     await rules.updateOne(
       { id: rule.id, user_id: rule.user_id },
       { $set: { last_error: "org_not_set_for_location", updated_at: new Date() } }
     );
     return { planned: 0, error: "org_not_set_for_location" };
+  }
+
+  let aiProfile = null;
+  if (locationFirst) {
+    try {
+      aiProfile = await requireLocationAiProfile(rule.user_id, rule.location_id, {
+        profilesCollection: await getCollection("location_ai_profiles"),
+      });
+    } catch (error) {
+      await rules.updateOne(
+        { id: rule.id, user_id: rule.user_id },
+        { $set: { last_error: error?.code || "location_ai_profile_missing", updated_at: new Date() } }
+      );
+      return { planned: 0, error: error?.code || "location_ai_profile_missing" };
+    }
   }
 
   if (!loc?.integration_id || !loc?.provider_account_name || !loc?.provider_location_name) {
@@ -238,59 +267,18 @@ export async function planForRule(rule) {
     const localYmd = tLocal.toFormat("yyyy-LL-dd");
     const recurrenceKey = `${rule.id}:${localYmd}:${occ.seq}`;
 
-    const now = new Date();
-    const mode = String(rule.mode || "manual").toLowerCase();
-    const autoPublishAt = mode === "auto" ? tUtc.toJSDate() : null;
-
-    const doc = {
+    const doc = buildRecurrencePostDocument({
       id: crypto.randomUUID(),
-      user_id: rule.user_id,
-      location_id: rule.location_id,
-
-      integration_id: loc.integration_id,
-      provider_account_name: loc.provider_account_name,
-      provider_location_name: loc.provider_location_name,
-
-      summary: "(Generating content...)",
-      image_url: null,
-
-      call_to_action_url: rule.template_cta_url || null,
-      call_to_action_type: rule.template_cta_type || null,
-      topic_type: rule.template_topic_type || "STANDARD",
-      language_code: rule.template_language_code || "en-US",
-
-      status: "draft",
-      scheduled_at: null,
-
-      planned_for: tUtc.toJSDate(),
-      auto_publish_at: autoPublishAt,
-      recurrence_mode: mode,
-
-      recurrence_rule_id: rule.id,
-      recurrence_key: recurrenceKey,
-
-      ai_status: "pending",
-      ai_org_id: scope.effective.organization_id,
-      ai_error: null,
-
-      provider_post_name: null,
-      provider_error: null,
-
-      created_at: now,
-      updated_at: now,
-    };
+      rule,
+      location: loc,
+      plannedFor: tUtc.toJSDate(),
+      recurrenceKey,
+      legacyOrganizationId: scope.effective.organization_id,
+      aiProfile,
+    });
 
     try {
-      const r = await posts.updateOne(
-        { recurrence_key: recurrenceKey },
-        { $setOnInsert: doc },
-        { upsert: true }
-      );
-
-      if (r.upsertedCount) {
-        inserted++;
-        await enqueueGenerate(doc.id);
-      }
+      if (await insertPlannedPost(posts, doc, { enqueue: dependencies.enqueue || enqueueGenerate })) inserted++;
     } catch (e) {
       if (!String(e?.message || "").includes("E11000")) {
         await rules.updateOne(

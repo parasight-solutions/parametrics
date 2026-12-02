@@ -164,6 +164,13 @@ export async function ensureLocationFirstIndexes({ preferences, locations, posts
   });
 }
 
+export async function ensureLocationAiProfileIndexes(collection) {
+  await ensureIndex(collection, { user_id: 1, location_id: 1 }, {
+    unique: true,
+    name: "uniq_location_ai_profiles_user_location",
+  });
+}
+
 export async function ensureIndexes() {
   // ---------------------------------------------------------------------------
   // auth_sessions
@@ -543,6 +550,9 @@ export async function ensureIndexes() {
     posts,
     reportRuns,
   });
+
+  const locationAiProfiles = await col("location_ai_profiles");
+  await ensureLocationAiProfileIndexes(locationAiProfiles);
 
   // ---------------------------------------------------------------------------
   // audit_logs

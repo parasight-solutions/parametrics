@@ -6,6 +6,7 @@ import path from "node:path";
 import OpenAI from "openai";
 import { col } from "../lib/mongo.js";
 import { resolveCanonicalLocationScope } from "./locationBinding.js";
+import { locationFirstAiRecurrenceEnabled, requireLocationAiProfile } from "./locationAiProfile.js";
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -123,9 +124,11 @@ export async function generateForPost(postId) {
 
   const locationScope = resolveCanonicalLocationScope(loc);
   const orgId = locationScope.effective.organization_id;
-  const org = orgId
-    ? await orgs.findOne({ id: orgId, user_id: post.user_id }, { projection: { _id: 0 } })
-    : null;
+  const org = locationFirstAiRecurrenceEnabled()
+    ? await requireLocationAiProfile(post.user_id, post.location_id)
+    : (orgId
+        ? await orgs.findOne({ id: orgId, user_id: post.user_id }, { projection: { _id: 0 } })
+        : null);
 
   const locationTitle = loc?.title || loc?.name || loc?.provider_location_name || post.location_id;
 

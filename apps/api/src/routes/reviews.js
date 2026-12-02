@@ -24,6 +24,10 @@ import {
 } from "../services/reviewAi.js";
 import { validateGoogleReviewIdentity } from "../services/googleReviewIdentity.js";
 import {
+  locationFirstAiRecurrenceEnabled,
+  requireLocationAiProfile,
+} from "../services/locationAiProfile.js";
+import {
   assertDomainResourceScope,
   buildDomainLocationScope,
   domainAuthorizationAuditMetadata,
@@ -394,14 +398,21 @@ export async function suggestReviewReply(req, res, {
       });
     }
 
-    const organizations = await getCollection("orgs");
-    const organization = await organizations.findOne(
-      { id: loc.organization_id },
-      { projection: {
-        _id: 0, name: 1, industry: 1, description: 1, brand_voice: 1,
-        language_code: 1, onboarding: 1,
-      } },
-    ) || {};
+    let organization;
+    if (locationFirstAiRecurrenceEnabled(env)) {
+      organization = await requireLocationAiProfile(userId, loc.id, {
+        profilesCollection: await getCollection("location_ai_profiles"),
+      });
+    } else {
+      const organizations = await getCollection("orgs");
+      organization = await organizations.findOne(
+        { id: loc.organization_id },
+        { projection: {
+          _id: 0, name: 1, industry: 1, description: 1, brand_voice: 1,
+          language_code: 1, onboarding: 1,
+        } },
+      ) || {};
+    }
     const generated = await generateSuggestion({ review, organization, location: loc, tone });
 
     await writeSuccessAudit(req, "review.reply.suggest", {
