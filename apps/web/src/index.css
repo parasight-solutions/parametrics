@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@source "../../shared";
 
 html, body, #root {
   height: 100%;

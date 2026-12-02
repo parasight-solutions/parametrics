@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api } from "../apiClient";
-import GoogleAccountSelection from "../../../shared/GoogleAccountSelection";
+import GoogleAccountSelection from "../components/GoogleAccountSelection";
 import { locationFirstUi } from "../lib/locationFirst";
 
 function fmtDate(d) {

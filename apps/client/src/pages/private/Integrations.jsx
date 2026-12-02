@@ -12,7 +12,7 @@ import useApi from "../../hooks/useApi";
 import { integrationsEndpoints } from "../../services/integrations.service";
 
 import { useNotify } from "../../context/notification/useNotify";
-import GoogleAccountSelection from "../../../../shared/GoogleAccountSelection";
+import GoogleAccountSelection from "../../components/integrations/GoogleAccountSelection";
 import { googleConnectUrl, locationFirstRequest, locationFirstUi } from "../../services/locationFirst.service";
 import { useLocation as useLocationScope } from "../../context/location/useLocation";
 

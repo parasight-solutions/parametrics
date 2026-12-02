@@ -1,5 +1,8 @@
+import CustomSelect from "../ui/CustomSelect";
+import CustomButton from "../ui/CustomButton";
+import FormField from "../ui/FormField";
 import { useEffect, useState } from "react";
-import { accountsForIdentity, isSelectionConflict, selectionPayload } from "./locationSelection.js";
+import { accountsForIdentity, isSelectionConflict, selectionPayload } from "../../services/locationSelection.js";
 
 export default function GoogleAccountSelection({ request, connectUrl, onScopeChange }) {
   const [state, setState] = useState(null);
@@ -66,25 +69,22 @@ export default function GoogleAccountSelection({ request, connectUrl, onScopeCha
     {state && state.selectionStatus !== "migration_required" &&
       (!state.connected || state.selectionStatus === "revalidation_required") && <a className="underline" href={connectUrl}>Connect Google</a>}
     {!!accounts.length && <div className="flex flex-wrap gap-3">
-      <label>GBP account{" "}
-        <select className="rounded border p-2" value={choice} disabled={busy}
-          onChange={(event) => setChoice(event.target.value)}>
-          <option value="">Select an account</option>
-          {accounts.map((account) => <option key={account.name} value={account.name}>{account.accountName || account.name}</option>)}
-        </select>
-      </label>
-      <button className="rounded border px-3" disabled={busy || !choice}
+      <FormField id="google-account" label="GBP account">
+        <CustomSelect id="google-account" value={choice} onChange={setChoice} disabled={busy}
+          placeholder="Select an account" options={accounts.map((account) => ({ value: account.name, label: account.accountName || account.name }))} />
+      </FormField>
+      <CustomButton type="button" name="Save account" loading={busy} disabled={!choice}
         onClick={() => run(async () => {
           await request(base + "/selection", { method: "PUT", body: selectionPayload(state, choice) });
           onScopeChange();
           await load();
           setMessage("Google account selection saved.");
-        })}>Save account</button>
+        })} />
     </div>}
     {state?.selectionStatus === "valid" && <div>
       <p>Selected account: {state.providerAccountName}</p>
       <ul>{locations.map((location) => <li key={location.name}>{location.title || location.name}</li>)}</ul>
-      {state.locationFirstDiscovery ? <button className="rounded border px-3 py-2"
+      {state.locationFirstDiscovery ? <CustomButton type="button" name="Import locations from selected account"
         disabled={busy || !locations.length || choice !== state.providerAccountName}
         onClick={() => run(async () => {
           await request(base + "/locations/import", { method: "POST", body: {
@@ -92,7 +92,7 @@ export default function GoogleAccountSelection({ request, connectUrl, onScopeCha
           } });
           onScopeChange();
           setMessage("Location import completed. Check the location picker for available locations.");
-        })}>Import locations from selected account</button> :
+        })} /> :
         <p>Selected-account import becomes available when the backend location-first discovery flag is enabled.</p>}
     </div>}
     {busy && <p role="status">Working…</p>}

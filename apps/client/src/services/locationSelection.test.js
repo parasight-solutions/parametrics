@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountsForIdentity, isSelectionConflict, selectionPayload } from "../../../shared/locationSelection.js";
+import { accountsForIdentity, isSelectionConflict, selectionPayload } from "./locationSelection.js";
 
 describe("canonical Google selection", () => {
   it("limits account options to the canonical identity, including shared accounts", () => {

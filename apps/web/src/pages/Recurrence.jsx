@@ -5,7 +5,7 @@ import RecurrenceLab from "../components/RecurrenceLab";
 import { getActiveLocationId } from "../session";
 import { locationFirstUi } from "../lib/locationFirst";
 import { api } from "../apiClient";
-import { useLocationFirstCapability } from "../../../shared/useLocationFirstCapability";
+import { useLocationFirstCapability } from "../hooks/useLocationFirstCapability";
 
 export default function Recurrence({ onLogout }) {
   const [locationId, setLocationId] = useState(getActiveLocationId());

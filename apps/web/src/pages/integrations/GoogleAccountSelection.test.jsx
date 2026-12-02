@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import GoogleAccountSelection from "../../../../shared/GoogleAccountSelection";
+import GoogleAccountSelection from "../../components/GoogleAccountSelection";
 
 afterEach(cleanup);
 

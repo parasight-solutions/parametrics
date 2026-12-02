@@ -5,7 +5,7 @@ import { useCachedApi } from "../hooks/useCachedApi";
 import { api } from "../apiClient";
 import { getActiveLocationId } from "../session";
 import { locationFirstUi } from "../lib/locationFirst";
-import { useLocationFirstCapability } from "../../../shared/useLocationFirstCapability";
+import { useLocationFirstCapability } from "../hooks/useLocationFirstCapability";
 import {
   buildDashboardReportPayload,
   downloadBlob,

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ActiveLocationPicker from "./ActiveLocationPicker";
 import { getActiveLocationId } from "../session";
-import LocationAiProfileForm from "../../../shared/LocationAiProfileForm";
+import LocationAiProfileForm from "./LocationAiProfileForm";
 
 async function defaultRequest(path, opts = {}) {
   const res = await fetch(path, {

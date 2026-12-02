@@ -5,7 +5,7 @@ import ActiveLocationPicker from "../components/ActiveLocationPicker";
 import { api } from "../apiClient";
 import { getActiveLocationId } from "../session";
 import { locationFirstUi } from "../lib/locationFirst";
-import { useLocationFirstCapability } from "../../../shared/useLocationFirstCapability";
+import { useLocationFirstCapability } from "../hooks/useLocationFirstCapability";
 import { downloadBlob } from "../reportDownloads";
 import {
   REPORT_LIST_LIMIT_DEFAULT,
