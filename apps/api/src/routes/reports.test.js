@@ -14,6 +14,8 @@ import {
   listReportRunsForUser,
 } from "./reports.js";
 import reportsRouter from "./reports.js";
+import { auditReportOwnership, resolveReportsAuditOptions } from "../services/reportOwnershipAudit.js";
+import { buildReportRunListQuery, ensureLocationReportDefinition } from "../services/reportStore.js";
 import {
   generationRateLimit,
   reportDownloadRateLimit,
@@ -21,6 +23,129 @@ import {
 } from "../middleware/rateLimit.js";
 
 const fixedNow = new Date("2026-05-01T12:00:00.000Z");
+
+const phase5Env = { LOCATION_FIRST_REPORTS_ENABLED: "true" };
+
+test("location history scopes canonical and requester-owned historical reports", async () => {
+  let query;
+  await listReportRunsForUser({ user: { user_id: "owner" }, query: { locationId: "loc", organizationId: "forged" }, deps: {
+    env: phase5Env,
+    requireUserLocationAccess: async (user, location) => {
+      assert.deepEqual([user, location], ["owner", "loc"]);
+      return { id: location };
+    },
+    listReportRuns: async (filter) => {
+      query = buildReportRunListQuery(filter);
+      return { runs: [], pagination: {} };
+    },
+  } });
+  assert.deepEqual(query, {
+    location_id: "loc",
+    $or: [
+      { user_id: "owner", requested_by_user_id: { $in: ["owner", null] } },
+      { user_id: null, requested_by_user_id: "owner" },
+    ],
+  });
+});
+
+test("location-first downloads reject foreign and conflicting owners before reading storage", async () => {
+  for (const run of [
+    { user_id: "foreign", requested_by_user_id: "owner", location_id: "loc" },
+    { user_id: "owner", requested_by_user_id: "foreign", location_id: "loc" },
+    { location_id: "loc" },
+    { requested_by_user_id: "owner", location_id: " " },
+  ]) {
+    await assert.rejects(downloadReportOutputForUser({
+      runId: "run", format: "pdf", user: { user_id: "owner" },
+      deps: { env: phase5Env, getReportRunById: async () => run,
+        requireUserLocationAccess: async () => assert.fail("must deny before location lookup") },
+    }), { code: "report_run_not_found" });
+  }
+});
+
+test("historical location downloads use the persisted storage key", async () => {
+  const result = await downloadReportOutputForUser({
+    runId: "run", format: "pdf", user: { user_id: "owner" },
+    deps: {
+      env: phase5Env,
+      getReportRunById: async () => ({ id: "run", requested_by_user_id: "owner", location_id: "loc",
+        outputs: [{ format: "pdf", status: "succeeded", storage_provider: "local", storage_key: "original/run.pdf", size: 3 }] }),
+      requireUserLocationAccess: async (user, location) => assert.deepEqual([user, location], ["owner", "loc"]),
+      reportStorage: { async readOutput(output) {
+        assert.equal(output.storage_key, "original/run.pdf");
+        return Buffer.from("pdf");
+      } },
+    },
+  });
+  assert.equal(result.buffer.toString(), "pdf");
+});
+
+test("location-first generation requires a location before doing any work", async () => {
+  await assert.rejects(generateDashboardSnapshotReport({
+    user: { user_id: "owner" }, body: { organization_id: "org" }, deps: { env: phase5Env },
+  }), { status: 400, message: "location_id is required" });
+});
+
+test("location-first generation persists trusted scope and ignores forged tenant fields and definition ID", async () => {
+  const collections = store();
+  const result = await generateDashboardSnapshotReport({
+    user: { user_id: "user_1" },
+    body: sampleBody({ user_id: "foreign", organization_id: "forged", organizationId: "forged-alias",
+      client_id: "forged", clientId: "forged-alias", report_id: "foreign-report", requested_formats: ["pdf"] }),
+    storeOptions: { collections },
+    now: fixedNow,
+    deps: {
+      env: phase5Env,
+      requireUserLocationAccess: async (userId, locationId, opts) => {
+        assert.deepEqual([userId, locationId, opts.requireCanonicalSelection], ["user_1", "loc_1", true]);
+        return ownedLocation({ organization_id: null, client_id: null });
+      },
+      ensureLocationReportDefinition: async () => ({ id: "owned-definition" }),
+      reportStorage: memoryStorage(),
+    },
+  });
+  const run = result.report_run;
+  assert.deepEqual([run.user_id, run.requested_by_user_id, run.location_id, run.organization_id, run.client_id, run.report_id],
+    ["user_1", "user_1", "loc_1", null, null, "owned-definition"]);
+  assert.equal(run.status, "succeeded");
+});
+
+test("report definitions use a canonical insert-only upsert", async () => {
+  const rows = new Map();
+  const reports = {
+    async updateOne(filter, patch, options) {
+      assert.deepEqual(options, { upsert: true });
+      assert.deepEqual(filter, { user_id: "owner", location_id: "loc", report_key: "snapshot" });
+      const key = JSON.stringify(filter);
+      if (!rows.has(key)) rows.set(key, patch.$setOnInsert);
+    },
+    findOne: async (filter) => rows.get(JSON.stringify(filter)),
+  };
+  const run = { user_id: "owner", location_id: "loc", report_key: "snapshot" };
+  const options = { collections: { reports, reportRuns: {} } };
+  const first = await ensureLocationReportDefinition(run, options);
+  assert.equal((await ensureLocationReportDefinition(run, options)).id, first.id);
+  assert.equal(rows.size, 1);
+});
+
+test("Reports audit uses only reads and refuses apply and implicit remote access", async () => {
+  assert.throws(() => resolveReportsAuditOptions(["--db", "db", "--apply"], {}), /read-only/);
+  assert.equal(resolveReportsAuditOptions(["--db", "db"], { MONGODB_URI: "mongodb+srv://remote" }).remote, false);
+  assert.throws(() => resolveReportsAuditOptions(["--db", "db"], {
+    LOCATION_FIRST_REPORTS_AUDIT_MONGODB_URI: "mongodb+srv://remote",
+  }), { code: "audit_remote_confirmation_required" });
+  const summary = await auditReportOwnership({ collection(name) {
+    return { find() {
+      if (name === "locations") return { limit: () => ({ toArray: async () => [{ id: "loc" }] }) };
+      return name === "reports" ? [] : [
+        { requested_by_user_id: "owner", location_id: "loc", outputs: [{ storage_key: "private/path" }] },
+        { user_id: "other", requested_by_user_id: "owner", location_id: "loc" },
+      ];
+    } };
+  } });
+  assert.deepEqual(summary.report_runs, { counts: { compatible_legacy_location: 1, ambiguous_owner: 1 }, storedOutputs: 1 });
+  assert.doesNotMatch(JSON.stringify(summary), /private\/path/);
+});
 
 class MemoryCollection {
   constructor() {

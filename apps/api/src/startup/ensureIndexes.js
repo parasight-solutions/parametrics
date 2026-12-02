@@ -455,6 +455,14 @@ export async function ensureIndexes() {
   // ---------------------------------------------------------------------------
   const reports = await col("reports");
 
+  await ensureIndex(reports, { user_id: 1, location_id: 1, report_key: 1 }, {
+    unique: true,
+    name: "uniq_reports_user_location_key",
+    partialFilterExpression: {
+      user_id: { $type: "string" }, location_id: { $type: "string" }, report_key: { $type: "string" },
+    },
+  });
+
   await ensureIndex(reports, { id: 1 }, {
     unique: true,
     name: "uniq_reports_id",

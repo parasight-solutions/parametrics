@@ -577,3 +577,23 @@ Remote access requires `LOCATION_AI_PROFILE_MIGRATION_MONGODB_URI` from an appro
 Activation requires the unique index, reviewed migration results, valid canonical bindings, and coordinated API and generation worker upgrades. Review pending generation jobs and verify recurrence and Review suggestions in staging. To roll back, set Phase 4 to false across all processes and restart them. Retain the profiles and legacy Organization configuration.
 
 Verification used local-only database settings and test fixtures. The focused Phase 4 suite passed 49/49 and the full backend suite passed 453/453. An earlier worker unit-test run attempted a connection to the configured remote MongoDB because it initialized an unused collection. The run was interrupted, collection initialization was made conditional, and the mocked test writes stayed in memory. No live migration ran. The canonical PRD update is pending Google Drive connector access.
+## Phase 5 — Reports location-first verification gate
+
+The Dashboard snapshot route generates PDF and XLSX synchronously, persists a pending run, marks it running, generates and stores outputs, then records success or failure. No Reports queue, independent worker, or automatic retry was found. The existing endpoints continue to return run metadata, files and history pagination in their previous envelopes. The legacy web Dashboard and Report History consume those endpoints. No new-client runtime Reports consumer was found.
+
+With `LOCATION_FIRST_REPORTS_ENABLED=true`, generation requires an owned location and a validated canonical Google binding. New definitions are insert-only upserts under the unique partial `{user_id, location_id, report_key}` index. New runs retain location-derived legacy fields where available. New artifacts use the existing storage layout with a user partition. Downloads resolve the stored output by authorized run ID and format and retain the existing size and checksum checks.
+
+An owned location history includes canonical runs and historical location runs with the same stored requester. Conflicting or missing identities and ambiguous location bindings deny access. An Organization-only legacy run requires both the original requester and the existing broad Organization role. The legacy History organization selector lists permitted runs using server-verified owned locations. Historical storage keys and artifacts are preserved. The previously observed thirteen location-compatible and three legacy runs remain historical observations.
+
+Run the read-only audit from `apps/api`:
+
+```powershell
+npm run audit:reports-location-first -- --db parametrics
+npm run audit:reports-location-first -- --db parametrics --allow-remote-readonly --confirm-db parametrics
+```
+
+For the remote command, supply `LOCATION_FIRST_REPORTS_AUDIT_MONGODB_URI` through the approved secret source using a read-only database account. The CLI ignores the general application URI, rejects URI arguments and apply, and reports counts without identities or storage paths. No backfill is needed for compatible historical rows. The audit was verified with fixtures and was not run against production.
+
+Deploy the API with the flag disabled. Verify index creation and audit results, then smoke-test owned generation and historical downloads in staging before enabling consistently across API instances. Roll back by disabling the flag and restarting all API instances. Keep the index, persisted runs and files. Canonical runs without legacy Organization scope require the enabled policy for download, so include these runs in rollback testing. Phase 4 remains code-verified at 49 focused and 453 backend tests, with live migration and activation pending.
+
+Phase 5 verification passed 114/114 focused and 460/460 full backend tests with loopback database and Redis settings and in-memory Reports fixtures. The canonical PRD was unavailable for reading or editing because the Google Drive connector is not installed in this session. The local audit records the Phase 4 and Phase 5 evidence for the pending PRD update.

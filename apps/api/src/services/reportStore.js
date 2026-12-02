@@ -42,20 +42,23 @@ function normalizeStatus(value, allowed, fallback, code) {
 }
 
 function normalizeScope(input = {}) {
+  const userId = cleanStr(input.user_id, 200);
   const organizationId = cleanStr(input.organization_id || input.organizationId, 200);
   const clientId = cleanStr(input.client_id || input.clientId, 200);
   const locationId = cleanStr(input.location_id || input.locationId, 200);
 
-  if (!organizationId) {
+  if (userId && !locationId) throw makeError("missing_report_scope", "location_id is required for user-scoped reports");
+  if (!userId && !organizationId) {
     throw makeError("missing_report_scope", "organization_id is required for report persistence");
   }
 
-  if (locationId && !clientId) {
+  if (!userId && locationId && !clientId) {
     throw makeError("missing_report_scope", "client_id is required when location_id is set");
   }
 
   return {
-    organization_id: organizationId,
+    ...(userId ? { user_id: userId } : {}),
+    organization_id: organizationId || null,
     client_id: clientId || null,
     location_id: locationId || null,
   };
@@ -165,6 +168,7 @@ export function buildReportDefinitionDoc(input = {}, opts = {}) {
     name,
     type,
     scope: { ...scope },
+    ...(scope.user_id ? { user_id: scope.user_id } : {}),
     organization_id: scope.organization_id,
     client_id: scope.client_id,
     location_id: scope.location_id,
@@ -184,6 +188,24 @@ export async function createReportDefinition(input = {}, options = {}) {
   return doc;
 }
 
+export async function ensureLocationReportDefinition(run, options = {}) {
+  const { reports } = await resolveCollections(options);
+  const doc = buildReportDefinitionDoc({
+    user_id: run.user_id, location_id: run.location_id, report_key: run.report_key,
+    name: run.report_name, type: run.report_type, default_formats: run.requested_formats,
+    created_by_user_id: run.user_id,
+  }, options);
+  const filter = { user_id: doc.user_id, location_id: doc.location_id, report_key: doc.report_key };
+  try {
+    await reports.updateOne(filter, { $setOnInsert: doc }, { upsert: true });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+  }
+  const saved = await reports.findOne(filter);
+  if (!saved) throw makeError("report_definition_missing", "report definition could not be resolved");
+  return saved;
+}
+
 export function buildReportRunDoc(reportRun = {}, opts = {}) {
   const now = opts.now || new Date();
   const scope = normalizeScope(reportRun);
@@ -199,6 +221,7 @@ export function buildReportRunDoc(reportRun = {}, opts = {}) {
     outputs: normalizeOutputs(reportRun.outputs),
     input_snapshot_summary: sanitizeReportMetadata(reportRun.input_snapshot_summary || {}),
     filters: sanitizeReportMetadata(reportRun.filters || {}),
+    ...(scope.user_id ? { user_id: scope.user_id } : {}),
     organization_id: scope.organization_id,
     client_id: scope.client_id,
     location_id: scope.location_id,
@@ -373,8 +396,9 @@ function normalizeListFormat(value) {
 }
 
 export function buildReportRunListQuery(filter = {}) {
+  const user_id = cleanStr(filter.user_id, 200);
   const organization_id = cleanStr(filter.organization_id || filter.organizationId, 200);
-  if (!organization_id) {
+  if (!user_id && !organization_id) {
     throw makeError("missing_report_scope", "organization_id is required for report run listing");
   }
 
@@ -390,7 +414,20 @@ export function buildReportRunListQuery(filter = {}) {
     throw makeError("invalid_date_range", "date_from must be on or before date_to");
   }
 
-  const query = { organization_id };
+  if (user_id && !location_id) throw makeError("missing_report_scope", "location_id is required");
+  const query = user_id ? { $or: [
+    { user_id, requested_by_user_id: { $in: [user_id, null] } },
+    { user_id: null, requested_by_user_id: user_id },
+  ] } : { organization_id };
+  if (filter.ownerHistory) {
+    const { userId, ownedIds, includeLegacy } = filter.ownerHistory;
+    const location_id = { $in: ownedIds };
+    query.$or = [
+      { location_id, user_id: userId, requested_by_user_id: { $in: [userId, null] } },
+      { location_id, user_id: null, requested_by_user_id: userId },
+    ];
+    if (includeLegacy) query.$or.push({ location_id: null, user_id: null, requested_by_user_id: userId });
+  }
   if (client_id) query.client_id = client_id;
   if (location_id) query.location_id = location_id;
   if (status) query.status = status;

@@ -6,7 +6,7 @@ import {
   reportDownloadRateLimit,
   reportListRateLimit,
 } from "../middleware/rateLimit.js";
-import { requireOwnedLocation, toApiError } from "../services/ownership.js";
+import { requireOwnedLocation, requireUserLocationAccess, toApiError } from "../services/ownership.js";
 import { auditFailure, auditQueued, auditSuccess } from "../services/auditLog.js";
 import { buildDashboardSnapshotReportRun } from "../services/reportService.js";
 import { buildPdfOutputResult } from "../services/reportPdf.js";
@@ -21,6 +21,7 @@ import {
   markReportRunRunning,
   markReportRunSucceeded,
   savePendingReportRun,
+  ensureLocationReportDefinition,
 } from "../services/reportStore.js";
 import {
   isMembershipAssignedToLocation,
@@ -29,9 +30,21 @@ import {
   requireOrganizationRole,
 } from "../services/organizationAccess.js";
 import { getDefaultReportStorage } from "../services/reportStorage.js";
+import { col } from "../lib/mongo.js";
 import crypto from "node:crypto";
 
 const router = Router();
+const reportsEnabled = (deps) => String((deps.env || process.env).LOCATION_FIRST_REPORTS_ENABLED || "").trim().toLowerCase() === "true";
+
+async function ownedReportLocation(userId, locationId, deps, providerBinding = false) {
+  if (!locationId) throw makeError(400, "bad_request", "location_id is required");
+  return (deps.requireUserLocationAccess || requireUserLocationAccess)(userId, locationId, {
+    ...deps.userLocationOptions,
+    provider: "google",
+    requireProviderBinding: providerBinding,
+    requireCanonicalSelection: providerBinding,
+  });
+}
 const MAX_TOTAL_FILE_BYTES = 5 * 1024 * 1024;
 const DASHBOARD_REPORT_GENERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
 const DASHBOARD_REPORT_ORGANIZATION_ROLES = Object.freeze(["owner", "admin"]);
@@ -257,7 +270,7 @@ export async function persistOutputsToStorage(reportRun, generated, storage, opt
 
     try {
       const meta = await storage.writeOutput({
-        organization_id: reportRun.organization_id,
+        organization_id: reportRun.user_id || reportRun.organization_id,
         run_id: reportRun.id,
         format: output.format,
         content_type: file.content_type,
@@ -290,21 +303,24 @@ export async function generateDashboardSnapshotReport({
     throw makeError(401, "unauthorized", "Unauthorized");
   }
 
+  const locationFirst = reportsEnabled(deps);
   const organizationId = cleanStr(body.organization_id || body.organizationId, 200);
-  if (!organizationId) {
+  if (!locationFirst && !organizationId) {
     throw makeError(400, "bad_request", "organization_id is required");
   }
 
   const locationId = cleanStr(body.location_id || body.locationId, 200);
   const clientId = cleanStr(body.client_id || body.clientId, 200);
-  if (locationId && !clientId) {
+  if (!locationFirst && locationId && !clientId) {
     throw makeError(400, "bad_request", "client_id is required when location_id is provided");
   }
 
   let locationDoc = null;
   let membership = null;
 
-  if (locationId) {
+  if (locationFirst) {
+    locationDoc = await ownedReportLocation(userId, locationId, deps, true);
+  } else if (locationId) {
     const ownedLocation = deps.requireOwnedLocation || requireOwnedLocation;
     locationDoc = await ownedLocation(userId, locationId, { provider: "google" });
     const requireLocationAccess = deps.requireOrganizationLocationAccess || requireOrganizationLocationAccess;
@@ -326,7 +342,12 @@ export async function generateDashboardSnapshotReport({
 
   if (onMembership) await onMembership(membership);
 
-  const reportInput = buildReportInput({ body, user, locationDoc });
+  const reportInput = locationFirst ? {
+    ...body, user_id: userId, requested_by_user_id: userId, report_type: "dashboard_snapshot",
+    organization_id: locationDoc.organization_id || null, client_id: locationDoc.client_id || null,
+    organizationId: null, clientId: null,
+    location_id: locationDoc.id,
+  } : buildReportInput({ body, user, locationDoc });
   let run = null;
   let outputs = [];
 
@@ -335,6 +356,11 @@ export async function generateDashboardSnapshotReport({
       now,
       ...buildRunOptions,
     });
+    if (locationFirst) {
+      reportRun.user_id = userId;
+      const definition = await (deps.ensureLocationReportDefinition || ensureLocationReportDefinition)(reportRun, storeOptions);
+      reportRun.report_id = definition.id;
+    }
 
     run = await (deps.savePendingReportRun || savePendingReportRun)(reportRun, storeOptions);
     if (onPendingRun) await onPendingRun(run);
@@ -461,8 +487,47 @@ export async function listReportRunsForUser({
     throw mapValidationError(error);
   }
 
+  if (reportsEnabled(deps) && filter.location_id) {
+    const location = await ownedReportLocation(userId, filter.location_id, deps);
+    const result = await (deps.listReportRuns || listReportRuns)({
+      ...filter, organization_id: null, client_id: null, user_id: userId, location_id: location.id,
+    }, storeOptions);
+    return { report_runs: result.runs, pagination: result.pagination, membership_role: null };
+  }
+
   if (!filter.organization_id) {
     throw makeError(400, "bad_request", "organization_id is required");
+  }
+
+  if (reportsEnabled(deps)) {
+    const locations = deps.userLocationOptions?.locationsCollection || await col("locations");
+    const candidates = await locations.find({
+      user_id: userId, organization_id: filter.organization_id, provider: "google",
+      ...(filter.client_id ? { client_id: filter.client_id } : {}),
+    }, { projection: { id: 1 } }).toArray();
+    const ownedIds = [];
+    for (const id of new Set(candidates.map((candidate) => candidate.id).filter(Boolean))) {
+      try {
+        const location = await ownedReportLocation(userId, id, deps);
+        if (location.organization_id === filter.organization_id &&
+          (!filter.client_id || location.client_id === filter.client_id)) ownedIds.push(location.id);
+      } catch (error) {
+        if (![404, 409].includes(error.status)) throw error;
+      }
+    }
+    let includeLegacy = false;
+    try {
+      const membership = await (deps.requireOrganizationMembership || requireOrganizationMembership)({
+        organizationId: filter.organization_id, userId,
+      }, deps.organizationAccessOptions || {});
+      includeLegacy = REPORT_RUN_LIST_BROAD_ROLES.includes(String(membership?.role || "").toLowerCase());
+    } catch (error) {
+      if (![403, 404].includes(error.status)) throw error;
+    }
+    const result = await (deps.listReportRuns || listReportRuns)({
+      ...filter, ownerHistory: { userId, ownedIds, includeLegacy },
+    }, storeOptions);
+    return { report_runs: result.runs, pagination: result.pagination, membership_role: null };
   }
 
   const requireMembership = deps.requireOrganizationMembership || requireOrganizationMembership;
@@ -684,25 +749,40 @@ export async function downloadReportOutputForUser({
   }
 
   const organizationId = cleanStr(run.organization_id, 200);
-  if (!organizationId) {
-    throw makeError(404, "report_run_not_found", "report run not found");
+  let role = null;
+  const locationFirst = reportsEnabled(deps);
+  if (locationFirst) {
+    const requester = run.requested_by_user_id;
+    const locationId = cleanStr(run.location_id, 200);
+    const validOwner = run.user_id == null
+      ? requester === userId
+      : run.user_id === userId && (requester == null || requester === userId) && Boolean(locationId);
+    if (!validOwner || (run.location_id != null && run.location_id !== (locationId || null))) {
+      throw makeError(404, "report_run_not_found", "report run not found");
+    }
+    if (locationId) await ownedReportLocation(userId, locationId, deps);
   }
+  if (!locationFirst || !run.location_id) {
+    if (!organizationId) {
+      throw makeError(404, "report_run_not_found", "report run not found");
+    }
 
-  const requireMembership = deps.requireOrganizationMembership || requireOrganizationMembership;
-  const membership = await requireMembership({
-    organizationId,
-    userId,
-  }, deps.organizationAccessOptions || {});
+    const requireMembership = deps.requireOrganizationMembership || requireOrganizationMembership;
+    const membership = await requireMembership({
+      organizationId,
+      userId,
+    }, deps.organizationAccessOptions || {});
 
-  const role = String(membership?.role || "").toLowerCase();
-  if (
-    !REPORT_DOWNLOAD_BROAD_ROLES.includes(role)
-    && !REPORT_DOWNLOAD_SCOPED_ROLES.includes(role)
-  ) {
-    throw makeError(403, "organization_role_required", "required organization role is missing");
+    role = String(membership?.role || "").toLowerCase();
+    if (
+      !REPORT_DOWNLOAD_BROAD_ROLES.includes(role)
+      && !REPORT_DOWNLOAD_SCOPED_ROLES.includes(role)
+    ) {
+      throw makeError(403, "organization_role_required", "required organization role is missing");
+    }
+
+    assertManagerOrViewerDownloadScope(run, membership);
   }
-
-  assertManagerOrViewerDownloadScope(run, membership);
 
   const findOutput = deps.findReportRunOutput || findReportRunOutput;
   const output = findOutput(run, cleanFormat);

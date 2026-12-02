@@ -25,6 +25,7 @@
     "reviews:dedupe": "node src/scripts/cleanup.duplicate-google-reviews.js",
     "posts:requeue-due": "node src/scripts/requeue_due_posts.mjs",
     "audit:location-first": "node src/scripts/audit.location-first.js",
+    "audit:reports-location-first": "node src/scripts/audit.reports-location-first.js",
     "migrate:location-first:phase2": "node src/scripts/migrate.location-first-phase2.js",
     "migrate:location-ai-profiles": "node src/scripts/migrate.location-ai-profiles.js",
 
