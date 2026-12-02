@@ -162,6 +162,23 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
         if (!integration || integration.active === false || integration.needs_reauth === true) {
             throw makeError(409, "invalid_provider_binding", "location provider binding is invalid");
         }
+
+        if (options.requireCanonicalSelection) {
+            const preferences = options.preferencesCollection || await col("google_user_preferences");
+            const preference = await preferences.findOne({ user_id: uid });
+            const validatedAt = preference?.validated_at instanceof Date
+                ? preference.validated_at
+                : new Date(preference?.validated_at || Number.NaN);
+            const validSelection = preference &&
+                preference.integration_id === integrationId &&
+                preference.provider_account_name === accountName &&
+                preference.provider_subject === integration.provider_subject &&
+                Number.isSafeInteger(Number(preference.version)) && Number(preference.version) >= 1 &&
+                !Number.isNaN(validatedAt.getTime());
+            if (!validSelection) {
+                throw makeError(409, "canonical_google_selection_mismatch", "location does not match the canonical Google selection");
+            }
+        }
     }
     return location;
 }

@@ -108,6 +108,36 @@ test("reviews endpoint authorizes before running a tenant-scoped facet", async (
   });
 });
 
+test("reviews endpoint uses only authenticated user and location scope when location-first is enabled", async () => {
+  let pipeline;
+  let syncFilter;
+  const loc = {
+    id: "location-1", user_id: "owner-1", organization_id: "legacy-org", client_id: "legacy-client",
+  };
+  const res = response();
+  await getReviews({
+    user: { user_id: "owner-1" }, query: { locationId: "location-1" },
+  }, res, {
+    env: { LOCATION_FIRST_REVIEWS_AUTH_ENABLED: "true" },
+    requireAccess: async ({ userId, locationId }) => {
+      assert.equal(userId, "owner-1");
+      assert.equal(locationId, "location-1");
+      return { location: loc, membership: null, authorizationMode: "user_location" };
+    },
+    getCollection: async (name) => {
+      if (name === "reviews") return {
+        aggregate(value) { pipeline = value; return { toArray: async () => [] }; },
+      };
+      return { findOne: async (filter) => { syncFilter = filter; return null; } };
+    },
+  });
+  assert.deepEqual(pipeline[0].$match, {
+    user_id: "owner-1", location_id: "location-1", provider: "google",
+  });
+  assert.deepEqual(syncFilter, { user_id: "owner-1", location_id: "location-1" });
+  assert.equal(res.statusCode, 200);
+});
+
 test("reviews endpoint rejects invalid query input without reading reviews", async () => {
   let reviewReads = 0;
   const res = response();

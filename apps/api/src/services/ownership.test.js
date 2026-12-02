@@ -93,6 +93,38 @@ test("requireUserLocationAccess rejects a foreign integration binding for remote
   }), (error) => error.code === "invalid_provider_binding");
 });
 
+test("requireUserLocationAccess validates the canonical Google selection when requested", async () => {
+  const preference = {
+    user_id: "user-1", integration_id: "int-1", provider_account_name: "accounts/1",
+    provider_subject: "subject-1", validated_at: new Date("2026-12-02T00:00:00Z"), version: 1,
+  };
+  const result = await requireUserLocationAccess("user-1", "loc-1", {
+    provider: "google",
+    requireProviderBinding: true,
+    requireCanonicalSelection: true,
+    locationsCollection: collectionWith(googleLocation),
+    integrationsCollection: collectionWith({ id: "int-1", user_id: "user-1", provider: "google", provider_subject: "subject-1", active: true }),
+    preferencesCollection: collectionWith(preference),
+  });
+  assert.equal(result.id, "loc-1");
+
+  for (const invalid of [
+    null,
+    { ...preference, integration_id: "int-2" },
+    { ...preference, provider_account_name: "accounts/2" },
+    { ...preference, validated_at: null },
+  ]) {
+    await assert.rejects(requireUserLocationAccess("user-1", "loc-1", {
+      provider: "google",
+      requireProviderBinding: true,
+      requireCanonicalSelection: true,
+      locationsCollection: collectionWith(googleLocation),
+      integrationsCollection: collectionWith({ id: "int-1", user_id: "user-1", provider: "google", provider_subject: "subject-1", active: true }),
+      preferencesCollection: collectionWith(invalid),
+    }), (error) => error.code === "canonical_google_selection_mismatch");
+  }
+});
+
 test("assertResourceMatchesUserLocation rejects cross-user resources", () => {
   assert.throws(
     () => assertResourceMatchesUserLocation({ user_id: "user-2", location_id: "loc-1" }, googleLocation, "post"),

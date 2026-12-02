@@ -21,14 +21,11 @@ import {
   syncRateLimit,
 } from "../middleware/rateLimit.js";
 import {
-  assertDocMatchesLocationScope,
-  requireOwnedLocation,
   toApiError,
 } from "../services/ownership.js";
 import {
   isMembershipAssignedToLocation,
   isOrganizationRoleAllowed,
-  requireOwnedOrganizationLocationAccess,
 } from "../services/organizationAccess.js";
 import { auditQueued, auditSuccess } from "../services/auditLog.js";
 import {
@@ -55,6 +52,13 @@ import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSy
 import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
+import {
+  assertDomainResourceScope,
+  buildDomainLocationScope,
+  domainAuthorizationAuditMetadata,
+  locationFirstDomainAuthorizationEnabled,
+  requireDomainLocationAccess,
+} from "../services/locationFirstDomainAuthorization.js";
 
 const router = Router();
 const publishQueue = makeQueue("post-publish");
@@ -69,6 +73,18 @@ const LOCATION_OPERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
 const postImageConfig = resolvePostUploadConfig();
 const postImageStorage = createPostImageStorage(postImageConfig);
 const parsePostImage = createImageUploadMiddleware(postImageConfig);
+
+function requirePostLocationAccess(params, dependencies = {}) {
+  return requireDomainLocationAccess({ domain: "posts", ...params }, dependencies);
+}
+
+function postScope(location, extra = {}, env = process.env) {
+  return buildDomainLocationScope("posts", location, extra, env);
+}
+
+function assertPostScope(post, location, env = process.env) {
+  return assertDomainResourceScope("posts", post, location, "post", env);
+}
 
 function postError(res, statusCode, code, message = code) {
   return sendError(res, { statusCode, message, errors: [{ code, message }] });
@@ -199,7 +215,7 @@ async function mapLocationsById(userId, locationIds, getCollection = col) {
 
 export async function publishPostNow(
   postId,
-  { userId = null, attemptId = crypto.randomUUID() } = {},
+  { userId = null, attemptId = crypto.randomUUID(), env = process.env } = {},
 ) {
   const posts = await col("posts");
 
@@ -208,8 +224,15 @@ export async function publishPostNow(
     ...(userId ? { user_id: userId } : {}),
   });
   if (!existing) throw new Error("post_not_found");
-  if (existing.status === "published")
-    return { name: existing.provider_post_name || null };
+
+  const access = await requirePostLocationAccess({
+    userId: existing.user_id,
+    locationId: existing.location_id,
+    provider: "google",
+  }, { env });
+  const loc = access.location;
+  assertPostScope(existing, loc, env);
+  if (existing.status === "published") return { name: existing.provider_post_name || null };
 
   const post = await claimPostForPublishing(posts, {
     postId,
@@ -222,11 +245,7 @@ export async function publishPostNow(
     error.status = 409;
     throw error;
   }
-
-  const loc = await requireOwnedLocation(post.user_id, post.location_id, {
-    provider: "google",
-  });
-  assertDocMatchesLocationScope(post, loc, "post");
+  assertPostScope(post, loc, env);
 
   const integrationId = loc.integration_id || post.integration_id;
   if (!integrationId) throw new Error("post_location_not_bound");
@@ -243,13 +262,7 @@ export async function publishPostNow(
   if (!providerAccount || !providerLocation)
     throw new Error("post_missing_provider_refs");
 
-  const postScope = {
-    id: postId,
-    user_id: post.user_id,
-    organization_id: loc.organization_id,
-    client_id: loc.client_id,
-    location_id: loc.id,
-  };
+  const postLifecycleScope = postScope(loc, { id: postId }, env);
 
   try {
     const payload = buildGoogleLocalPostPayload(post);
@@ -262,7 +275,7 @@ export async function publishPostNow(
     );
 
     const updated = await markPostPublished(posts, {
-      scope: postScope,
+      scope: postLifecycleScope,
       attemptId,
       providerFields: providerFieldsFromGooglePost(created),
     });
@@ -275,20 +288,40 @@ export async function publishPostNow(
 
     return created;
   } catch (e) {
-    e.postScope = postScope;
+    e.postScope = postLifecycleScope;
     throw e;
   }
 }
 
 export async function listAuthorizedPostLocations(
   { userId },
-  { getCollection = col } = {},
+  { getCollection = col, env = process.env, requireAccess = requirePostLocationAccess } = {},
 ) {
   const locationsCollection = await getCollection("locations");
   const locations = await locationsCollection.find(
     { user_id: userId, provider: "google" },
     { projection: { _id: 0 } },
   ).toArray();
+  if (locationFirstDomainAuthorizationEnabled("posts", env)) {
+    const integrationsCollection = await getCollection("integrations");
+    const preferencesCollection = await getCollection("google_user_preferences");
+    const allowed = [];
+    for (const location of locations) {
+      try {
+        const access = await requireAccess({
+          userId,
+          locationId: location.id,
+          provider: "google",
+        }, {
+          userAccessOptions: { locationsCollection, integrationsCollection, preferencesCollection },
+        });
+        allowed.push(access.location);
+      } catch (error) {
+        if (![403, 404, 409].includes(Number(error?.status))) throw error;
+      }
+    }
+    return allowed;
+  }
   const organizationIds = Array.from(new Set(
     locations.map((location) => location.organization_id).filter(Boolean),
   ));
@@ -322,8 +355,9 @@ function toIsoTimestamp(value) {
 
 export async function getPosts(req, res, {
   getCollection = col,
-  requireAccess = requireOwnedOrganizationLocationAccess,
+  requireAccess = requirePostLocationAccess,
   listAuthorizedLocations = listAuthorizedPostLocations,
+  env = process.env,
 } = {}) {
   try {
     const userId = req.user.user_id;
@@ -348,7 +382,7 @@ export async function getPosts(req, res, {
     if (locationId === "all") {
       const authorizedLocations = await listAuthorizedLocations(
         { userId },
-        { getCollection },
+        { getCollection, env, requireAccess },
       );
       authorizedLocationIds = authorizedLocations.map((location) => location.id);
       q = { user_id: userId, location_id: { $in: authorizedLocationIds } };
@@ -360,12 +394,7 @@ export async function getPosts(req, res, {
         allowedRoles: LOCATION_READ_ROLES,
       });
       authorizedLocationIds = [loc.id];
-      q = {
-        user_id: userId,
-        organization_id: loc.organization_id,
-        client_id: loc.client_id,
-        location_id: loc.id,
-      };
+      q = postScope(loc, {}, env);
       lastSyncedAt = toIsoTimestamp(loc.post_sync?.last_success_at);
     }
 
@@ -462,7 +491,7 @@ router.get("/provider", authenticate, syncRateLimit, async (req, res) => {
       return postError(res, 400, "bad_request", "locationId required");
     }
 
-    const { location: loc } = await requireOwnedOrganizationLocationAccess({
+    const { location: loc } = await requirePostLocationAccess({
       userId,
       locationId,
       provider: "google",
@@ -503,7 +532,7 @@ router.post("/sync", authenticate, syncRateLimit, async (req, res) => {
       { userId: req.user.user_id, locationId: req.body?.locationId },
       {
         locations,
-        requireLocationAccess: requireOwnedOrganizationLocationAccess,
+        requireLocationAccess: requirePostLocationAccess,
         getIntegrationById: getGoogleIntegrationById,
         syncGooglePosts,
         syncDependencies: {
@@ -513,6 +542,7 @@ router.post("/sync", authenticate, syncRateLimit, async (req, res) => {
           listAccounts,
           listLocations,
           listLocalPosts,
+          locationFirstScope: locationFirstDomainAuthorizationEnabled("posts"),
         },
       },
     );
@@ -531,8 +561,9 @@ router.get("/:id", authenticate, async (req, res) => {
       },
       {
         posts: await col("posts"),
-        requireLocationAccess: requireOwnedOrganizationLocationAccess,
-        assertScope: assertDocMatchesLocationScope,
+        requireLocationAccess: requirePostLocationAccess,
+        assertScope: (post, location, entityName) =>
+          assertDomainResourceScope("posts", post, location, entityName),
       },
     );
 
@@ -575,13 +606,14 @@ router.post(
         return postError(res, 400, "bad_request", "summary required");
       }
 
-      const { location: loc, membership } =
-        await requireOwnedOrganizationLocationAccess({
+      const access = await requirePostLocationAccess({
           userId,
           locationId: b.locationId,
           provider: "google",
           allowedRoles: LOCATION_OPERATION_ROLES,
         });
+      const { location: loc } = access;
+      const authorizationMetadata = domainAuthorizationAuditMetadata(access);
       if (!loc.integration_id) {
         return postError(res, 409, "location_not_bound", "This location is not bound to a Google connection. Re-import locations after connecting Google.");
       }
@@ -664,7 +696,7 @@ router.post(
           provider: "google",
           metadata: {
             reason: "manual-publish",
-            membership_role: membership.role,
+            ...authorizationMetadata,
           },
         });
       } else {
@@ -681,7 +713,7 @@ router.post(
         metadata: {
           status: doc.status,
           publishNow: b.publishNow,
-          membership_role: membership.role,
+          ...authorizationMetadata,
         },
       });
 
@@ -730,14 +762,15 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
       return postError(res, 404, "not_found", "post not found");
     }
 
-    const { location: loc, membership } =
-      await requireOwnedOrganizationLocationAccess({
+    const access = await requirePostLocationAccess({
         userId,
         locationId: post.location_id,
         provider: "google",
         allowedRoles: LOCATION_OPERATION_ROLES,
       });
-    assertDocMatchesLocationScope(post, loc, "post");
+    const { location: loc } = access;
+    const authorizationMetadata = domainAuthorizationAuditMetadata(access);
+    assertPostScope(post, loc);
 
     if (post.status === "publishing") {
       return postError(res, 409, "conflict", "post is publishing; cannot edit now");
@@ -787,17 +820,11 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
       }
     }
 
-    const postScope = {
-      id,
-      user_id: userId,
-      organization_id: loc.organization_id,
-      client_id: loc.client_id,
-      location_id: loc.id,
-    };
+    const postLifecycleScope = postScope(loc, { id });
 
-    await posts.updateOne(postScope, { $set });
+    await posts.updateOne(postLifecycleScope, { $set });
 
-    const updated = await posts.findOne(postScope, { projection: { _id: 0 } });
+    const updated = await posts.findOne(postLifecycleScope, { projection: { _id: 0 } });
 
     if (updated.status === "queued") {
       await enqueuePublishNow({ postId: id, userId, reason: "edit-publish" });
@@ -808,7 +835,7 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
         client_id: loc.client_id,
         location_id: loc.id,
         provider: "google",
-        metadata: { reason: "edit-publish", membership_role: membership.role },
+        metadata: { reason: "edit-publish", ...authorizationMetadata },
       });
     } else {
       await removePublishJob(id);
@@ -824,7 +851,7 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
       metadata: {
         status: updated.status,
         queued: updated.status === "queued",
-        membership_role: membership.role,
+        ...authorizationMetadata,
       },
     });
 
@@ -849,14 +876,15 @@ router.post(
         return postError(res, 404, "not_found", "post not found");
       }
 
-      const { location: loc, membership } =
-        await requireOwnedOrganizationLocationAccess({
+      const access = await requirePostLocationAccess({
           userId,
           locationId: post.location_id,
           provider: "google",
           allowedRoles: LOCATION_OPERATION_ROLES,
         });
-      assertDocMatchesLocationScope(post, loc, "post");
+      const { location: loc } = access;
+      const authorizationMetadata = domainAuthorizationAuditMetadata(access);
+      assertPostScope(post, loc);
 
       if (post.status !== "failed") {
         return postError(res, 409, "conflict", "only failed posts can be retried");
@@ -871,15 +899,9 @@ router.post(
       if (!post.topic_type) rebind.topic_type = "STANDARD";
       if (!post.language_code) rebind.language_code = "en-US";
 
-      const postScope = {
-        id,
-        user_id: userId,
-        organization_id: loc.organization_id,
-        client_id: loc.client_id,
-        location_id: loc.id,
-      };
+      const postLifecycleScope = postScope(loc, { id });
 
-      await posts.updateOne(postScope, {
+      await posts.updateOne(postLifecycleScope, {
         $set: {
           status: "queued",
           provider_error: null,
@@ -900,7 +922,7 @@ router.post(
         client_id: loc.client_id,
         location_id: loc.id,
         provider: "google",
-        metadata: { reason: "manual-retry", membership_role: membership.role },
+        metadata: { reason: "manual-retry", ...authorizationMetadata },
       });
 
       return sendSuccess(res, { data: { ok: true }, message: "Post retry queued" });
@@ -921,17 +943,18 @@ router.delete("/:id", authenticate, mutationRateLimit, async (req, res) => {
       return postError(res, 404, "not_found", "post not found");
     }
 
-    const { location: loc, membership } =
-      await requireOwnedOrganizationLocationAccess({
+    const access = await requirePostLocationAccess({
         userId,
         locationId: post.location_id,
         provider: "google",
         allowedRoles: LOCATION_OPERATION_ROLES,
       });
-    assertDocMatchesLocationScope(post, loc, "post");
+    const { location: loc } = access;
+    const authorizationMetadata = domainAuthorizationAuditMetadata(access);
+    assertPostScope(post, loc);
 
     const deletion = await deletePostWithProvider(
-      { post, location: loc, userId },
+      { post, location: loc, userId, scope: postScope(loc, { id }) },
       {
         posts,
         removePublishJob,
@@ -952,10 +975,7 @@ router.delete("/:id", authenticate, mutationRateLimit, async (req, res) => {
           await posts.deleteOne({
             _id: identity.mongoId,
             provider_post_name: claimed.provider_post_name,
-            user_id: userId,
-            organization_id: loc.organization_id,
-            client_id: loc.client_id,
-            location_id: loc.id,
+            ...postScope(loc),
             integration_id: loc.integration_id,
             origin: "google_imported",
             status: "published",
@@ -971,7 +991,7 @@ router.delete("/:id", authenticate, mutationRateLimit, async (req, res) => {
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role, remote: deletion.remote },
+      metadata: { ...authorizationMetadata, remote: deletion.remote },
     });
 
     return sendSuccess(res, { data: deletion, message: "Post deleted" });

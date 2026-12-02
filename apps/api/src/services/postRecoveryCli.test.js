@@ -45,3 +45,56 @@ test("runPostRecoveryCli rejects incomplete, unauthorized, and missing integrati
     organizationMembers: { findOne: async () => ({ status: "active", role: "owner" }) },
   }), (e) => e.code === "google_integration_unavailable");
 });
+
+test("location-first recovery uses canonical user/location binding without organization membership", async () => {
+  let recovered = 0;
+  const locationFirstLocation = { ...location, organization_id: null, client_id: null };
+  const integration = {
+    id: "integration-1", user_id: "user-1", provider: "google", provider_subject: "subject-1",
+  };
+  const result = await runPostRecoveryCli({ locationId: location.id }, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "true" },
+    locations: { findOne: async () => locationFirstLocation },
+    organizationMembers: { findOne: async () => assert.fail("legacy membership must not be read") },
+    integrations: { findOne: async () => integration },
+    preferences: { findOne: async () => ({
+      user_id: "user-1", integration_id: "integration-1", provider_subject: "subject-1",
+      provider_account_name: "accounts/123", version: 1, validated_at: new Date(),
+    }) },
+    getIntegrationById: async () => integration,
+    recoverGooglePosts: async () => { recovered += 1; return { mode: "dry-run" }; },
+  });
+  assert.equal(recovered, 1);
+  assert.equal(result.mode, "dry-run");
+});
+
+test("location-first recovery rejects a forged or stale canonical provider binding", async () => {
+  await assert.rejects(runPostRecoveryCli({ locationId: location.id }, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "true" },
+    locations: { findOne: async () => location },
+    organizationMembers: { findOne: async () => ({ status: "active", role: "owner" }) },
+    integrations: { findOne: async () => ({
+      id: "integration-1", user_id: "user-1", provider: "google", provider_subject: "subject-1",
+    }) },
+    preferences: { findOne: async () => ({
+      user_id: "user-1", integration_id: "integration-1", provider_subject: "subject-1",
+      provider_account_name: "accounts/other", version: 1, validated_at: new Date(),
+    }) },
+    getIntegrationById: async () => assert.fail("must reject before provider access"),
+    recoverGooglePosts: async () => assert.fail("must not recover"),
+  }), (error) => error.code === "canonical_google_selection_mismatch");
+});
+
+test("recovery rejects duplicate location ids instead of guessing an owner", async () => {
+  await assert.rejects(runPostRecoveryCli({ locationId: location.id }, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "true" },
+    locations: {
+      find: () => ({ limit: () => ({ toArray: async () => [
+        location,
+        { ...location, user_id: "user-2", integration_id: "integration-2" },
+      ] }) }),
+    },
+    getIntegrationById: async () => assert.fail("must reject before provider access"),
+    recoverGooglePosts: async () => assert.fail("must not recover"),
+  }), (error) => error.code === "recovery_location_ambiguous");
+});

@@ -9,11 +9,8 @@ import { generationRateLimit, mutationRateLimit, syncRateLimit } from "../middle
 import { getGoogleIntegrationById, ensureAccessToken } from "../integrations/google.store.js";
 import { updateReviewReply } from "../integrations/google.js";
 import {
-  assertDocMatchesLocationScope,
-  buildLocationScopeFilter,
   toApiError,
 } from "../services/ownership.js";
-import { requireOwnedOrganizationLocationAccess } from "../services/organizationAccess.js";
 import { auditFailure, auditQueued, auditSuccess } from "../services/auditLog.js";
 import {
   buildReviewListPipeline,
@@ -25,11 +22,29 @@ import {
   generateReviewReplySuggestion,
   normalizeReviewReplyTone,
 } from "../services/reviewAi.js";
+import {
+  assertDomainResourceScope,
+  buildDomainLocationScope,
+  domainAuthorizationAuditMetadata,
+  requireDomainLocationAccess,
+} from "../services/locationFirstDomainAuthorization.js";
 
 const router = Router();
 const reviewSyncQueue = makeQueue("review-sync");
 const LOCATION_READ_ROLES = Object.freeze(["owner", "admin", "manager", "viewer"]);
 const LOCATION_OPERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
+
+function requireReviewLocationAccess(params, dependencies = {}) {
+  return requireDomainLocationAccess({ domain: "reviews", ...params }, dependencies);
+}
+
+function reviewScope(location, extra = {}, env = process.env) {
+  return buildDomainLocationScope("reviews", location, extra, env);
+}
+
+function assertReviewScope(review, location, env = process.env) {
+  return assertDomainResourceScope("reviews", review, location, "review", env);
+}
 
 const reviewError = (res, statusCode, code, message = code) =>
   sendError(res, { statusCode, message, errors: [{ code, message }] });
@@ -91,10 +106,10 @@ export function classifyGoogleReviewReplyError(error) {
   return null;
 }
 
-async function getSyncStateForLocation(loc, getCollection = col) {
+async function getSyncStateForLocation(loc, getCollection = col, env = process.env) {
   const c = await getCollection("review_sync_state");
   return c.findOne(
-    buildLocationScopeFilter(loc),
+    reviewScope(loc, {}, env),
     { projection: { _id: 0 } }
   );
 }
@@ -152,7 +167,8 @@ async function inspectExistingSyncJob(queue, jobId) {
 
 export async function getReviews(req, res, {
   getCollection = col,
-  requireAccess = requireOwnedOrganizationLocationAccess,
+  requireAccess = requireReviewLocationAccess,
+  env = process.env,
 } = {}) {
   try {
     const userId = req.user.user_id;
@@ -171,12 +187,12 @@ export async function getReviews(req, res, {
     const query = normalizeReviewListQuery(req.query);
     const c = await getCollection("reviews");
     const facetResult = await c.aggregate(buildReviewListPipeline({
-      baseFilter: buildLocationScopeFilter(loc, { provider: "google" }),
+      baseFilter: reviewScope(loc, { provider: "google" }, env),
       query,
     })).toArray();
     const list = readReviewListFacet(facetResult, query);
 
-    const sync = await getSyncStateForLocation(loc, getCollection);
+    const sync = await getSyncStateForLocation(loc, getCollection, env);
 
     return sendSuccess(res, {
       data: {
@@ -196,11 +212,12 @@ router.get("/", authenticate, getReviews);
 
 export async function queueReviewSync(req, res, {
   getCollection = col,
-  requireAccess = requireOwnedOrganizationLocationAccess,
+  requireAccess = requireReviewLocationAccess,
   queue = reviewSyncQueue,
   randomUUID = crypto.randomUUID,
   auditQueued: writeQueuedAudit = auditQueued,
   auditFailure: writeFailureAudit = auditFailure,
+  env = process.env,
 } = {}) {
   let auditTarget = {};
   try {
@@ -212,12 +229,13 @@ export async function queueReviewSync(req, res, {
       return reviewError(res, 400, "bad_request", "locationId required");
     }
 
-    const { location: loc, membership } = await requireAccess({
+    const access = await requireAccess({
       userId,
       locationId,
       provider: "google",
       allowedRoles: LOCATION_OPERATION_ROLES,
     });
+    const { location: loc } = access;
     auditTarget = {
       target_type: "location",
       target_id: loc.id,
@@ -225,7 +243,7 @@ export async function queueReviewSync(req, res, {
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role },
+      metadata: domainAuthorizationAuditMetadata(access),
     };
 
     if (!loc.integration_id) {
@@ -331,11 +349,12 @@ router.post("/sync", authenticate, syncRateLimit, queueReviewSync);
 
 export async function suggestReviewReply(req, res, {
   getCollection = col,
-  requireAccess = requireOwnedOrganizationLocationAccess,
+  requireAccess = requireReviewLocationAccess,
   generateSuggestion = generateReviewReplySuggestion,
   auditSuccess: writeSuccessAudit = auditSuccess,
   auditFailure: writeFailureAudit = auditFailure,
   logger = console,
+  env = process.env,
 } = {}) {
   let auditTarget = {};
   try {
@@ -348,13 +367,14 @@ export async function suggestReviewReply(req, res, {
     const review = await reviews.findOne({ id, user_id: userId, provider: "google" });
     if (!review) return reviewError(res, 404, "not_found", "review not found");
 
-    const { location: loc, membership } = await requireAccess({
+    const access = await requireAccess({
       userId,
       locationId: review.location_id,
       provider: "google",
       allowedRoles: LOCATION_OPERATION_ROLES,
     });
-    assertDocMatchesLocationScope(review, loc, "review");
+    const { location: loc } = access;
+    assertReviewScope(review, loc, env);
     auditTarget = {
       target_type: "review",
       target_id: id,
@@ -362,7 +382,7 @@ export async function suggestReviewReply(req, res, {
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role, tone },
+      metadata: { ...domainAuthorizationAuditMetadata(access), tone },
     };
 
     if (["missing", "unavailable"].includes(review.provider_sync_status)) {
@@ -417,13 +437,14 @@ router.post("/:id/suggest-reply", authenticate, generationRateLimit, suggestRevi
 
 export async function replyToReview(req, res, {
   getCollection = col,
-  requireAccess = requireOwnedOrganizationLocationAccess,
+  requireAccess = requireReviewLocationAccess,
   getIntegration = getGoogleIntegrationById,
   ensureToken = ensureAccessToken,
   updateProviderReply = updateReviewReply,
   auditSuccess: writeSuccessAudit = auditSuccess,
   auditFailure: writeFailureAudit = auditFailure,
   logger = console,
+  env = process.env,
 } = {}) {
   let auditTarget = {};
   try {
@@ -442,13 +463,14 @@ export async function replyToReview(req, res, {
       return reviewError(res, 404, "not_found", "review not found");
     }
 
-    const { location: loc, membership } = await requireAccess({
+    const access = await requireAccess({
       userId,
       locationId: review.location_id,
       provider: "google",
       allowedRoles: LOCATION_OPERATION_ROLES,
     });
-    assertDocMatchesLocationScope(review, loc, "review");
+    const { location: loc } = access;
+    assertReviewScope(review, loc, env);
     auditTarget = {
       target_type: "review",
       target_id: id,
@@ -456,7 +478,7 @@ export async function replyToReview(req, res, {
       client_id: loc.client_id,
       location_id: loc.id,
       provider: "google",
-      metadata: { membership_role: membership.role },
+      metadata: domainAuthorizationAuditMetadata(access),
     };
 
     if (!loc.integration_id) {
@@ -484,10 +506,7 @@ export async function replyToReview(req, res, {
     await c.updateOne(
       {
         id,
-        user_id: userId,
-        organization_id: loc.organization_id,
-        client_id: loc.client_id,
-        location_id: loc.id,
+        ...reviewScope(loc, {}, env),
       },
       {
         $set: {

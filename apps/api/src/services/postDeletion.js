@@ -23,8 +23,8 @@ function unwrapFindOneAndUpdate(result) {
     : result;
 }
 
-function scopeFor(post, location, userId) {
-  const expected = {
+function scopeFor(post, location, userId, suppliedScope = null) {
+  const expected = suppliedScope || {
     id: post.id,
     user_id: userId,
     organization_id: location.organization_id,
@@ -195,7 +195,7 @@ async function claimDeletion(
 }
 
 export async function deletePostWithProvider(
-  { post, location, userId, now = new Date() },
+  { post, location, userId, scope: suppliedScope = null, now = new Date() },
   {
     posts,
     removePublishJob,
@@ -208,7 +208,7 @@ export async function deletePostWithProvider(
     leaseMs = DELETE_LEASE_MS,
   },
 ) {
-  const scope = scopeFor(post, location, userId);
+  const scope = scopeFor(post, location, userId, suppliedScope);
   const operationId = createOperationId();
   const claimed = await claimDeletion(posts, {
     post,

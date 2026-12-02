@@ -5,6 +5,11 @@ import { listReviews } from "../integrations/google.js";
 import { ensureAccessToken, getGoogleIntegrationById } from "../integrations/google.store.js";
 import { buildReviewSyncDocument } from "./reviewSyncDocument.js";
 import { canonicalReviewFilter, validateGoogleReviewIdentity } from "./googleReviewIdentity.js";
+import {
+  buildDomainLocationScope,
+  locationFirstDomainAuthorizationEnabled,
+  requireDomainLocationAccess,
+} from "./locationFirstDomainAuthorization.js";
 
 const BATCH_SIZE = 200;
 const PAGE_SIZE = 50;
@@ -63,12 +68,9 @@ function buildAbsencePipeline({ observedAt, runId }) {
   }];
 }
 
-async function promoteSingleLegacyReview({ reviews, location, userId, locationId, identity }) {
+async function promoteSingleLegacyReview({ reviews, location, userId, locationId, identity, env }) {
   const legacyRows = await reviews.find({
-    user_id: userId,
-    organization_id: location.organization_id,
-    client_id: location.client_id,
-    location_id: locationId,
+    ...buildDomainLocationScope("reviews", location, {}, env),
     provider: "google",
     provider_review_id: { $exists: false },
     provider_review_name: {
@@ -107,6 +109,7 @@ export async function runReviewSyncJob(job, {
   randomUUID = crypto.randomUUID,
   now = () => new Date(),
   logger = console,
+  env = process.env,
 } = {}) {
   const userId = String(job?.data?.userId || "");
   const locationId = String(job?.data?.locationId || "");
@@ -115,8 +118,24 @@ export async function runReviewSyncJob(job, {
   if (!locationId) throw new Error("missing_locationId");
 
   const locations = await getCollection("locations");
-  const location = await locations.findOne({ id: locationId, user_id: userId, provider: "google" });
-  if (!location) throw new Error("location_not_found");
+  const locationFirstScope = locationFirstDomainAuthorizationEnabled("reviews", env);
+  const access = await requireDomainLocationAccess({
+    domain: "reviews", userId, locationId, provider: "google",
+  }, {
+    env,
+    requireLegacyAccess: async () => {
+      const location = await locations.findOne({ id: locationId, user_id: userId, provider: "google" });
+      if (!location) throw new Error("location_not_found");
+      return { location, membership: null };
+    },
+    userAccessOptions: locationFirstScope ? {
+      locationsCollection: locations,
+      integrationsCollection: await getCollection("integrations"),
+      preferencesCollection: await getCollection("google_user_preferences"),
+    } : {},
+  });
+  const location = access.location;
+  const reviewScope = (extra = {}) => buildDomainLocationScope("reviews", location, extra, env);
 
   const syncState = await getCollection("review_sync_state");
   const stateFilter = { user_id: location.user_id, location_id: location.id };
@@ -230,7 +249,7 @@ export async function runReviewSyncJob(job, {
         }
         observedReviewIds.add(identity.reviewId);
         const legacyReady = await promoteSingleLegacyReview({
-          reviews, location, userId, locationId, identity,
+          reviews, location, userId, locationId, identity, env,
         });
         if (!legacyReady) {
           snapshotDiagnostic ||= "ambiguous_legacy_review_identity";
@@ -272,10 +291,7 @@ export async function runReviewSyncJob(job, {
         });
         replyOperations.push({
           filter: {
-            user_id: userId,
-            organization_id: location.organization_id,
-            client_id: location.client_id,
-            location_id: locationId,
+            ...reviewScope(),
             provider: "google",
             provider_review_id: identity.reviewId,
             $or: [
@@ -308,10 +324,7 @@ export async function runReviewSyncJob(job, {
     if (observedReviewIds.size) {
       await reviews.updateMany(
         {
-          user_id: userId,
-          organization_id: location.organization_id,
-          client_id: location.client_id,
-          location_id: locationId,
+          ...reviewScope(),
           provider: "google",
           provider_review_id: { $in: [...observedReviewIds] },
           provider_first_seen_at: { $exists: false },
@@ -327,10 +340,7 @@ export async function runReviewSyncJob(job, {
     if (snapshotComplete) {
       absenceResult = await reviews.updateMany(
         {
-          user_id: userId,
-          organization_id: location.organization_id,
-          client_id: location.client_id,
-          location_id: locationId,
+          ...reviewScope(),
           provider: "google",
           $or: [
             { provider_review_id: { $type: "string", $nin: [...observedReviewIds] } },

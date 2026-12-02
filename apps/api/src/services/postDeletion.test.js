@@ -167,6 +167,25 @@ test("a post outside the authenticated user scope is rejected without mutation",
   assert.equal(calls.google, 0);
 });
 
+test("location-first deletion scope ignores legacy tenancy drift but still enforces user and location", async () => {
+  const post = { ...basePost, organization_id: "legacy-org", client_id: "legacy-client", status: "queued" };
+  const posts = makePosts(post);
+  const { deps } = dependencies(posts);
+  const result = await deletePostWithProvider(
+    { post, location, userId: "user-1", now, scope: { id: post.id, user_id: "user-1", location_id: "location-1" } },
+    deps,
+  );
+  assert.deepEqual(result, { ok: true, remote: "not_required" });
+  assert.equal(posts.state.doc, null);
+
+  const foreign = { ...basePost, user_id: "user-2", status: "queued" };
+  const foreignPosts = makePosts(foreign);
+  await assert.rejects(deletePostWithProvider(
+    { post: foreign, location, userId: "user-1", now, scope: { id: foreign.id, user_id: "user-1", location_id: "location-1" } },
+    dependencies(foreignPosts).deps,
+  ), (error) => error.code === "post_scope_mismatch");
+});
+
 test("uncoordinated draft generation posts are not claimed for deletion", async () => {
   const post = { ...basePost, status: "draft" };
   const posts = makePosts(post);

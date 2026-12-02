@@ -23,6 +23,13 @@ function harness({ pages, failAtPage, bulkResults = [], legacyRows = [], bulkErr
   let bulkIndex = 0;
   const collections = {
     locations: { findOne: async () => location },
+    integrations: { findOne: async () => ({
+      id: "integration-1", user_id: "owner-1", provider: "google", provider_subject: "subject-1",
+    }) },
+    google_user_preferences: { findOne: async () => ({
+      user_id: "owner-1", integration_id: "integration-1", provider_subject: "subject-1",
+      provider_account_name: "accounts/1", version: 1, validated_at: new Date("2026-11-01T00:00:00.000Z"),
+    }) },
     review_sync_state: { updateOne: async (filter, update, options) => stateUpdates.push({ filter, update, options }) },
     reviews: {
       find: () => ({ limit: () => ({ toArray: async () => legacyRows }) }),
@@ -58,6 +65,44 @@ function harness({ pages, failAtPage, bulkResults = [], legacyRows = [], bulkErr
     },
   };
 }
+
+test("location-first review worker revalidates ownership and scopes every reconciliation write", async () => {
+  const h = harness({ pages: [{ reviews: [{ name: reviewName("1") }] }] });
+  await runReviewSyncJob({
+    id: "job-location-first",
+    data: { userId: "owner-1", locationId: "location-1", organizationId: "forged-org" },
+  }, {
+    ...h.deps,
+    env: { LOCATION_FIRST_REVIEWS_AUTH_ENABLED: "true" },
+  });
+  assert.deepEqual(h.bulkCalls[0][0].updateOne.filter, {
+    user_id: "owner-1", location_id: "location-1", provider: "google", provider_review_id: "1",
+  });
+  for (const [filter] of h.updateManyCalls) {
+    assert.equal(filter.user_id, "owner-1");
+    assert.equal(filter.location_id, "location-1");
+    assert.equal(Object.hasOwn(filter, "organization_id"), false);
+    assert.equal(Object.hasOwn(filter, "client_id"), false);
+  }
+});
+
+test("location-first review worker rejects a forged cross-user queue payload before provider work", async () => {
+  const h = harness();
+  let providerCalls = 0;
+  h.deps.fetchReviews = async () => { providerCalls += 1; return { reviews: [] }; };
+  const originalGetCollection = h.deps.getCollection;
+  h.deps.getCollection = async (name) => name === "locations"
+    ? { findOne: async (filter) => filter.user_id === location.user_id ? location : null }
+    : originalGetCollection(name);
+  await assert.rejects(runReviewSyncJob({
+    id: "job-forged", data: { userId: "attacker", locationId: "location-1" },
+  }, {
+    ...h.deps,
+    env: { LOCATION_FIRST_REVIEWS_AUTH_ENABLED: "true" },
+  }), (error) => error?.status === 404);
+  assert.equal(providerCalls, 0);
+  assert.equal(h.stateUpdates.length, 0);
+});
 
 test("full review reconciliation ignores a legacy cursor and fetches every page", async () => {
   const h = harness({

@@ -429,7 +429,7 @@ The same read-only verification observed 26 Posts, 22 Reviews, one recurrence ru
 
 ## Phase 3 preparation — Posts and Reviews location-first authorization
 
-Status: impact assessment and implementation plan complete; Phase 3 application code is not implemented and no Phase 3 flag is enabled.
+Status: Phase 3 implemented and verified locally on 2 December 2026; both Phase 3 flags remain disabled and no database or provider mutation was performed.
 
 ### Current authorization impact
 
@@ -488,3 +488,17 @@ Legacy `organization_id` and `client_id` remain stored on locations, Posts, Revi
 4. Manual Post sync and Review sync currently use some Organization/Client reconciliation predicates. Changing them can expose legacy field drift that was previously classified as a conflict; tests must prove only exact user/location records are touched and legacy fields are not silently rewritten.
 5. Review AI suggestions still read Organization business configuration, and AI recurrence generation still derives a profile from Organization. These are data dependencies, not authorization, and remain until the location-specific AI profile phase.
 6. The separate automatic Google Post Sync branch remains out of scope and must not be rebased or modified as part of Phase 3 authorization.
+
+### Phase 3 implementation and verification — 2 December 2026
+
+The implementation adds independent, disabled-by-default `LOCATION_FIRST_POSTS_AUTH_ENABLED` and `LOCATION_FIRST_REVIEWS_AUTH_ENABLED` switches. A shared adapter selects either the unchanged Organization membership policy or strict authenticated-user/location ownership. Enabled access requires an active Google location, a valid integration owned by the authenticated user, and an exact validated `google_user_preferences` binding for the integration, provider subject, and selected GBP account. A failed location-first check never falls back to Organization membership. Legacy audit metadata retains its existing membership-role shape; enabled events identify `user_location` authorization.
+
+Posts listing, provider reads, details, create/edit/retry, immediate and worker publishing, deletion, deletion cleanup, manual synchronization, and the recovery CLI now use the selected policy. Enabled document/lifecycle predicates use exact `user_id + location_id`; provider identity, integration, attempt fencing, deletion leases, tombstones, and lifecycle states remain mandatory. Publishing revalidates location ownership and canonical provider binding before its atomic publishing claim. Manual sync cannot reconcile outside the exact user/location. Recovery remains Organization-protected when disabled and validates the canonical preference when enabled.
+
+Reviews listing, manual sync queueing, AI suggestions, provider replies, sync-state reads, and worker reconciliation use the Reviews policy. The worker ignores tenant fields in queued payloads for authorization, reloads the exact owned location, validates its canonical provider binding, and scopes reply, first-seen, and absence updates to `user_id + location_id` when enabled. Organization business configuration remains a temporary AI prompt input only. Compatibility `organization_id` and `client_id` values continue to be written and returned for old workers and both frontends.
+
+Files changed: `apps/api/.env.example`, `apps/api/package.json`, `apps/api/src/services/locationFirstDomainAuthorization.js` and tests, `ownership.js` and tests, `routes/posts.js`, `routes/posts.list.test.js`, `postDeletion.js` and tests, `postSync.js` and tests, `postRecoveryCli.js` and tests, `scripts/recover.google-posts.js`, `routes/reviews.js` and tests, and `reviewSync.js` and tests. No frontend, scheduler, recurrence, report, Phase 2 preference, database schema, index, or automatic Post Sync branch file changed.
+
+Verification evidence: the focused Phase 3 command passed 105/105 tests (98 core authorization, worker, synchronization, recovery, and lifecycle tests plus 7 Posts listing tests). The complete backend suite passed 448/448 with zero failures, skips, or cancellations. JavaScript syntax checks passed for every changed production module. `git diff --check` passed, with only Git's existing LF-to-CRLF worktree warnings. No live Google call, database migration, backfill, flag activation, deployment, commit, or push occurred. Recovery additionally fails closed when duplicate legacy location IDs make ownership ambiguous.
+
+Rollout prerequisite: deploy the compatible API and workers with both flags false; run a fresh read-only ownership/provider-binding audit; verify the canonical preference and representative Posts/Reviews operations; enable one domain flag at a time; then monitor 403/404/409 rates, worker failures, sync conflicts, and lifecycle metrics. Enabling a flag deliberately removes access that exists solely through Organization membership. Roll back immediately by setting that domain flag to `false` and restarting the affected API/worker processes; compatibility fields make this policy rollback data-migration-free. A mixed-version deployment remains data-compatible, but policy activation must wait until every API and worker process contains the Phase 3 adapter so all processes enforce the same authorization mode.

@@ -10,6 +10,8 @@ async function main() {
   const result = await runPostRecoveryCli(options, {
     locations: await col("locations"),
     organizationMembers: await col("organization_members"),
+    integrations: await col("integrations"),
+    preferences: await col("google_user_preferences"),
     getIntegrationById: getGoogleIntegrationById,
     recoverGooglePosts,
     recoveryDependencies: {

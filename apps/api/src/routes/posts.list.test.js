@@ -89,6 +89,22 @@ test("specific location remains canonically scoped and exposes only its successf
   assert.equal(res.body.data.lastSyncedAt, "2026-11-30T06:00:00.000Z");
 });
 
+test("location-first specific listing scopes only by authenticated user and location", async () => {
+  let postFilter;
+  const res = response();
+  await getPosts({ user: { user_id: "user-1" }, query: { locationId: "loc-1" } }, res, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "true" },
+    requireAccess: async () => ({ location: {
+      id: "loc-1", user_id: "user-1", organization_id: "stale-org", client_id: "stale-client",
+    }, authorizationMode: "user_location" }),
+    getCollection: async (name) => name === "posts" ? {
+      countDocuments: async (filter) => { postFilter = filter; return 0; },
+      find: () => cursor([]),
+    } : { find: () => cursor([]) },
+  });
+  assert.deepEqual(postFilter, { user_id: "user-1", location_id: "loc-1" });
+});
+
 test("a never-synced selected location returns a null timestamp", async () => {
   const res = response();
   await getPosts({ user: { user_id: "user-1" }, query: { locationId: "loc-1" } }, res, {
@@ -125,4 +141,26 @@ test("all-mode authorization excludes unassigned and inactive memberships", asyn
   });
 
   assert.deepEqual(locations.map((location) => location.id), ["loc-owner", "loc-assigned"]);
+});
+
+test("location-first all-mode uses owned locations and does not consult organization membership", async () => {
+  const candidates = [
+    { id: "loc-owned", user_id: "user-1", provider: "google" },
+    { id: "loc-denied", user_id: "user-1", provider: "google" },
+  ];
+  const collections = {
+    locations: { find: () => cursor(candidates) },
+    integrations: {},
+    google_user_preferences: {},
+    organization_members: { find: () => { throw new Error("legacy membership must not be read"); } },
+  };
+  const locations = await listAuthorizedPostLocations({ userId: "user-1" }, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "true" },
+    getCollection: async (name) => collections[name],
+    requireAccess: async ({ locationId }) => {
+      if (locationId === "loc-denied") throw Object.assign(new Error("not found"), { status: 404 });
+      return { location: candidates[0], authorizationMode: "user_location" };
+    },
+  });
+  assert.deepEqual(locations.map((item) => item.id), ["loc-owned"]);
 });

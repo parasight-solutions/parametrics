@@ -261,6 +261,35 @@ test("manual sync imports, updates, and marks provider absence without changing 
   assert.equal(docs.find((doc) => doc._id === "queued").status, "queued");
 });
 
+test("location-first manual sync scopes reconciliation by exact user and location without legacy tenancy", async () => {
+  const scopedFilters = [];
+  const updateFilters = [];
+  const own = {
+    _id: "own", id: "own", ...location, organization_id: "stale-org", client_id: "stale-client",
+    location_id: location.id, provider_post_name: `${postName}-missing`, status: "published",
+  };
+  const posts = {
+    async findRelevant() { return []; },
+    find(filter) {
+      scopedFilters.push(filter);
+      return { async toArray() { return [structuredClone(own)]; } };
+    },
+    async updateOne(filter) { updateFilters.push(filter); return { matchedCount: 1, modifiedCount: 1 }; },
+  };
+  const deps = recoveryDeps(posts, [{ localPosts: [] }]);
+  deps.locationFirstScope = true;
+  const result = await syncGooglePosts(
+    { location, integration: { id: location.integration_id }, now: new Date("2026-11-19T12:00:00Z") },
+    deps,
+  );
+  assert.equal(result.summary.missingOnGoogle, 1);
+  assert.deepEqual(scopedFilters[0], { user_id: "user-1", location_id: "loc-1" });
+  assert.equal(updateFilters[0].user_id, "user-1");
+  assert.equal(updateFilters[0].location_id, "loc-1");
+  assert.equal(Object.hasOwn(updateFilters[0], "organization_id"), false);
+  assert.equal(Object.hasOwn(updateFilters[0], "client_id"), false);
+});
+
 test("buildGoogleRecoveryIdentity is stable, scoped, versioned, and UUID-compatible", () => {
   const a = buildGoogleRecoveryIdentity({ locationId: location.id, providerPostName: postName });
   const again = buildGoogleRecoveryIdentity({ locationId: location.id, providerPostName: postName });
