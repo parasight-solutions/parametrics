@@ -420,3 +420,71 @@ Apply was not executed. `LOCATION_FIRST_GOOGLE_SELECTION_ENABLED` remains `false
 Focused Phase 2 verification passed 32/32 tests covering multi-identity resolution, validation evidence, deterministic manifests, dry-run zero writes, foreign/mismatched scope, Google verification blockers, stale manifests, conflicting selections, one-time legacy selection validation, exact-selection idempotency, version conflicts, concurrent apply, interruption recovery, and legacy-data preservation. The complete existing backend suite passed 439/439. Phase 2 JavaScript syntax checks, package JSON parsing, and `git diff --check` passed before documentation updates; final checks are rerun after documentation.
 
 Before apply, rollback is simply to discard the manifest; there is no database state to undo. After the single successful preference insert, rollback is to back up and remove only the exact `google_user_preferences` document created for the target user, then leave the feature flag disabled. If an existing preference predated migration, the tool returns `already_migrated` or blocks rather than rewriting it, so rollback must never delete that pre-existing record. No location, integration, provider token, domain record, legacy ownership field, or index is part of the rollback.
+
+## Phase 2 applied verification — 2 December 2026
+
+The reviewed Phase 2 manifest with SHA-256 `b43c59a2ebf443f30c8204b6e35e419fc8e6ca33653aca630709ec1c1d24626c` was applied once to `parametrics`. The result was `applied` with selection version 1. A subsequent projection-only verification—not a migration rerun—confirmed exactly one `google_user_preferences` document for the intended user, canonical integration `bd267e57-fb69-4f93-b6b6-afd0c35b3114`, account `accounts/103094208499803762981`, and location `7ce4f68b-63f1-41a5-aa3c-ec6978fa8314` bound to `locations/4394236421618650033`. The canonical integration is active and does not require reauthorization. Both historical integrations remain stored and active; each currently requires reauthorization and neither was rewritten or removed.
+
+The same read-only verification observed 26 Posts, 22 Reviews, one recurrence rule, zero location-scoped report definitions, 13 compatible report runs, and zero post-deletion tombstones for the target user/location. These are verification observations, not migration inputs or permission to infer ownership for other records. The focused post-apply Phase 2 suite passed 32/32, including explicit canonical resolution across multiple identities, foreign-location rejection, manifest drift, compare-and-set conflicts, concurrent apply recovery, and version-preserving `already_migrated` behavior. The original apply command and reviewed manifest were not rerun.
+
+## Phase 3 preparation — Posts and Reviews location-first authorization
+
+Status: impact assessment and implementation plan complete; Phase 3 application code is not implemented and no Phase 3 flag is enabled.
+
+### Current authorization impact
+
+Posts HTTP reads and mutations in `routes/posts.js` use organization membership through `requireOwnedOrganizationLocationAccess`, while document list/update/delete filters and publishing/deletion state transitions also include `organization_id` and `client_id`. `GET /posts`, provider listing, manual synchronization, details, creation, edit, retry, and deletion all require a compatibility policy. The post-publish worker carries `postId + userId`, but `publishPostNow`, `postDeletion`, and `postSync` reintroduce legacy tenancy fields in lifecycle filters. The scheduler already queues `postId + userId` and does not authorize via Organization/Client. Recovery/backfill CLIs are operator workflows rather than authenticated application routes and must retain their existing safety contracts unless separately migrated.
+
+Reviews HTTP listing, manual synchronization, AI suggestion, and provider reply use organization membership and legacy location scope helpers. Queue payloads contain Organization/Client compatibility fields, but the review worker independently reloads the exact `{user_id, location_id}` location. Reconciliation upserts already use canonical user/location review identity; reply, absence, list, sync-state, and provider-reply update filters still include Organization/Client fields. Organization data used to prompt AI reply suggestions is business configuration, not authorization; it remains a temporary compatibility dependency until the location AI profile phase.
+
+Publishing/deletion claims, retry safeguards, tombstones, provider identity validation, scheduled timestamps, recurrence-generated posts, Google reconciliation, review identity, missing-review escalation, and response serialization are behavior contracts rather than legacy authorization. Phase 3 must not alter them.
+
+### Proposed flags and compatibility policy
+
+- `LOCATION_FIRST_POSTS_AUTH_ENABLED=false`
+- `LOCATION_FIRST_REVIEWS_AUTH_ENABLED=false`
+
+Each flag is independent and defaults to false. Disabled behavior remains byte-for-byte compatible with current organization membership, roles, assignments, and four-field scope checks. Enabled behavior requires an authenticated user to own an active Google location through exact `{user_id, id}` matching. Direct Post/Review lookup remains pre-scoped by `user_id`; the loaded resource must additionally match `{user_id, location_id}`. Remote operations continue validating the stored integration/account/location binding and never trust provider or tenant scope supplied by a client.
+
+Legacy `organization_id` and `client_id` remain stored on locations, Posts, Reviews, sync state, audit events, tombstones, and new compatibility writes. They are no longer authorization predicates when the corresponding flag is enabled. This preserves old frontend responses, rollback compatibility, report/AI inputs, and mixed-version worker safety without allowing stale legacy scope to block an otherwise valid owned-location operation.
+
+### File-by-file Phase 3 impact
+
+| File | Impact | Planned change |
+| --- | --- | --- |
+| `apps/api/.env.example` | Required | Document both disabled-by-default flags. |
+| `apps/api/src/services/locationFirstDomainAuthorization.js` | New, required | Centralize flag parsing, legacy/new access selection, user/location versus four-field scope builders, resource assertions, and audit authorization metadata. |
+| `apps/api/src/services/locationFirstDomainAuthorization.test.js` | New, required | Prove default-off compatibility, independent flags, exact ownership, cross-user denial, and scope policy selection. |
+| `apps/api/src/routes/posts.js` | Required | Apply the Posts policy to all list/detail/provider/sync/create/edit/retry/delete paths and worker publishing entry point; keep response and stored compatibility fields unchanged. |
+| `apps/api/src/routes/posts.list.test.js` | Required | Add location-first single/all-location list tests and cross-user filtering while retaining legacy tests. |
+| `apps/api/src/services/postDetails.js` and `.test.js` | Required | Accept the selected access/assertion policy and keep cross-user direct IDs indistinguishable from missing records. |
+| `apps/api/src/services/postDeletion.js` and `.test.js` | Required | Inject the selected lifecycle scope so deletion claims, progress, retries, and cleanup stop depending on Organization/Client only when enabled. |
+| `apps/api/src/services/postSync.js` and `.test.js` | Required | Apply user/location scope to manual synchronization reconciliation under the Posts flag; retain strict legacy recovery-CLI behavior by explicit policy injection. |
+| `apps/api/src/services/postPublishLifecycle.js` and `.test.js` | Regression focus | Existing attempt fencing remains unchanged; tests prove Phase 3 scope cannot weaken deleting/publishing coordination. |
+| `apps/api/src/services/manualPostSync.js` and `.test.js` | Regression focus | Existing injected access boundary is reused; tests prove enabled access and provider ownership. |
+| `apps/api/src/workers/postPublish.worker.js` | Verification, likely no code | It already carries `postId + userId`; verify the called publish service applies the selected policy and stale jobs cannot cross users. |
+| `apps/api/src/jobs/scheduler.js` | Verification only | Preserve scheduling and queue payload contract; no authorization rewrite is required. |
+| `apps/api/src/routes/reviews.js` and `.test.js` | Required | Apply the Reviews policy to list/sync/suggest/reply, sync-state lookup, review filters, provider-reply update, and audit metadata without changing API envelopes. |
+| `apps/api/src/services/reviewSync.js` and `.test.js` | Required | Use the Reviews scope policy for reply/absence reconciliation while continuing to reload the exact owned location and store compatibility fields. |
+| `apps/api/src/services/reviewSyncDocument.js` and `.test.js` | Regression focus | Preserve stored ownership/provider metadata; no authorization decision belongs here. |
+| `apps/api/src/workers/reviewSync.worker.js` | Verification, likely no code | Worker already delegates to a service that rechecks `{user_id, location_id}`; test queued jobs with forged users/locations. |
+| `apps/api/src/services/ownership.js` and `.test.js` | Existing foundation | Reuse `requireUserLocationAccess`, `buildUserLocationScopeFilter`, and `assertResourceMatchesUserLocation`; expand only focused regression coverage if a missing invariant is found. |
+| `apps/client` and `apps/web` | No planned code | Both frontends already send `locationId`; response fields, errors, pagination, and actions remain compatible. |
+
+### Ordered implementation plan
+
+1. Add the two flag parsers and one shared domain authorization/scope-policy adapter. Test disabled defaults, independent enablement, active owned-location enforcement, provider binding checks, and cross-user denial before touching routes.
+2. Migrate Posts reads first: single/all-location listing, provider listing, and details. Keep legacy branches intact and add direct-ID/list-filter cross-user tests.
+3. Migrate Posts mutations and lifecycle filters: create, edit, retry, publish worker entry, deletion, tombstone recovery cleanup, and manual synchronization. Preserve atomic claim/fencing fields and inject scope policy rather than duplicating conditionals throughout services.
+4. Migrate Reviews reads and mutations: list, sync queue, AI suggestion, provider reply, sync-state lookup, and update filters. Keep organization prompt configuration as data-only compatibility.
+5. Migrate Reviews worker reconciliation filters while retaining canonical review identity, complete snapshot handling, reply preservation, and absence escalation. Prove forged/stale queue payloads cannot access another user's location.
+6. Run focused legacy-off and location-first-on suites, worker/lifecycle regressions, the complete backend suite, syntax checks, and `git diff --check`. Update this audit and the canonical PRD with actual implementation evidence. Leave both flags false pending a separate reviewed rollout.
+
+### Risks and rollout blockers
+
+1. Enabling either flag intentionally removes Organization Member access. Managers/viewers who do not own the location by `locations.user_id` will receive not-found/forbidden outcomes even if legacy membership assignments currently allow access. Members are deferred by the approved target architecture, but this product-visible change requires explicit rollout approval.
+2. The flags are process-wide. Before enabling them for a multi-user environment, run a fresh read-only audit proving every affected location and domain record has unambiguous `user_id + location_id` ownership and a valid provider binding.
+3. Mixed-version API/worker deployments must remain compatible. Retaining legacy fields on all writes lets old workers continue operating, while new workers must ignore those fields only for authorization—not provider identity or lifecycle fencing.
+4. Manual Post sync and Review sync currently use some Organization/Client reconciliation predicates. Changing them can expose legacy field drift that was previously classified as a conflict; tests must prove only exact user/location records are touched and legacy fields are not silently rewritten.
+5. Review AI suggestions still read Organization business configuration, and AI recurrence generation still derives a profile from Organization. These are data dependencies, not authorization, and remain until the location-specific AI profile phase.
+6. The separate automatic Google Post Sync branch remains out of scope and must not be rebased or modified as part of Phase 3 authorization.
