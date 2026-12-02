@@ -13,15 +13,28 @@ import { integrationsEndpoints } from "../../services/integrations.service";
 
 import { useNotify } from "../../context/notification/useNotify";
 import GoogleAccountSelection from "../../components/integrations/GoogleAccountSelection";
-import { googleConnectUrl, locationFirstRequest, locationFirstUi } from "../../services/locationFirst.service";
+import {
+  googleConnectUrl,
+  locationFirstRequest,
+  locationFirstUi,
+} from "../../services/locationFirst.service";
 import { useLocation as useLocationScope } from "../../context/location/useLocation";
 
 function LocationFirstIntegrations() {
   const { refreshLocations } = useLocationScope();
-  return <div className="space-y-4">
-    <PageHeader heading="Integrations" subHeading="Manage your Google Business Profile account" />
-    <GoogleAccountSelection request={locationFirstRequest} connectUrl={googleConnectUrl} onScopeChange={refreshLocations} />
-  </div>;
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        heading="Integrations"
+        subHeading="Manage your Google Business Profile account"
+      />
+      <GoogleAccountSelection
+        request={locationFirstRequest}
+        connectUrl={googleConnectUrl}
+        onScopeChange={refreshLocations}
+      />
+    </div>
+  );
 }
 
 const Integrations = () => {

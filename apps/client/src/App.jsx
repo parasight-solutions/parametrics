@@ -39,7 +39,9 @@ const PrivateWrapper = () => {
   if (authLoading) return null;
 
   return isAuthenticated ? (
-    <LocationProvider><Outlet /></LocationProvider>
+    <LocationProvider>
+      <Outlet />
+    </LocationProvider>
   ) : (
     <Navigate to="/login" state={{ from: location }} replace />
   );
@@ -58,7 +60,10 @@ const App = () => {
             <Route index element={<Dashboard />} />
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="integrations" element={<Integrations />} />
-            <Route path="integrations/google/connected" element={<Navigate to="/integrations" replace />} />
+            <Route
+              path="integrations/google/connected"
+              element={<Navigate to="/integrations" replace />}
+            />
             <Route path="posts">
               <Route index element={<Posts />} />
               <Route path="add" element={<PostFormPage />} />
@@ -68,7 +73,13 @@ const App = () => {
             <Route path="reports" element={<Reports />} />
             <Route
               path="organization-members"
-              element={locationFirstUi ? <Navigate to="/integrations" replace /> : <OrganizationMembers />}
+              element={
+                locationFirstUi ? (
+                  <Navigate to="/integrations" replace />
+                ) : (
+                  <OrganizationMembers />
+                )
+              }
             />
             <Route path="recurrence" element={<RecurranceLab />} />
           </Route>
