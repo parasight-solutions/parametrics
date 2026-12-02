@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ActiveLocationPicker from "./ActiveLocationPicker";
 import { getActiveLocationId } from "../session";
+import LocationAiProfileForm from "../../../shared/LocationAiProfileForm";
 
-async function api(path, opts = {}) {
+async function defaultRequest(path, opts = {}) {
   const res = await fetch(path, {
     ...opts,
     headers: {
@@ -72,7 +73,11 @@ export default function RecurrenceLab({
   defaultOpen = false,
   triggerClassName = "px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-100",
   triggerLabel = "Recurrence Lab",
+  locationFirst = false,
+  request = defaultRequest,
+  showLocationPicker = true,
 }) {
+  const api = request;
   const [localLocationId, setLocalLocationId] = useState(getActiveLocationId());
   const locationId = locationIdProp ?? localLocationId;
   const setLocationId = onLocationChange ?? setLocalLocationId;
@@ -133,8 +138,8 @@ export default function RecurrenceLab({
     setErr("");
 
     const [o, b, r, p] = await Promise.all([
-      api("/api/v1/orgs"),
-      api(`/api/v1/location-org?locationId=${encodeURIComponent(locationId)}`),
+      locationFirst ? {} : api("/api/v1/orgs"),
+      locationFirst ? {} : api(`/api/v1/location-org?locationId=${encodeURIComponent(locationId)}`),
       api(`/api/v1/recurrence?locationId=${encodeURIComponent(locationId)}`),
       api(`/api/v1/recurrence/posts?locationId=${encodeURIComponent(locationId)}`),
     ]);
@@ -267,7 +272,14 @@ export default function RecurrenceLab({
         timezone: timezoneValue || "Asia/Kolkata",
         windowStart: ruleForm.windowStart,
         windowEnd: ruleForm.windowEnd,
-        template: { summary: ruleForm.template?.summary || "" },
+        template: {
+          summary: ruleForm.template?.summary || "",
+          imageUrl: rule?.template_image_url,
+          callToActionUrl: rule?.template_cta_url,
+          callToActionType: rule?.template_cta_type,
+          languageCode: rule?.template_language_code,
+          topicType: rule?.template_topic_type,
+        },
         ai_image_enabled: !!ruleForm.ai_image_enabled,
       };
 
@@ -303,7 +315,9 @@ export default function RecurrenceLab({
             ? "No org bound to this location. Bind an org first."
             : out?.error === "location_not_bound"
               ? "Location missing Google binding (integration/account/location fields)."
-              : "Planner ran but inserted 0 posts (likely horizon already planned or rule disabled)."
+              : out?.error?.startsWith("location_ai_profile_")
+                ? "Save a valid location AI profile before planning posts."
+                : "Planner ran but inserted 0 posts (likely horizon already planned or rule disabled)."
         );
       }
     } catch (e) {
@@ -347,7 +361,7 @@ export default function RecurrenceLab({
               <div>
                 <div className="font-semibold text-lg">Recurrence + AI Content Lab</div>
                 <div className="text-xs text-gray-500">
-                  1) Bind org → 2) Save rule (Enabled) → 3) Plan now → posts appear
+                  {locationFirst ? "Save the location AI profile, enable the rule, then plan posts." : "1) Bind org → 2) Save rule (Enabled) → 3) Plan now → posts appear"}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -370,15 +384,17 @@ export default function RecurrenceLab({
             </div>
 
             <div className="p-4 space-y-4">
-              <div>
+              {showLocationPicker && <div>
                 <div className="text-sm text-gray-600 mb-2">Active Location</div>
                 <ActiveLocationPicker value={locationId} onChange={setLocationId} />
-              </div>
+              </div>}
 
               {!canUse ? <div className="text-sm text-gray-600">Pick a location first.</div> : null}
               {err ? <div className="text-sm text-red-700">{err}</div> : null}
 
               {/* Binding status */}
+              {locationFirst ? (locationId && <LocationAiProfileForm request={request}
+                path={`/api/v1/recurrence/profile?locationId=${encodeURIComponent(locationId)}`} />) : <>
               <div className="border rounded-xl p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -425,9 +441,10 @@ export default function RecurrenceLab({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              </>}
+              <div className={locationFirst ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
                 {/* ORG create */}
-                <div className="border rounded-xl p-4 space-y-3">
+                {!locationFirst && <div className="border rounded-xl p-4 space-y-3">
                   <div className="font-semibold">Create a new org (optional)</div>
                   <div className="text-xs text-gray-500">Use this if you don’t already have an org saved.</div>
 
@@ -529,7 +546,7 @@ export default function RecurrenceLab({
                   >
                     Create + Bind
                   </button>
-                </div>
+                </div>}
 
                 {/* RULE */}
                 <div className="border rounded-xl p-4 space-y-3">
@@ -713,7 +730,7 @@ export default function RecurrenceLab({
                       {!posts.length ? (
                         <tr>
                           <td className="py-3 text-gray-500" colSpan={5}>
-                            No posts yet. Bind an org → enable rule → Plan Now.
+                            {locationFirst ? "No posts yet. Enable the rule and select Plan Now." : "No posts yet. Bind an org → enable rule → Plan Now."}
                           </td>
                         </tr>
                       ) : null}

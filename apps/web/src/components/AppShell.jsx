@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/useAuth";
+import { locationFirstUi } from "../lib/locationFirst";
 
 const nav = [
   { to: "/", label: "Dashboard" },
@@ -69,7 +70,7 @@ export default function AppShell({ title, subtitle, onLogout, actions, tools, ch
             </Link>
 
             <nav className="hidden md:flex items-center gap-3 text-sm">
-              {nav.map((i) => (
+              {nav.filter(({ to }) => !locationFirstUi || to !== "/organization-members").map((i) => (
                 <Link
                   key={i.to}
                   to={i.to}

@@ -4,6 +4,8 @@ import ActiveLocationPicker from "../components/ActiveLocationPicker";
 import { useCachedApi } from "../hooks/useCachedApi";
 import { api } from "../apiClient";
 import { getActiveLocationId } from "../session";
+import { locationFirstUi } from "../lib/locationFirst";
+import { useLocationFirstCapability } from "../../../shared/useLocationFirstCapability";
 import {
   buildDashboardReportPayload,
   downloadBlob,
@@ -227,6 +229,7 @@ ${body}
 
 export default function Dashboard({ onLogout }) {
   const [locationId, setLocationId] = useState(getActiveLocationId());
+  const reportsCapability = useLocationFirstCapability(api, locationFirstUi, "locationFirstReports");
   const [activeLocation, setActiveLocation] = useState(null);
   const [reportGenerating, setReportGenerating] = useState(false);
   const [reportStatus, setReportStatus] = useState("");
@@ -378,12 +381,15 @@ export default function Dashboard({ onLogout }) {
   const reportDisabledReason = useMemo(() => {
     if (!locationId) return "Pick a location before generating a report.";
     if (!dashboardData) return "Load dashboard data before generating a report.";
-    if (!activeLocation?.organization_id || !activeLocation?.client_id) {
+    if (locationFirstUi && !reportsCapability?.enabled) {
+      return reportsCapability?.error || "Location-first report generation is pending backend rollout.";
+    }
+    if (!locationFirstUi && (!activeLocation?.organization_id || !activeLocation?.client_id)) {
       return "This location needs organization and client bindings before backend reports can run.";
     }
     if (rangeError) return rangeError;
     return "";
-  }, [activeLocation, dashboardData, locationId, rangeError]);
+  }, [activeLocation, dashboardData, locationId, rangeError, reportsCapability]);
 
   const canGenerateBackendReport = !reportGenerating && !reportDisabledReason;
 

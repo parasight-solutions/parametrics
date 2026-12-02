@@ -12,9 +12,24 @@ import {
 } from "../services/ownership.js";
 import { requireOrganizationLocationAccess } from "../services/organizationAccess.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
+import { getGoogleSelection } from "../services/googleSelection.js";
 
 const router = Router();
 const LOCATION_MUTATION_ROLES = Object.freeze(["owner", "admin"]);
+
+export function selectedLocationFilter(userId, selection, integration) {
+  if (!userId || !selection?.validated_at || !Number.isFinite(new Date(selection.validated_at).getTime()) ||
+    !Number.isSafeInteger(selection.version) || selection.version < 1 ||
+    !/^accounts\/\d+$/.test(selection.provider_account_name) ||
+    !integration || integration.id !== selection.integration_id || integration.user_id !== userId ||
+    integration.active === false || integration.needs_reauth ||
+    !integration.provider_subject || integration.provider_subject !== selection.provider_subject) return null;
+  return {
+    user_id: userId, provider: "google", integration_id: selection.integration_id,
+    provider_account_name: selection.provider_account_name,
+    active: { $ne: false }, status: { $nin: ["inactive", "deleted", "disabled"] },
+  };
+}
 
 export function serializeLocationForList(location) {
   if (!location?.post_sync) return location;
@@ -41,6 +56,18 @@ router.get("/", authenticate, async (req, res) => {
 
     const q = { user_id: userId };
     if (provider) q.provider = provider;
+
+    if (req.query.scope === "selected") {
+      const selection = await getGoogleSelection(userId);
+      const integration = selection && await getGoogleIntegrationById(userId, selection.integration_id);
+      const filter = selectedLocationFilter(userId, selection, integration);
+      if (!filter) {
+        return sendSuccess(res, { data: { scope: "selected", locations: [], activeIntegrationId: null }, message: "Select a Google account" });
+      }
+      const list = await locations.find(filter).sort({ updated_at: -1 }).project({ _id: 0 }).toArray();
+      return sendSuccess(res, { data: { scope: "selected", locations: list.map(serializeLocationForList),
+        activeIntegrationId: selection.integration_id }, message: "Locations loaded" });
+    }
 
     if (provider === "google" && !all) {
       const integ = integrationIdParam

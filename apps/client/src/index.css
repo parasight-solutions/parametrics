@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "../../shared";
+@source "../../web/src/components/RecurrenceLab.jsx";
 
 body {
   font-family: "Poppins", sans-serif;

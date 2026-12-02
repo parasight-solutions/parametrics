@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serializeLocationForList } from "./locations.js";
+import { selectedLocationFilter, serializeLocationForList } from "./locations.js";
+
+test("selected locations are scoped to the persisted account and exact identity", () => {
+  const selection = { version: 1, validated_at: new Date(), provider_account_name: "accounts/17",
+    integration_id: "canonical", provider_subject: "subject" };
+  const integration = { id: "canonical", user_id: "owner", provider_subject: "subject" };
+  assert.deepEqual(selectedLocationFilter("owner", selection, integration), {
+    user_id: "owner", provider: "google", integration_id: "canonical",
+    provider_account_name: "accounts/17", active: { $ne: false },
+    status: { $nin: ["inactive", "deleted", "disabled"] },
+  });
+  assert.equal(selectedLocationFilter("other", selection, integration), null);
+  assert.equal(selectedLocationFilter("owner", selection, { ...integration, id: "historical" }), null);
+  assert.equal(selectedLocationFilter("owner", selection, { ...integration, needs_reauth: true }), null);
+});
 
 test("location list exposes completed sync metadata but hides active lease fields", () => {
   const location = serializeLocationForList({

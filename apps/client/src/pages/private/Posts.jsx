@@ -86,6 +86,7 @@ const Posts = () => {
   );
 
   const fetchPosts = useCallback(() => {
+    if (locationFirstUi && !activeLocation) return;
     const { showAll, ...rest } = getParams();
 
     const apiParams = {
@@ -332,7 +333,7 @@ const Posts = () => {
         </FormField>
 
         {/* Show All */}
-        <FormField
+        {!locationFirstUi && <FormField
           id="showAll"
           label="Show All Locations"
           colSpan="lg:mt-8 col-span-12 lg:col-span-6"
@@ -345,7 +346,7 @@ const Posts = () => {
               changeParams("showAll", e.target.checked ? true : false)
             }
           />
-        </FormField>
+        </FormField>}
 
         <div className="col-span-12 lg:col-span-6">
           <CustomInput
@@ -383,3 +384,4 @@ const Posts = () => {
 };
 
 export default Posts;
+import { locationFirstUi } from "../../services/locationFirst.service";

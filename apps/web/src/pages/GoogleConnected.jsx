@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { locationFirstUi } from "../lib/locationFirst";
 
 export default function GoogleConnected() {
   const nav = useNavigate()
   useEffect(() => {
-    const t = setTimeout(() => nav('/'), 1500)
+    const t = setTimeout(() => nav(locationFirstUi ? "/integrations" : "/"), 1500)
     return () => clearTimeout(t)
   }, [nav])
   return (

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../context/auth/useAuth";
+import { locationFirstUi } from "../services/locationFirst.service";
 
 const NAV_ITEMS = [
   {
@@ -190,7 +191,7 @@ const SideBar = ({ isOpen, onClose }) => {
       {/* Menus */}
       <div className="flex-1 min-h-0 pb-3 flex flex-col gap-2 overflow-hidden">
         <nav className="flex-1 min-h-0 px-2.5 flex flex-col gap-1.5 overflow-y-auto">
-          {NAV_ITEMS.map((menu) => {
+          {NAV_ITEMS.filter(({ path }) => !locationFirstUi || path !== "organization-members").map((menu) => {
             return (
               <NavItem
                 key={menu.name}

@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api } from "../apiClient";
+import GoogleAccountSelection from "../../../shared/GoogleAccountSelection";
+import { locationFirstUi } from "../lib/locationFirst";
 
 function fmtDate(d) {
   try {
@@ -24,7 +26,7 @@ function readReauth() {
   }
 }
 
-export default function Integrations({ onLogout }) {
+function LegacyIntegrations({ onLogout }) {
   const location = useLocation();
 
   const googleSectionRef = useRef(null);
@@ -349,4 +351,12 @@ export default function Integrations({ onLogout }) {
       </div>
     </AppShell>
   );
+}
+
+export default function Integrations({ onLogout }) {
+  if (!locationFirstUi) return <LegacyIntegrations onLogout={onLogout} />;
+  return <AppShell title="Integrations" onLogout={onLogout}>
+    <GoogleAccountSelection request={api} connectUrl="/api/v1/integrations/google/start"
+      onScopeChange={() => window.dispatchEvent(new Event("pm:location-scope-changed"))} />
+  </AppShell>;
 }

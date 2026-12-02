@@ -21,6 +21,8 @@ import RecurranceLab from "./pages/private/RecurranceLab";
 import PostFormPage from "./pages/private/PostFormPage";
 
 import { useAuth } from "./context/auth/useAuth";
+import { locationFirstUi } from "./services/locationFirst.service";
+import { LocationProvider } from "./context/location/LocationContext";
 
 const GuestWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();
@@ -37,7 +39,7 @@ const PrivateWrapper = () => {
   if (authLoading) return null;
 
   return isAuthenticated ? (
-    <Outlet />
+    <LocationProvider><Outlet /></LocationProvider>
   ) : (
     <Navigate to="/login" state={{ from: location }} replace />
   );
@@ -56,6 +58,7 @@ const App = () => {
             <Route index element={<Dashboard />} />
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="integrations" element={<Integrations />} />
+            <Route path="integrations/google/connected" element={<Navigate to="/integrations" replace />} />
             <Route path="posts">
               <Route index element={<Posts />} />
               <Route path="add" element={<PostFormPage />} />
@@ -65,7 +68,7 @@ const App = () => {
             <Route path="reports" element={<Reports />} />
             <Route
               path="organization-members"
-              element={<OrganizationMembers />}
+              element={locationFirstUi ? <Navigate to="/integrations" replace /> : <OrganizationMembers />}
             />
             <Route path="recurrence" element={<RecurranceLab />} />
           </Route>

@@ -180,12 +180,13 @@ export async function listOrganizationsForReports(apiImpl = api) {
   return Array.isArray(out?.data?.orgs) ? out.data.orgs : [];
 }
 
-export async function listReportRunsForUser(params = {}, apiImpl = api) {
+export async function listReportRunsForUser(params = {}, apiImpl = api, signal) {
   const qs = buildReportRunsQuery(params);
-  if (!qs.includes("organization_id=")) {
-    throw new Error("organization_id is required");
+  if (!qs.includes("organization_id=") && !qs.includes("location_id=")) {
+    throw new Error("organization_id or location_id is required");
   }
-  const out = await apiImpl(`/reports/runs${qs}`);
+  const path = `/reports/runs${qs}`;
+  const out = await (signal ? apiImpl(path, { signal }) : apiImpl(path));
   const rows = Array.isArray(out?.data?.report_runs) ? out.data.report_runs.map(normalizeReportRunRow) : [];
   const pagination = (out?.data && typeof out.data.pagination === "object" && out.data.pagination) || {
     limit: clampReportListLimit(params.limit),

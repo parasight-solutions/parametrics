@@ -13,6 +13,8 @@ import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import {
   buildAiRecurrenceScope,
   requireAiRecurrenceLocationAccess,
+  locationFirstAiRecurrenceEnabled,
+  LOCATION_AI_PROFILE_SCHEMA_VERSION,
 } from "../services/locationAiProfile.js";
 
 const router = Router();
@@ -54,6 +56,68 @@ function clampInt(n, lo, hi) {
 
 const FREQ = new Set(["daily", "weekly", "monthly", "yearly"]);
 const MODE = new Set(["auto", "manual"]);
+
+export function parseLocationAiProfilePatch(body = {}) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw Object.assign(new Error("Invalid profile"), { status: 400, code: "bad_request" });
+  }
+  const limits = { name: 200, website: 300, industry: 120, description: 2000, timezone: 100, language_code: 20, tone: 80 };
+  const patch = {};
+  for (const [field, limit] of Object.entries(limits)) {
+    if (!Object.hasOwn(body, field)) continue;
+    if (typeof body[field] !== "string" || body[field].length > limit) {
+      throw Object.assign(new Error(`Invalid ${field}`), { status: 400, code: "bad_request" });
+    }
+    patch[field === "tone" ? "onboarding.tone" : field] = body[field].trim();
+  }
+  if (patch.timezone !== undefined && !isValidTz(patch.timezone)) {
+    throw Object.assign(new Error("Invalid timezone"), { status: 400, code: "bad_request" });
+  }
+  if (Object.hasOwn(body, "keywords")) {
+    if (!Array.isArray(body.keywords) || body.keywords.length > 50 ||
+      body.keywords.some((value) => typeof value !== "string" || value.length > 200)) {
+      throw Object.assign(new Error("Invalid keywords"), { status: 400, code: "bad_request" });
+    }
+    patch.keywords = body.keywords.map((value) => value.trim()).filter(Boolean);
+  }
+  return patch;
+}
+
+export async function locationAiProfileHandler(req, res, deps = {}) {
+  try {
+    if (!locationFirstAiRecurrenceEnabled(deps.env)) {
+      return sendError(res, { statusCode: 409, message: "Location AI profiles are not enabled",
+        errors: [{ code: "location_ai_profiles_disabled", message: "Location AI profiles are not enabled" }] });
+    }
+    const locationId = req.query.locationId;
+    if (typeof locationId !== "string" || !locationId.trim() || locationId.length > 200) return badRequest(res, "locationId required");
+    const userId = req.user.user_id;
+    const { location } = await (deps.requireAccess || requireAiRecurrenceLocationAccess)({ userId, locationId, env: deps.env });
+    const profiles = await (deps.getCollection || col)("location_ai_profiles");
+    const scope = { user_id: userId, location_id: location.id };
+    const matches = await profiles.find(scope).limit(2).toArray();
+    if (matches.length > 1 || (matches[0] && matches[0].schema_version !== LOCATION_AI_PROFILE_SCHEMA_VERSION)) {
+      return sendError(res, { statusCode: 409, message: "Location AI profile is ambiguous or unsupported",
+        errors: [{ code: "location_ai_profile_conflict", message: "Location AI profile is ambiguous or unsupported" }] });
+    }
+    if (req.method === "PUT") {
+      const patch = parseLocationAiProfilePatch(req.body);
+      if (!Object.keys(patch).length) return badRequest(res, "No supported profile fields supplied");
+      const now = new Date();
+      await profiles.updateOne({ ...scope, schema_version: LOCATION_AI_PROFILE_SCHEMA_VERSION },
+        { $set: { ...patch, updated_at: now }, $setOnInsert: { created_at: now } }, { upsert: true });
+    }
+    const profile = await profiles.findOne(scope, { projection: {
+      _id: 0, name: 1, website: 1, industry: 1, description: 1, timezone: 1, language_code: 1, keywords: 1, "onboarding.tone": 1,
+    } });
+    return sendSuccess(res, { data: { profile }, message: "Location AI profile loaded" });
+  } catch (error) {
+    return toApiError(res, error);
+  }
+}
+
+router.get("/profile", authenticate, locationAiProfileHandler);
+router.put("/profile", authenticate, mutationRateLimit, locationAiProfileHandler);
 
 router.get("/", authenticate, async (req, res) => {
   try {

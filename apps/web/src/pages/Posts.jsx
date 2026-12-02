@@ -114,6 +114,7 @@ export default function Posts({ onLogout }) {
   }, [debouncedKeyword, locationId, page, showAll, statusFilter]);
 
   async function load({ silent = false } = {}) {
+    if (locationFirstUi && !locationId) return;
     const requestId = latestRequestId.current + 1;
     latestRequestId.current = requestId;
 
@@ -288,7 +289,7 @@ export default function Posts({ onLogout }) {
                 setPage(1);
               }}
             />
-            <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+            {!locationFirstUi && <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
               <input
                 type="checkbox"
                 checked={showAll}
@@ -298,7 +299,7 @@ export default function Posts({ onLogout }) {
                 }}
               />
               Show all locations
-            </label>
+            </label>}
 
             <div className="mt-3">
               <input
@@ -532,3 +533,4 @@ export default function Posts({ onLogout }) {
     </AppShell>
   );
 }
+import { locationFirstUi } from "../lib/locationFirst";

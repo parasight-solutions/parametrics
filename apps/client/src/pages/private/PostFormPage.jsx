@@ -24,7 +24,8 @@ import {
 import { postsEndpoints } from "../../services/posts.service";
 
 import useApi from "../../hooks/useApi";
-import useLocations from "../../hooks/useLocations";
+import { useLocation as useLocationScope } from "../../context/location/useLocation";
+import { locationFirstUi } from "../../services/locationFirst.service";
 
 import { useNotify } from "../../context/notification/useNotify";
 
@@ -37,7 +38,8 @@ const PostFormPage = () => {
   const { postId } = useParams();
 
   const { loading, callApi } = useApi();
-  const { locationsLoading, locations } = useLocations();
+  const { locationsLoading, locations, activeLocation } = useLocationScope();
+  const [editablePostId, setEditablePostId] = useState(null);
 
   const savingPost = loading?.savingPost;
 
@@ -55,7 +57,7 @@ const PostFormPage = () => {
     formState: { errors },
   } = useForm({
     defaultValues: {
-      locationId: getActiveLocationId(),
+      locationId: locationFirstUi ? activeLocation : getActiveLocationId(),
       imageUrl: null,
       callToActionUrl: null,
       publishNow: true,
@@ -72,15 +74,20 @@ const PostFormPage = () => {
     callApi("postLoading", () => postsEndpoints.getPost(postId), {
       onSuccess: ({ data }) => {
         const { post } = data || {};
+        const postLocation = post?.location_id || post?.locationId;
+        if (locationFirstUi && (!activeLocation || postLocation !== activeLocation)) return;
+        setEditablePostId(postId);
         reset({
           ...post,
+          ...(locationFirstUi ? { locationId: activeLocation } : {}),
           scheduleAt: utcScheduleToLocalInput(post?.scheduled_at),
         });
       },
     });
-  }, [callApi, postId, reset]);
+  }, [activeLocation, callApi, postId, reset]);
 
   const onSubmit = (data) => {
+    if (locationFirstUi && (!activeLocation || data.locationId !== activeLocation || (postId && editablePostId !== postId))) return;
     const { scheduleAt } = data;
     const payload = {
       ...data,
@@ -121,6 +128,10 @@ const PostFormPage = () => {
     fetchPost();
   }, [fetchPost]);
 
+  if (locationFirstUi && (!activeLocation || (postId && editablePostId !== postId))) {
+    return <p role="status">{loading?.postLoading ? "Loading post…" : "Select the post’s location before editing or publishing."}</p>;
+  }
+
   return (
     <div className="flex flex-col gap-6 text-sm">
       <PageHeader
@@ -152,6 +163,7 @@ const PostFormPage = () => {
                 options={locations}
                 onChange={field.onChange}
                 loading={locationsLoading}
+                disabled={locationFirstUi}
               />
             )}
           />

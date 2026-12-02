@@ -1,6 +1,11 @@
 // apps/web/src/pages/ReportHistory.jsx
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
+import ActiveLocationPicker from "../components/ActiveLocationPicker";
+import { api } from "../apiClient";
+import { getActiveLocationId } from "../session";
+import { locationFirstUi } from "../lib/locationFirst";
+import { useLocationFirstCapability } from "../../../shared/useLocationFirstCapability";
 import { downloadBlob } from "../reportDownloads";
 import {
   REPORT_LIST_LIMIT_DEFAULT,
@@ -75,6 +80,11 @@ export default function ReportHistory({ onLogout }) {
   const [orgsError, setOrgsError] = useState("");
 
   const [selectedOrgId, setSelectedOrgId] = useState("");
+  const [locationId, setLocationId] = useState(getActiveLocationId);
+  const [historical, setHistorical] = useState(false);
+  const capability = useLocationFirstCapability(api, locationFirstUi, "locationFirstReports");
+  const useLocationHistory = locationFirstUi && !historical;
+  const scopeId = useLocationHistory ? (capability?.enabled ? locationId : "") : selectedOrgId;
   const [filters, setFilters] = useState(emptyFilters);
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters);
 
@@ -87,6 +97,7 @@ export default function ReportHistory({ onLogout }) {
   const [runsLoading, setRunsLoading] = useState(false);
   const [runsError, setRunsError] = useState("");
   const [runsStatus, setRunsStatus] = useState("");
+  const historyRequest = useRef(null);
 
   const [downloadBusy, setDownloadBusy] = useState({});
   const [downloadMessage, setDownloadMessage] = useState("");
@@ -115,31 +126,36 @@ export default function ReportHistory({ onLogout }) {
   }, [selectedOrgId]);
 
   const loadRuns = useCallback(
-    async (orgId, filterValues) => {
-      if (!orgId) {
+    async (id, filterValues) => {
+      if (!id) {
         setRuns([]);
         setRunsStatus("Select an organization above to list runs.");
         return;
       }
       setRunsLoading(true);
+      historyRequest.current?.abort();
+      const controller = new AbortController();
+      historyRequest.current = controller;
       setRunsError("");
       setRunsStatus("");
       try {
         const out = await listReportRunsForUser({
-          organization_id: orgId,
+          ...(useLocationHistory ? { location_id: id } : { organization_id: id }),
           status: filterValues.status,
           report_type: filterValues.report_type,
           report_key: filterValues.report_key,
           date_from: filterValues.date_from,
           date_to: filterValues.date_to,
           limit: filterValues.limit,
-        });
+        }, api, controller.signal);
+        if (controller.signal.aborted) return;
         setRuns(out.report_runs);
         setPagination(out.pagination);
         if (!out.report_runs.length) {
           setRunsStatus("No runs match the current filters.");
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         setRuns([]);
         setPagination({
           limit: clampReportListLimit(filterValues.limit),
@@ -148,26 +164,29 @@ export default function ReportHistory({ onLogout }) {
         });
         setRunsError(describeReportHistoryError(err));
       } finally {
-        setRunsLoading(false);
+        if (!controller.signal.aborted) setRunsLoading(false);
       }
     },
-    [],
+    [useLocationHistory],
   );
 
   useEffect(() => {
-    loadOrgs();
+    if (!useLocationHistory) loadOrgs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [useLocationHistory]);
 
   useEffect(() => {
-    if (!selectedOrgId) {
+    historyRequest.current?.abort();
+    if (!scopeId) {
       setRuns([]);
+      setRunsLoading(false);
       return;
     }
     setAppliedFilters(filters);
-    loadRuns(selectedOrgId, filters);
+    loadRuns(scopeId, filters);
+    return () => historyRequest.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedOrgId]);
+  }, [scopeId, useLocationHistory]);
 
   function setFilter(name, value) {
     setFilters((prev) => ({ ...prev, [name]: value }));
@@ -175,19 +194,19 @@ export default function ReportHistory({ onLogout }) {
 
   function onApplyFilters(event) {
     event.preventDefault();
-    if (!selectedOrgId) return;
+    if (!scopeId) return;
     setAppliedFilters(filters);
-    loadRuns(selectedOrgId, filters);
+    loadRuns(scopeId, filters);
   }
 
   function onResetFilters() {
     setFilters(emptyFilters);
     setAppliedFilters(emptyFilters);
-    if (selectedOrgId) loadRuns(selectedOrgId, emptyFilters);
+    if (scopeId) loadRuns(scopeId, emptyFilters);
   }
 
   function onRefresh() {
-    if (selectedOrgId) loadRuns(selectedOrgId, appliedFilters);
+    if (scopeId) loadRuns(scopeId, appliedFilters);
   }
 
   async function onDownload(run, output) {
@@ -227,9 +246,17 @@ export default function ReportHistory({ onLogout }) {
       onLogout={onLogout}
     >
       <div className="space-y-6">
+        {locationFirstUi && <button type="button" className="rounded border px-3 py-2"
+          onClick={() => { setRuns([]); setHistorical(!historical); }}>
+          {historical ? "Show location reports" : "Show historical Organization reports"}
+        </button>}
         <div className="bg-white border rounded-xl p-5 space-y-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex-1">
+            {useLocationHistory ? <div className="flex-1">
+              <p className="text-sm font-medium">Location</p>
+              <ActiveLocationPicker value={locationId} onChange={setLocationId} />
+              {!capability?.enabled && <p role="status">{capability?.error || "Location report history is pending backend rollout."}</p>}
+            </div> : <div className="flex-1">
               <label htmlFor="org-select" className="block text-sm font-medium text-gray-700">
                 Organization
               </label>
@@ -253,20 +280,20 @@ export default function ReportHistory({ onLogout }) {
               {selectedOrg ? (
                 <p className="mt-1 text-xs text-gray-500">id: {selectedOrg.id}</p>
               ) : null}
-            </div>
+            </div>}
             <div className="flex items-center gap-2">
-              <button
+              {!useLocationHistory && <button
                 type="button"
                 onClick={loadOrgs}
                 disabled={orgsLoading}
                 className="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-100 disabled:opacity-50"
               >
                 {orgsLoading ? "Loading…" : "Refresh orgs"}
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={onRefresh}
-                disabled={!selectedOrgId || runsLoading}
+                disabled={!scopeId || runsLoading}
                 className="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-gray-100 disabled:opacity-50"
               >
                 {runsLoading ? "Loading…" : "Refresh runs"}
@@ -379,7 +406,7 @@ export default function ReportHistory({ onLogout }) {
           <div className="flex items-center gap-3">
             <button
               type="submit"
-              disabled={!selectedOrgId || runsLoading}
+              disabled={!scopeId || runsLoading}
               className="px-4 py-2 rounded-lg bg-gray-900 text-white text-sm hover:bg-black disabled:opacity-50"
             >
               {runsLoading ? "Loading…" : "Apply filters"}
@@ -521,7 +548,7 @@ export default function ReportHistory({ onLogout }) {
             </ul>
           ) : (
             <div className="text-sm text-gray-600">
-              {runsStatus || (selectedOrgId ? "No runs to show for this organization." : "Select an organization above to list runs.")}
+              {runsStatus || (scopeId ? "No runs to show for this selection." : "Choose a report scope above.")}
             </div>
           )}
         </div>

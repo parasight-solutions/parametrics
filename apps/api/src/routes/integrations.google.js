@@ -262,7 +262,13 @@ router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
   try {
     const userId = String(req.user?.user_id || "").trim();
     const { selection, canonical } = await selectionContext(userId);
-    const state = toSelectionState(selection, canonical);
+    const state = {
+      ...toSelectionState(selection, canonical),
+      identityEmail: canonical.integration?.provider_email || null,
+      locationFirstDiscovery: locationFirstSelectionEnabled(),
+      locationFirstRecurrence: String(process.env.LOCATION_FIRST_AI_RECURRENCE_ENABLED || "").trim().toLowerCase() === "true",
+      locationFirstReports: String(process.env.LOCATION_FIRST_REPORTS_ENABLED || "").trim().toLowerCase() === "true",
+    };
     if (selection && state.selectionStatus === "valid") {
       try {
         const { access_token } = await ensureAccessToken(canonical.integration);
@@ -875,6 +881,27 @@ async function listAllAccountsForUser(userId) {
 
 router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
   const uid = req.user.user_id
+  if (req.query.scope === "selected") {
+    try {
+      const { canonical } = await selectionContext(uid);
+      if (canonical.status !== "connected") {
+        return googleError(res, 409, canonical.status === "migration_required"
+          ? "google_identity_migration_required" : "google_selection_revalidation_required",
+        "A canonical Google identity is required");
+      }
+      const { access_token } = await ensureAccessToken(canonical.integration);
+      const result = await listAccounts(access_token);
+      const accounts = (result.accounts || []).map(normalizeAccount).filter(({ name }) => name)
+        .map((account) => ({ ...account, integration_id: canonical.integration.id }));
+      return sendSuccess(res, { data: { accounts }, message: "Google accounts loaded" });
+    } catch (error) {
+      if (sendAccessFailure(res, error)) return;
+      if (error?.code === "reauth_required") {
+        return googleError(res, 409, "reauth_required", "Reconnect Google to load accounts", "access_revoked");
+      }
+      return googleError(res, 502, "accounts_list_failed", "Unable to load Google accounts");
+    }
+  }
   const entry = ACCOUNTS_CACHE.get(uid) || {}
   const now = Date.now()
 
@@ -928,7 +955,7 @@ router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
 // ---------------------------
 router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
   try {
-    const locationFirst = locationFirstSelectionEnabled();
+    const locationFirst = locationFirstSelectionEnabled() || req.query.scope === "selected";
     let accountName;
     try {
       accountName = normalizeAccountResourceName(req.query.accountName);

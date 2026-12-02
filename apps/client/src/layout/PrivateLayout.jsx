@@ -1,6 +1,8 @@
 import { useState } from "react";
 
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
+import { useLocation as useLocationScope } from "../context/location/useLocation";
+import { locationFirstUi } from "../services/locationFirst.service";
 
 import Header from "../components/Header";
 import SideBar from "../components/SideBar";
@@ -8,6 +10,8 @@ import ResponsiveMenuModal from "../components/ResponsiveMenuModal";
 
 const PrivateLayout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const { activeLocation, scopeLoaded, scopeError } = useLocationScope();
+  const isIntegrations = useLocation().pathname === "/integrations";
 
   return (
     <div className="flex h-screen max-w-405 mx-auto">
@@ -28,7 +32,9 @@ const PrivateLayout = () => {
         <Header onClick={() => setIsSidebarOpen(true)} />
 
         <div className="flex-1 w-full p-5 md:px-12 md:py-8 overflow-y-auto">
-          <Outlet />
+          {locationFirstUi && !scopeLoaded && !isIntegrations
+            ? <p role="status">{scopeError || "Loading selected account locations…"}</p>
+            : <Outlet key={locationFirstUi && !isIntegrations ? activeLocation : undefined} />}
         </div>
       </div>
     </div>

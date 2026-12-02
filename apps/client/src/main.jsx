@@ -6,7 +6,6 @@ import "./index.css";
 import App from "./App.jsx";
 
 import { AuthProvider } from "./context/auth/AuthContext.jsx";
-import { LocationProvider } from "./context/location/LocationContext.jsx";
 import { NotificationsProvider } from "./context/notification/NotificationsProvider.jsx";
 
 createRoot(document.getElementById("root")).render(
@@ -20,9 +19,7 @@ createRoot(document.getElementById("root")).render(
     >
       <NotificationsProvider>
         <AuthProvider>
-          <LocationProvider>
-            <App />
-          </LocationProvider>
+          <App />
         </AuthProvider>
       </NotificationsProvider>
     </ConfigProvider>

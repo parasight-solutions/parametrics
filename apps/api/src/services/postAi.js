@@ -42,6 +42,7 @@ export async function generateGbpPost({ org, locationTitle, whenLocalStr, seedPr
       brand_voice: org.brand_voice || {},
       keywords: org.keywords || [],
       language_code: org.language_code || "en-IN",
+      ...(org.schema_version && org.onboarding?.tone ? { writing_tone: org.onboarding.tone } : {}),
     },
     location: { title: locationTitle },
     schedule: { whenLocal: whenLocalStr },

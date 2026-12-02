@@ -1,6 +1,7 @@
 // apps/web/src/components/ActiveLocationPicker.jsx
 import { useEffect, useState } from "react";
 import { api } from "../apiClient";
+import { locationFirstUi } from "../lib/locationFirst";
 import {
   setActiveLocationId,
 } from "../session";
@@ -14,7 +15,8 @@ export default function ActiveLocationPicker({ value, onChange }) {
     (async () => {
       setLoading(true);
       try {
-        const r = await api("/locations");
+        const r = await api(locationFirstUi ? "/locations?scope=selected" : "/locations");
+        if (locationFirstUi && r.data?.scope !== "selected") return;
         setLocations(r.data?.locations || []);
         setLoaded(true);
       } catch {
@@ -41,6 +43,7 @@ export default function ActiveLocationPicker({ value, onChange }) {
     const selected = locations.find((l) => String(l.id) === String(v)) || null;
     setActiveLocationId(v);
     onChange?.(v || "", selected);
+    if (locationFirstUi) window.dispatchEvent(new Event("pm:location-scope-changed"));
   }
 
   return (
