@@ -16,7 +16,7 @@ try {
 } catch (error) {
   console.error(`${error?.code || "audit_configuration_invalid"}: ${error?.message || "invalid audit configuration"}`);
   console.error("Local: npm run audit:location-first -- --db <database-name>");
-  console.error("Remote: add --uri <mongodb-uri> --allow-remote-readonly --confirm-db <same-database-name>");
+  console.error("Remote: set LOCATION_FIRST_AUDIT_MONGODB_URI from an approved read-only secret source, then add --allow-remote-readonly --confirm-db <same-database-name>");
   process.exitCode = 2;
 }
 if (config) {

@@ -502,3 +502,60 @@ Files changed: `apps/api/.env.example`, `apps/api/package.json`, `apps/api/src/s
 Verification evidence: the focused Phase 3 command passed 105/105 tests (98 core authorization, worker, synchronization, recovery, and lifecycle tests plus 7 Posts listing tests). The complete backend suite passed 448/448 with zero failures, skips, or cancellations. JavaScript syntax checks passed for every changed production module. `git diff --check` passed, with only Git's existing LF-to-CRLF worktree warnings. No live Google call, database migration, backfill, flag activation, deployment, commit, or push occurred. Recovery additionally fails closed when duplicate legacy location IDs make ownership ambiguous.
 
 Rollout prerequisite: deploy the compatible API and workers with both flags false; run a fresh read-only ownership/provider-binding audit; verify the canonical preference and representative Posts/Reviews operations; enable one domain flag at a time; then monitor 403/404/409 rates, worker failures, sync conflicts, and lifecycle metrics. Enabling a flag deliberately removes access that exists solely through Organization membership. Roll back immediately by setting that domain flag to `false` and restarting the affected API/worker processes; compatibility fields make this policy rollback data-migration-free. A mixed-version deployment remains data-compatible, but policy activation must wait until every API and worker process contains the Phase 3 adapter so all processes enforce the same authorization mode.
+
+## Phase 3 final production-readiness gate — 2 December 2026
+
+Verdict: **PASS WITH BLOCKERS**. The implementation is suitable for a disabled-by-default deployment after the corrective changes below. Neither authorization flag may be enabled until the fresh production read-only data and queue audits pass and every relevant API and worker process runs the reviewed version.
+
+### Security findings and corrective changes
+
+1. `publishPostNow()` accepted a missing `userId`, loaded a Post by ID alone, and then derived the publishing owner from that Post. Although every historical in-repository producer has queued both `postId` and `userId`, a forged Redis job could omit the user. Publishing now requires a nonblank queued user, loads the Post using exact `{id, user_id}`, and the worker treats a missing user as unrecoverable before any publish claim or provider operation.
+2. The initial Phase 3 worker path accidentally used Organization membership when the Posts flag was disabled. Historical workers used exact owned-location authorization without a membership lookup. A dedicated publishing authorization service now preserves that legacy worker policy while using canonical user/location authorization when the Posts flag is enabled.
+3. `requireUserLocationAccess()` used `findOne()` for exact user/location identity. Duplicate records for the same user and location ID could select a provider binding nondeterministically. It now reads at most two matching records and fails closed with `location_ambiguous` when more than one exists.
+4. Provider Review replies trusted the stored `provider_review_name` after local user/location checks but did not prove that the Google review resource belonged to the bound Google location. Replies now validate the exact provider review/location identity before token retrieval or a provider mutation and return `review_provider_scope_mismatch` on mismatch.
+5. Production-audit credentials previously had to be supplied through `--uri`, exposing them in process arguments. The audit CLI now accepts `LOCATION_FIRST_AUDIT_MONGODB_URI` from an approved read-only secret source while retaining exact database and remote-read acknowledgement requirements. A general remote `MONGODB_URI` remains rejected.
+
+One test-isolation defect was found during the gate: two legacy recovery fixtures inherited a process-level Posts flag and attempted read-only access through the configured MongoDB fallback. No write path was invoked. The fixtures now pin disabled mode, and the final four-mode matrix uses injected collections only.
+
+### Lifecycle and concurrency result
+
+Authorization occurs before publishing claims, and a missing or forged job identity cannot claim a Post. The atomic `{id, user_id, status}` publish claim, attempt ID fencing, conditional published/failed/retrying writes, atomic deletion claim, publishing/deleting exclusion, deletion leases, provider progress, tombstone-before-local-delete ordering, recovery-import tombstone recheck, manual-sync lease, and Review snapshot/reply predicates remain unchanged. Scheduled and recurrence-generated Posts carry the stored `user_id`; every historical scheduler and route producer in Git history writes `{postId, userId}`. Review jobs carry `{userId, locationId}` and workers re-read exact ownership. Malformed historical jobs now fail closed.
+
+### API and worker compatibility matrix
+
+| Deployment | Both flags disabled | Either flag enabled |
+| --- | --- | --- |
+| Old API + old workers | Supported baseline. | Unsupported: neither process knows the new policy. |
+| New API + old workers | Supported. New writes retain legacy fields and existing payload shapes. | Unsupported: old workers do not revalidate canonical selection at execution time. |
+| Old API + new workers | Supported after restoring the historical owned-location publish-worker policy. Existing queued payloads contain the required IDs. | Unsupported: old HTTP routes do not enforce the enabled location-first policy consistently. |
+| New API + new workers | Supported with flags disabled. | Conditionally supported only after the production audit and staged rollout prerequisites pass. |
+
+Legacy fields alone do not make enabled mixed-version deployments safe. All API and worker processes must be upgraded before either flag is enabled. Existing valid queued jobs remain compatible because their payload contracts have always included `postId + userId` for publishing and `userId + locationId` for Review sync.
+
+### Strictly read-only production verification procedure
+
+Use a database account restricted to read operations. Load its URI from the approved secret source into the dedicated process environment variable; never place it in command arguments or captured output:
+
+```powershell
+cd apps/api
+$env:LOCATION_FIRST_AUDIT_MONGODB_URI = "<read-only URI from approved secret source>"
+npm run audit:location-first -- --db parametrics --allow-remote-readonly --confirm-db parametrics
+Remove-Item Env:LOCATION_FIRST_AUDIT_MONGODB_URI
+```
+
+Review blockers in this order: duplicate exact user/location records and cross-user location-ID collisions; orphaned or conflicting Posts, Reviews, recurrence rules, Reports, and report runs; invalid/inactive/reauth-required integrations; missing, invalid, or account-mismatched canonical preferences; incomplete provider account/location names; and legacy Organization/Client dependencies. Do not infer ownership for any conflict.
+
+Using an approved read-only MongoDB console, additionally inventory Posts with `status` in `scheduled`, `queued`, `retrying`, or `publishing`. Every row must have a nonblank `id`, `user_id`, and `location_id`, exactly one matching owned location, retained Organization/Client compatibility fields for mixed disabled-mode deployment, and a provider binding consistent with that location. Inventory active Organization memberships and assignments whose user differs from the location owner. The current legacy Posts/Reviews guards already require location ownership before membership, so such members do not currently receive cross-owner domain access; the inventory is still required to identify product expectations before Organization checks are removed.
+
+Using an approved read-only Redis/BullMQ inspection account, inspect `post-publish` jobs in waiting, delayed, prioritized, active, and failed states. Each must contain nonblank `postId` and `userId`, and that pair must match exactly one MongoDB Post. Inspect `review-sync` jobs in the same states; each must contain nonblank `userId` and `locationId` matching exactly one active Google location. Record malformed jobs as rollout blockers; do not edit, retry, promote, or delete jobs during the audit.
+
+### Staged activation and rollback
+
+1. Deploy the new API and workers everywhere with both flags false.
+2. Complete and approve the MongoDB and BullMQ read-only audits.
+3. Verify representative legacy Posts publishing/deletion and Reviews sync/reply flows.
+4. Enable the Posts flag only, restart all API and worker processes consistently, and monitor authorization conflicts, publish failures, deletion state, and sync conflicts.
+5. After Posts is stable, enable the Reviews flag and monitor queue failures, provider reply scope errors, snapshot completeness, and missing-review reconciliation.
+6. Roll back a domain by setting its flag to false and restarting all API and worker processes. No data rollback is required because compatibility fields and response contracts remain intact.
+
+Final verification evidence: the four-configuration Phase 3 command passed 115/115 tests with zero failures (4 explicit flag-matrix tests, 104 core authorization/worker/synchronization/lifecycle tests, and 7 Posts listing tests). The complete backend suite passed 451/451 with zero failures, skips, or cancellations. Focused JavaScript syntax checks and `git diff --check` passed. The API package does not define separate lint or production-build scripts; no frontend source changed, so no unrelated frontend build was run. No migration, flag activation, provider mutation, deployment, merge, commit, or push was performed by this gate.

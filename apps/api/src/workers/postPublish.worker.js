@@ -50,6 +50,7 @@ export const postPublishWorker = new Worker(
   async (job) => {
     const { postId, userId } = job.data || {};
     if (!postId) throw new Error("missing_postId");
+    if (!String(userId || "").trim()) throw new UnrecoverableError("missing_userId");
 
     const max = Number(job.opts?.attempts || 1);
     const attempt = Number(job.attemptsMade || 0) + 1;

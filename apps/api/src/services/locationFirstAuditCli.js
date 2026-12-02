@@ -25,10 +25,11 @@ export function resolveLocationFirstAuditConnection({ argv = [], env = {} } = {}
   if (!databaseName) throw cliError("audit_database_required", "--db is required");
   if (!/^[A-Za-z0-9._-]+$/.test(databaseName)) throw cliError("audit_database_invalid", "database name contains unsupported characters");
   const explicitUri = valueOf(argv, "uri");
+  const dedicatedAuditUri = String(env.LOCATION_FIRST_AUDIT_MONGODB_URI || "").trim();
   const environmentUri = String(env.MONGODB_URI || env.MONGO_URI || "").trim();
-  const uri = explicitUri || environmentUri || "mongodb://localhost:27017";
+  const uri = explicitUri || dedicatedAuditUri || environmentUri || "mongodb://localhost:27017";
   const remote = !isLocalMongoUri(uri);
-  if (remote && !explicitUri) {
+  if (remote && !explicitUri && !dedicatedAuditUri) {
     throw cliError("audit_remote_environment_uri_rejected", "remote MongoDB connections must be supplied explicitly with confirmation");
   }
   if (remote) {

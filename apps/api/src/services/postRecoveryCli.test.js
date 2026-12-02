@@ -20,6 +20,7 @@ const location = {
 test("runPostRecoveryCli validates stored scope and membership before recovery", async () => {
   let called = 0;
   const result = await runPostRecoveryCli({ locationId: location.id, apply: false }, {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "false" },
     locations: { findOne: async () => location },
     organizationMembers: { findOne: async () => ({ status: "active", role: "owner", user_id: location.user_id, organization_id: location.organization_id }) },
     getIntegrationById: async () => ({ id: location.integration_id }),
@@ -31,6 +32,7 @@ test("runPostRecoveryCli validates stored scope and membership before recovery",
 
 test("runPostRecoveryCli rejects incomplete, unauthorized, and missing integration scope", async () => {
   const base = {
+    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "false" },
     locations: { findOne: async () => location },
     organizationMembers: { findOne: async () => null },
     getIntegrationById: async () => null,

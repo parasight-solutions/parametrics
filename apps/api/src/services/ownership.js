@@ -140,7 +140,16 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
     const locations = options.locationsCollection || await col("locations");
     const query = { user_id: uid, id: lid };
     if (provider) query.provider = provider;
-    const location = await locations.findOne(query);
+    let location = null;
+    if (typeof locations.find === "function") {
+        const matches = await locations.find(query).limit(2).toArray();
+        if (matches.length > 1) {
+            throw makeError(409, "location_ambiguous", "multiple locations match this user and location ID");
+        }
+        [location = null] = matches;
+    } else {
+        location = await locations.findOne(query);
+    }
     if (!location) throw makeError(404, "not_found", "location not found");
     if (location.active === false || ["disabled", "deleted", "inactive"].includes(cleanStr(location.status, 40).toLowerCase())) {
         throw makeError(409, "location_disabled", "location is disabled");

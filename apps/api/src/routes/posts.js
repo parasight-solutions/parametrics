@@ -46,6 +46,7 @@ import {
   claimPostForPublishing,
   markPostPublished,
 } from "../services/postPublishLifecycle.js";
+import { authorizePostForPublishing } from "../services/postPublishAuthorization.js";
 import { deletePostWithProvider } from "../services/postDeletion.js";
 import { buildPostDeletionTombstone, upsertPostDeletionTombstone } from "../services/postDeletionTombstones.js";
 import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSync.js";
@@ -218,20 +219,10 @@ export async function publishPostNow(
   { userId = null, attemptId = crypto.randomUUID(), env = process.env } = {},
 ) {
   const posts = await col("posts");
-
-  const existing = await posts.findOne({
-    id: postId,
-    ...(userId ? { user_id: userId } : {}),
-  });
-  if (!existing) throw new Error("post_not_found");
-
-  const access = await requirePostLocationAccess({
-    userId: existing.user_id,
-    locationId: existing.location_id,
-    provider: "google",
-  }, { env });
-  const loc = access.location;
-  assertPostScope(existing, loc, env);
+  const { post: existing, location: loc } = await authorizePostForPublishing(
+    { postId, userId, env },
+    { posts },
+  );
   if (existing.status === "published") return { name: existing.provider_post_name || null };
 
   const post = await claimPostForPublishing(posts, {

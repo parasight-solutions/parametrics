@@ -346,6 +346,40 @@ test("successful provider reply persists a reply that classifies as replied", as
   assert.ok(updates[0].update.$set.local_reply_updated_at instanceof Date);
 });
 
+test("provider reply rejects a review resource from a different Google location", async () => {
+  let providerCalls = 0;
+  let localUpdates = 0;
+  const res = response();
+  await replyToReview({
+    user: { user_id: "user-1" }, params: { id: "review-1" }, body: { comment: "Thank you" },
+  }, res, {
+    getCollection: async () => ({
+      findOne: async () => ({
+        id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+        location_id: "location-1", provider: "google", provider_review_id: "1",
+        provider_review_name: "accounts/2/locations/other/reviews/1",
+      }),
+      updateOne: async () => { localUpdates += 1; },
+    }),
+    requireAccess: async () => ({
+      location: {
+        id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
+        integration_id: "integration-1", provider_account_name: "accounts/2",
+        provider_location_name: "locations/1",
+      },
+      membership: { role: "manager" },
+    }),
+    getIntegration: async () => ({ id: "integration-1" }),
+    ensureToken: async () => ({ access_token: "token" }),
+    updateProviderReply: async () => { providerCalls += 1; },
+    auditSuccess: async () => {}, auditFailure: async () => {}, logger: { warn() {} },
+  });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.errors[0].code, "review_provider_scope_mismatch");
+  assert.equal(providerCalls, 0);
+  assert.equal(localUpdates, 0);
+});
+
 test("failed provider reply leaves the local review classification unchanged", async () => {
   let updates = 0;
   const res = response();
@@ -353,10 +387,10 @@ test("failed provider reply leaves the local review classification unchanged", a
     user: { user_id: "user-1" }, params: { id: "review-1" }, body: { comment: "Thank you" },
   }, res, {
     getCollection: async () => ({
-      findOne: async () => ({ id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", location_id: "location-1", provider: "google", provider_review_name: "locations/1/reviews/1" }),
+      findOne: async () => ({ id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", location_id: "location-1", provider: "google", provider_review_name: "accounts/1/locations/1/reviews/1" }),
       updateOne: async () => { updates += 1; },
     }),
-    requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", integration_id: "integration-1" }, membership: { role: "manager" } }),
+    requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", integration_id: "integration-1", provider_account_name: "accounts/1", provider_location_name: "locations/1" }, membership: { role: "manager" } }),
     getIntegration: async () => ({ id: "integration-1" }),
     ensureToken: async () => ({ access_token: "token" }),
     updateProviderReply: async () => { const error = new Error("provider failed"); error.status = 503; error.code = "provider_unavailable"; throw error; },
@@ -402,6 +436,7 @@ async function failedReplyResponse(error, { logger = { warn() {} } } = {}) {
     }),
     requireAccess: async () => ({ location: {
       id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1", integration_id: "integration-1",
+      provider_account_name: "accounts/1", provider_location_name: "locations/1",
     }, membership: { role: "manager" } }),
     getIntegration: async () => ({ id: "integration-1" }),
     ensureToken: async () => ({ access_token: "token" }),

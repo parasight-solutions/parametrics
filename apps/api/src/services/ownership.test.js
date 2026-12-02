@@ -71,6 +71,21 @@ test("requireUserLocationAccess accepts an owned active location without tenancy
   });
 });
 
+test("requireUserLocationAccess rejects duplicate exact user/location records as ambiguous", async () => {
+  const duplicate = { ...googleLocation, integration_id: "int-2" };
+  const locationsCollection = {
+    find: (query) => ({
+      limit: () => ({
+        toArray: async () => [googleLocation, duplicate].filter((doc) =>
+          Object.entries(query).every(([key, value]) => doc[key] === value)),
+      }),
+    }),
+  };
+  await assert.rejects(requireUserLocationAccess("user-1", "loc-1", {
+    provider: "google", locationsCollection,
+  }), (error) => error.code === "location_ambiguous" && error.status === 409);
+});
+
 for (const [name, userId, locationId, doc, options, code] of [
   ["foreign", "user-2", "loc-1", googleLocation, {}, "not_found"],
   ["missing", "user-1", "missing", googleLocation, {}, "not_found"],

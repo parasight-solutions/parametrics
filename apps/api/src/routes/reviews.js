@@ -22,6 +22,7 @@ import {
   generateReviewReplySuggestion,
   normalizeReviewReplyTone,
 } from "../services/reviewAi.js";
+import { validateGoogleReviewIdentity } from "../services/googleReviewIdentity.js";
 import {
   assertDomainResourceScope,
   buildDomainLocationScope,
@@ -483,6 +484,20 @@ export async function replyToReview(req, res, {
 
     if (!loc.integration_id) {
       return reviewError(res, 409, "location_not_bound", "Location is not bound to Google");
+    }
+
+    try {
+      validateGoogleReviewIdentity({
+        reviewName: review.provider_review_name,
+        providerLocationName: loc.provider_location_name,
+      });
+    } catch {
+      return reviewError(
+        res,
+        409,
+        "review_provider_scope_mismatch",
+        "Review provider resource does not match the selected location",
+      );
     }
 
     const integ = await getIntegration(userId, loc.integration_id);
