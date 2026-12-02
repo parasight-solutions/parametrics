@@ -337,3 +337,86 @@ Example redacted output:
 Review the results in this order: cross-user location collisions and contradictory report ownership; duplicate IDs and ambiguous references; missing locations/orphans; invalid integration and selected-account bindings; ambiguous AI profile sources; then legacy reports and organization/client compatibility counts. Any ownership conflict blocks Phase 2 for the affected records. Do not infer an owner from organization membership, provider names, timestamps, or majority values.
 
 Verification: the final focused hardening group passed 101/101. The complete backend suite passed 436/436, including organization authorization, Posts lifecycle, Reviews synchronization/replies, Reports, recurrence-related services, ownership, selection concurrency, import races, and audit safety. The documented local audit command was invoked only far enough to validate configuration; the configured remote environment URI was rejected before connection, so no production or local database audit occurred. The feature flag remains disabled and no database record was changed.
+
+## Phase 2 canonical Google identity migration tooling — 2 December 2026
+
+Phase 2 adds a dry-run-first, manifest-guarded migration tool without changing domain authorization or enabling location-first discovery. The migration validates the exact ParaMetrics user and location, the approved integration, GBP account, and Google location resource. It inventories the existing selection and preservation counts for Posts, Reviews, recurrence rules, reports, report runs, and post-deletion tombstones. The manifest contains only sanitized identifiers, a provider-subject fingerprint, relevant binding state, and Google verification results; it excludes credentials, tokens, email addresses, encrypted secrets, and volatile timestamps. Recursively canonicalized JSON is hashed with SHA-256, so database or target drift invalidates a reviewed manifest.
+
+An explicitly persisted selection with valid `validated_at` evidence now resolves its exact usable Google integration even when other historical provider subjects remain. An absent or unvalidated selection does not suppress the existing `migration_required` result for multiple identities. The approved historical integrations remain active and unchanged.
+
+Dry-run uses a direct `MongoClient` and never runs application startup/index initialization. Google validation decrypts an existing unexpired access token only in memory and calls the account and location listing APIs directly. It never invokes token refresh. An absent, expired, rejected, or undecryptable access token produces a blocker and directs the operator to refresh or reconnect through ParaMetrics before rerunning the dry-run.
+
+Apply mode rereads and revalidates ownership, the complete provider binding, Google access, the existing preference, and preservation counts immediately before comparing the manifest checksum. The only permitted mutation is the existing `saveGoogleSelection` optimistic-concurrency write to `google_user_preferences`. An exact validated existing selection returns `already_migrated` without changing its version. An exact legacy selection without validation evidence is upgraded once using its existing version as the compare-and-set condition; later runs are no-ops. Concurrent exact applies converge on one preference; conflicting selections and stale manifests fail closed. Locations, integrations, Posts, Reviews, recurrence rules, reports, tombstones, Organization/Client fields, and Member records are never written by this tool.
+
+The CLI deliberately ignores general `MONGODB_URI`/`MONGO_URI` values. Remote credentials are accepted only through `LOCATION_FIRST_PHASE2_MONGODB_URI`, never through arguments or output, and require `--allow-remote-migration`. Apply additionally requires exact database confirmation, backup acknowledgement, explicit Phase 2 approval, the reviewed manifest file, and its SHA-256 checksum.
+
+### Dry-run command
+
+Set the dedicated connection variable in the operator shell without placing the URI in shell history or process arguments, then run:
+
+```powershell
+cd apps/api
+$env:LOCATION_FIRST_PHASE2_MONGODB_URI = "<mongodb-uri-from-approved-secret-source>"
+npm run migrate:location-first:phase2 -- --db parametrics --user-id <PARAMETRICS_USER_ID> --location-id 7ce4f68b-63f1-41a5-aa3c-ec6978fa8314 --integration-id bd267e57-fb69-4f93-b6b6-afd0c35b3114 --provider-account accounts/103094208499803762981 --provider-location locations/4394236421618650033 --allow-remote-migration --manifest-out phase2-location-first-manifest.json
+```
+
+No live manifest was generated during implementation: `LOCATION_FIRST_PHASE2_MONGODB_URI` was absent from both the process and API environment file. Falling back to the existing general remote URI would violate the approved credential-isolation contract. The expected sanitized result has this shape; counts, subject fingerprint, historical integration IDs, classification, blockers, and checksum must come from the real dry-run and must not be copied from this example:
+
+```json
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "mode": "phase2_canonical_google_selection",
+    "target": {
+      "userId": "<PARAMETRICS_USER_ID>",
+      "locationId": "7ce4f68b-63f1-41a5-aa3c-ec6978fa8314",
+      "integrationId": "bd267e57-fb69-4f93-b6b6-afd0c35b3114",
+      "providerAccountName": "accounts/103094208499803762981",
+      "providerLocationName": "locations/4394236421618650033"
+    },
+    "classification": "eligible",
+    "blockers": [],
+    "canonicalIntegration": {
+      "id": "bd267e57-fb69-4f93-b6b6-afd0c35b3114",
+      "usable": true,
+      "providerSubjectFingerprint": "<sanitized-fingerprint>"
+    },
+    "historicalIntegrationIds": ["<preserved-id-1>", "<preserved-id-2>"],
+    "existingSelection": null,
+    "googleVerification": {
+      "status": "verified",
+      "code": null,
+      "accountAccessible": true,
+      "locationAccessible": true
+    },
+    "preservation": {
+      "posts": "<observed-count>",
+      "reviews": "<observed-count>",
+      "recurrenceRules": "<observed-count>",
+      "reports": "<observed-count>",
+      "reportRuns": "<observed-count>",
+      "deletionTombstones": "<observed-count>"
+    }
+  },
+  "checksum": "<computed-sha256>"
+}
+```
+
+If `googleVerification.code` is `read_only_access_token_unavailable`, refresh or reconnect only the approved integration through the existing ParaMetrics Google flow, confirm the approved account and Beetle Digital location remain visible, then promptly rerun the dry-run. Do not use the migration tool to refresh tokens.
+
+### Proposed apply command — do not execute without separate approval
+
+After independently reviewing the real manifest, verifying a restorable backup, and preserving the same dedicated connection variable:
+
+```powershell
+cd apps/api
+npm run migrate:location-first:phase2 -- --db parametrics --user-id <PARAMETRICS_USER_ID> --location-id 7ce4f68b-63f1-41a5-aa3c-ec6978fa8314 --integration-id bd267e57-fb69-4f93-b6b6-afd0c35b3114 --provider-account accounts/103094208499803762981 --provider-location locations/4394236421618650033 --allow-remote-migration --apply --confirm-db parametrics --backup-confirmed --approve-phase2-migration --manifest phase2-location-first-manifest.json --manifest-sha256 <REVIEWED_SHA256>
+```
+
+Apply was not executed. `LOCATION_FIRST_GOOGLE_SELECTION_ENABLED` remains `false`.
+
+### Verification and rollback
+
+Focused Phase 2 verification passed 32/32 tests covering multi-identity resolution, validation evidence, deterministic manifests, dry-run zero writes, foreign/mismatched scope, Google verification blockers, stale manifests, conflicting selections, one-time legacy selection validation, exact-selection idempotency, version conflicts, concurrent apply, interruption recovery, and legacy-data preservation. The complete existing backend suite passed 439/439. Phase 2 JavaScript syntax checks, package JSON parsing, and `git diff --check` passed before documentation updates; final checks are rerun after documentation.
+
+Before apply, rollback is simply to discard the manifest; there is no database state to undo. After the single successful preference insert, rollback is to back up and remove only the exact `google_user_preferences` document created for the target user, then leave the feature flag disabled. If an existing preference predated migration, the tool returns `already_migrated` or blocks rather than rewriting it, so rollback must never delete that pre-existing record. No location, integration, provider token, domain record, legacy ownership field, or index is part of the rollback.

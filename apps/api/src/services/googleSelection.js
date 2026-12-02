@@ -25,14 +25,19 @@ export function resolveCanonicalGoogleIntegration(integrations, selection = null
     item?.provider === "google" && item.active !== false && item.needs_reauth !== true && clean(item.provider_subject, 300)
   );
   if (!usable.length) return { status: "disconnected", integration: null };
-  const subjects = new Set(usable.map((item) => clean(item.provider_subject, 300)));
-  if (subjects.size !== 1) return { status: "migration_required", integration: null };
-  const selected = selection && usable.find((item) =>
+  const validatedAt = selection?.validated_at instanceof Date
+    ? selection.validated_at
+    : new Date(selection?.validated_at || Number.NaN);
+  const selectionIsValidated = !Number.isNaN(validatedAt.getTime());
+  const selected = selectionIsValidated && usable.find((item) =>
     item.id === selection.integration_id && item.provider_subject === selection.provider_subject
   );
+  if (selected) return { status: "connected", integration: selected };
+  const subjects = new Set(usable.map((item) => clean(item.provider_subject, 300)));
+  if (subjects.size !== 1) return { status: "migration_required", integration: null };
   return {
     status: "connected",
-    integration: selected || usable.find((item) => item.is_active === true) || usable[0],
+    integration: usable.find((item) => item.is_active === true) || usable[0],
   };
 }
 

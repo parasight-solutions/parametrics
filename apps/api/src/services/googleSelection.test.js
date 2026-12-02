@@ -80,11 +80,57 @@ test("resolveCanonicalGoogleIntegration reports multiple subjects as migration r
   assert.equal(result.integration, null);
 });
 
+test("resolveCanonicalGoogleIntegration honors an explicit matching selection across multiple subjects", () => {
+  const selected = { ...integration, id: "int-approved", provider_subject: "sub-approved" };
+  const result = resolveCanonicalGoogleIntegration([
+    integration,
+    { ...integration, id: "int-old", provider_subject: "sub-old", is_active: true },
+    selected,
+  ], {
+    integration_id: "int-approved",
+    provider_subject: "sub-approved",
+    provider_account_name: "accounts/1",
+    validated_at: new Date("2026-12-02T00:00:00Z"),
+    version: 1,
+  });
+  assert.equal(result.status, "connected");
+  assert.equal(result.integration.id, "int-approved");
+});
+
+test("resolveCanonicalGoogleIntegration does not let an unvalidated selection disambiguate identities", () => {
+  const selected = { ...integration, id: "int-approved", provider_subject: "sub-approved" };
+  const result = resolveCanonicalGoogleIntegration([
+    integration,
+    selected,
+  ], {
+    integration_id: "int-approved",
+    provider_subject: "sub-approved",
+    provider_account_name: "accounts/1",
+    version: 1,
+  });
+  assert.equal(result.status, "migration_required");
+  assert.equal(result.integration, null);
+});
+
+test("resolveCanonicalGoogleIntegration does not honor an explicit selection whose integration is unusable", () => {
+  const result = resolveCanonicalGoogleIntegration([
+    integration,
+    { ...integration, id: "int-selected", provider_subject: "sub-selected", needs_reauth: true },
+  ], {
+    integration_id: "int-selected",
+    provider_subject: "sub-selected",
+    provider_account_name: "accounts/1",
+    version: 1,
+  });
+  assert.equal(result.status, "connected");
+  assert.equal(result.integration.id, "int-1");
+});
+
 test("resolveCanonicalGoogleIntegration keeps a selected same-subject integration canonical", () => {
   const result = resolveCanonicalGoogleIntegration([
     integration,
     { ...integration, id: "int-2", is_active: true },
-  ], { integration_id: "int-1", provider_subject: "sub-1" });
+  ], { integration_id: "int-1", provider_subject: "sub-1", validated_at: new Date("2026-12-02T00:00:00Z") });
   assert.equal(result.status, "connected");
   assert.equal(result.integration.id, "int-1");
 });
