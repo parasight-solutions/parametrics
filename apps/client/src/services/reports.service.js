@@ -10,18 +10,25 @@ export function dashboardReportPayload(locationId, details, range) {
     dashboard_snapshot: {
       title: "Google Business Profile performance",
       provider: "google",
-      metrics: (details.metrics || []).map(({ metric, total }) => ({ metric, total })),
+      metrics: (details.metrics || []).map(({ metric, total }) => ({
+        metric,
+        total,
+      })),
     },
   };
 }
 
 export const reportsEndpoints = {
   generate: (payload) => api.post("/reports/dashboard-snapshot", payload),
-  history: (locationId, signal) => api.get("/reports/runs", { params: { locationId, limit: 100 }, signal }),
-  download: (runId, format) => api.get(
-    `/reports/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(format)}`,
-    { responseType: "blob" },
-  ),
+
+  history: (locationId, signal) =>
+    api.get("/reports/runs", { params: { locationId, limit: 100 }, signal }),
+
+  download: (runId, format) =>
+    api.get(
+      `/reports/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(format)}`,
+      { responseType: "blob" },
+    ),
 };
 
 export async function downloadReport(runId, format, filename) {

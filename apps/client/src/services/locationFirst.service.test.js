@@ -1,0 +1,38 @@
+import { expect, test, vi } from "vitest";
+import api from "./api.service";
+import { googleSelectionEndpoints, locationEndpoints } from "./locationFirst.service";
+import { recurrenceEndpoints } from "./recurrence.service";
+
+vi.mock("./api.service", () => ({
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
+}));
+
+test("selected location reads preserve scope, account binding, and cancellation", () => {
+  const { signal } = new AbortController();
+  locationEndpoints.getSelectedLocations(signal);
+  expect(api.get).toHaveBeenLastCalledWith("/locations", { params: { scope: "selected" }, signal });
+  locationEndpoints.getImportableLocations({ accountName: "accounts/1", integrationId: "int" }, signal);
+  expect(api.get).toHaveBeenLastCalledWith("/integrations/google/locations", {
+    params: { scope: "selected", accountName: "accounts/1", integrationId: "int" }, signal,
+  });
+});
+
+test("account selection and import keep the original write payloads", () => {
+  const selection = { integrationId: "int", providerAccountName: "accounts/1", expectedVersion: 3 };
+  const imported = { accountName: "accounts/1", integrationId: "int", importAll: true };
+  googleSelectionEndpoints.saveSelection(selection);
+  expect(api.put).toHaveBeenLastCalledWith("/integrations/google/selection", selection);
+  locationEndpoints.importLocations(imported);
+  expect(api.post).toHaveBeenLastCalledWith("/integrations/google/locations/import", imported);
+});
+
+test("recurrence reads, profile edits, and planning use the selected location", () => {
+  const { signal } = new AbortController();
+  recurrenceEndpoints.getPosts("loc", signal);
+  expect(api.get).toHaveBeenLastCalledWith("/recurrence/posts", { params: { locationId: "loc" }, signal });
+  recurrenceEndpoints.saveProfile("loc", { name: "Cafe", keywords: "coffee, , breakfast" });
+  expect(api.put).toHaveBeenLastCalledWith("/recurrence/profile",
+    { name: "Cafe", keywords: ["coffee", "breakfast"] }, { params: { locationId: "loc" } });
+  recurrenceEndpoints.planNow("loc");
+  expect(api.post).toHaveBeenLastCalledWith("/recurrence/plan-now", undefined, { params: { locationId: "loc" } });
+});

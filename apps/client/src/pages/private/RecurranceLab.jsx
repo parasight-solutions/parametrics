@@ -7,9 +7,9 @@ import CustomSelect from "../../components/ui/CustomSelect";
 import CustomCheckbox from "../../components/ui/CustomCheckbox";
 import { useLocation } from "../../context/location/useLocation";
 import {
-  locationFirstRequest,
-} from "../../services/locationFirst.service";
-import { buildRecurrenceRulePayload } from "../../services/recurrence.service";
+  buildRecurrenceRulePayload,
+  recurrenceEndpoints,
+} from "../../services/recurrence.service";
 
 const defaults = {
   enabled: false,
@@ -58,8 +58,6 @@ function Fields({ prefix, fields, values, update, disabled }) {
 }
 
 function LocationRecurrence({ locationId }) {
-  const path = `/recurrence?locationId=${encodeURIComponent(locationId)}`;
-  const subpath = (name) => path.replace("?", `/${name}?`);
   const [loaded, setLoaded] = useState(null);
   const [rule, setRule] = useState(defaults);
   const [profile, setProfile] = useState({});
@@ -69,15 +67,15 @@ function LocationRecurrence({ locationId }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const request = (name) =>
-      locationFirstRequest(name, { signal: controller.signal });
+    const signal = controller.signal;
+
     Promise.all([
-      request(path),
-      request(subpath("profile")),
-      request(subpath("posts")),
+      recurrenceEndpoints.getRule(locationId, signal),
+      recurrenceEndpoints.getProfile(locationId, signal),
+      recurrenceEndpoints.getPosts(locationId, signal),
     ])
       .then(([ruleResult, profileResult, postsResult]) => {
-        if (controller.signal.aborted) return;
+        if (signal.aborted) return;
         const existing = ruleResult.data.rule || {};
         const business = profileResult.data.profile || {};
         setLoaded(existing);
@@ -104,13 +102,14 @@ function LocationRecurrence({ locationId }) {
         setPosts(postsResult.data.posts || []);
       })
       .catch((error) => {
-        if (!controller.signal.aborted)
+        if (!signal.aborted)
           setMessage(error.message || "Unable to load recurrence.");
       });
+
     return () => controller.abort();
     // The parent remounts this form whenever the location changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [locationId]);
 
   async function act(name, action) {
     setBusy(name);
@@ -126,6 +125,7 @@ function LocationRecurrence({ locationId }) {
 
   if (!loaded) return <p role="status">{message || "Loading recurrence…"}</p>;
   const locked = Boolean(busy);
+
   return (
     <div className="space-y-5 text-sm">
       <section className="space-y-4 rounded-xl border border-gray-300 p-5">
@@ -145,16 +145,7 @@ function LocationRecurrence({ locationId }) {
           disabled={locked || !profile.name?.trim()}
           onClick={() =>
             act("profile", async () => {
-              await locationFirstRequest(subpath("profile"), {
-                method: "PUT",
-                body: {
-                  ...profile,
-                  keywords: profile.keywords
-                    .split(",")
-                    .map((item) => item.trim())
-                    .filter(Boolean),
-                },
-              });
+              await recurrenceEndpoints.saveProfile(locationId, profile);
               return "Location AI profile saved.";
             })
           }
@@ -201,6 +192,7 @@ function LocationRecurrence({ locationId }) {
             />
           </FormField>
         ))}
+
         <Fields
           prefix="rule"
           fields={{
@@ -214,6 +206,7 @@ function LocationRecurrence({ locationId }) {
           disabled={locked}
           update={(key, value) => setRule({ ...rule, [key]: value })}
         />
+
         <div className="flex flex-wrap gap-3">
           <CustomButton
             name="Save rule"
@@ -221,10 +214,10 @@ function LocationRecurrence({ locationId }) {
             disabled={locked}
             onClick={() =>
               act("rule", async () => {
-                const { data } = await locationFirstRequest(path, {
-                  method: "PUT",
-                  body: buildRecurrenceRulePayload(rule, loaded),
-                });
+                const { data } = await recurrenceEndpoints.saveRule(
+                  locationId,
+                  buildRecurrenceRulePayload(rule, loaded),
+                );
                 setLoaded(data.rule);
                 return "Recurrence rule saved.";
               })
@@ -237,10 +230,7 @@ function LocationRecurrence({ locationId }) {
             disabled={locked || !loaded.enabled}
             onClick={() =>
               act("plan", async () => {
-                const { data } = await locationFirstRequest(
-                  subpath("plan-now"),
-                  { method: "POST" },
-                );
+                const { data } = await recurrenceEndpoints.planNow(locationId);
                 if (data.error)
                   throw new Error(
                     data.error.startsWith("location_ai_profile_")
@@ -248,7 +238,7 @@ function LocationRecurrence({ locationId }) {
                       : data.error,
                   );
                 setPosts(
-                  (await locationFirstRequest(subpath("posts"))).data.posts ||
+                  (await recurrenceEndpoints.getPosts(locationId)).data.posts ||
                     [],
                 );
                 return `Planned ${data.planned || 0} posts.`;
@@ -263,7 +253,7 @@ function LocationRecurrence({ locationId }) {
             onClick={() =>
               act("refresh", async () => {
                 setPosts(
-                  (await locationFirstRequest(subpath("posts"))).data.posts ||
+                  (await recurrenceEndpoints.getPosts(locationId)).data.posts ||
                     [],
                 );
                 return "Planned posts refreshed.";
@@ -302,8 +292,12 @@ export default function RecurranceLab() {
         heading="Recurrence Lab"
         subHeading="Plan recurring Google Business Profile posts"
       />
-      {activeLocation ? <LocationRecurrence key={activeLocation} locationId={activeLocation} /> :
-        <p role="status">Select a location to manage recurrence.</p>}
+
+      {activeLocation ? (
+        <LocationRecurrence key={activeLocation} locationId={activeLocation} />
+      ) : (
+        <p role="status">Select a location to manage recurrence.</p>
+      )}
     </div>
   );
 }

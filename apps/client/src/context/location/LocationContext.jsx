@@ -1,25 +1,27 @@
 import { useEffect, useState } from "react";
+import useApi from "../../hooks/useApi";
 
 import { LocationContext } from "./useLocation";
 
 import { getActiveLocationId, setActiveLocationId } from "../../session";
 import { useAuth } from "../auth/useAuth";
-import {
-  locationFirstRequest,
-} from "../../services/locationFirst.service";
+import { locationEndpoints } from "../../services/locationFirst.service";
 
 export const LocationProvider = ({ children }) => {
-  const [locations, setLocations] = useState([]);
+  const { isAuthenticated } = useAuth();
+  const { callApi } = useApi();
+
+  const [locations, setLocations] = useState(null);
   const [disableLocationUpdate, setDisbledLocationUpdate] = useState(false);
 
   const [activeLocation, setActiveLocation] = useState(getActiveLocationId());
-  const { isAuthenticated } = useAuth();
   const [revision, setRevision] = useState(0);
-  const [scopeLoaded, setScopeLoaded] = useState(false);
   const [scopeError, setScopeError] = useState("");
+  const scopeLoaded = locations !== null;
 
   const refreshLocations = () => {
-    setScopeLoaded(false);
+    setLocations(null);
+    setScopeError("");
     setRevision((current) => current + 1);
   };
 
@@ -31,50 +33,57 @@ export const LocationProvider = ({ children }) => {
   useEffect(() => {
     if (!isAuthenticated) return;
     const controller = new AbortController();
-    locationFirstRequest("/locations?scope=selected", {
-      signal: controller.signal,
-    })
-      .then(({ data }) => {
-        if (controller.signal.aborted) return;
-        if (data.scope !== "selected")
-          throw new Error(
-            "Selected-account locations require the updated API.",
+
+    callApi(
+      "locationsLoading",
+      () => locationEndpoints.getSelectedLocations(controller.signal),
+      {
+        loading: false,
+        onSuccess: ({ data }) => {
+          if (controller.signal.aborted) return;
+
+          if (data.scope !== "selected")
+            throw new Error(
+              "Selected-account locations require the updated API.",
+            );
+
+          const rows = data.locations || [];
+          const saved = getActiveLocationId();
+          const current = rows.some(({ id }) => id === saved) ? saved : "";
+
+          handleLocationChange(current);
+
+          setLocations(
+            rows.map((row) => ({
+              ...row,
+              value: row.id,
+              label: row.title || row.id,
+            })),
           );
-        const rows = data.locations || [];
-        const saved = getActiveLocationId();
-        const current = rows.some(({ id }) => id === saved) ? saved : "";
-        setActiveLocation(current);
-        setActiveLocationId(current);
-        setLocations(
-          rows.map((row) => ({
-            ...row,
-            value: row.id,
-            label: row.title || row.id,
-          })),
-        );
-        setScopeError("");
-        setScopeLoaded(true);
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted)
+
+          setScopeError("");
+        },
+        onError: (error) => {
+          if (controller.signal.aborted) return;
+
           setScopeError(
             error.message || "Unable to load selected account locations.",
           );
-      });
+        },
+      },
+    );
+
     return () => controller.abort();
-  }, [isAuthenticated, revision]);
+  }, [callApi, isAuthenticated, revision]);
 
   return (
     <LocationContext.Provider
       value={{
-        locations: scopeLoaded ? locations : [],
+        locations: locations ?? [],
         locationsLoading: !scopeLoaded && !scopeError,
         handleLocationChange,
-        activeLocation:
-          isAuthenticated && (scopeLoaded)
-            ? activeLocation
-            : "",
-        scopeLoaded: scopeLoaded,
+        activeLocation: isAuthenticated && scopeLoaded ? activeLocation : "",
+        scopeLoaded,
         scopeError,
         refreshLocations,
         disableLocationUpdate,

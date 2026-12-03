@@ -26,7 +26,7 @@ const useApi = (defaults) => {
       } catch (error) {
         console.error("Error: ", error);
         await onError?.(error);
-        return undefined;
+        return error;
       } finally {
         setLoadingKey(keyName, false);
         await atLast?.();
