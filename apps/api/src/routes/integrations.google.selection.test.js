@@ -3,11 +3,187 @@ import test from "node:test";
 
 import {
   normalizeSelectedAccountResourceName,
+  previewGoogleLocations,
+  resolvePreviewAccount,
   resolveSelectedLocationScope,
   selectProviderLocationsForImport,
   upsertSelectedLocationAtomic,
 } from "./integrations.google.js";
 import { toSelectionState } from "../services/googleSelection.js";
+import {
+  resolveConfigurationLocations,
+  saveGoogleConfiguration,
+  validateLocationNames,
+} from "../services/googleConfiguration.js";
+
+const integration = {
+  id: "int-1", user_id: "user-1", provider: "google", provider_subject: "sub-1", active: true,
+};
+
+test("preview validates the canonical identity and requested account independently of the saved account", async () => {
+  const dependencies = {
+    getContext: async () => ({
+      canonical: { status: "connected", integration },
+      selection: { provider_account_name: "accounts/1" },
+    }),
+    ensureToken: async () => ({ access_token: "token" }),
+    fetchAccounts: async () => ({ accounts: [{ name: "accounts/2" }] }),
+  };
+  const result = await resolvePreviewAccount("user-1", "accounts/2", null, dependencies);
+  assert.equal(result.integration.id, "int-1");
+  await assert.rejects(resolvePreviewAccount("user-2", "accounts/2", null, dependencies), { code: "reauth_required" });
+  await assert.rejects(resolvePreviewAccount("user-1", "accounts/2", "other-id", dependencies), { code: "google_identity_selection_mismatch" });
+  await assert.rejects(resolvePreviewAccount("user-1", "accounts/3", null, dependencies), { code: "google_account_not_accessible" });
+});
+
+test("preview only reads local imported status from the previewed account and user", async () => {
+  const response = await previewGoogleLocations("user-1", "accounts/2", {
+    resolveAccount: async () => ({ integration, access_token: "token" }),
+    fetchLocations: async (token, account) => {
+      assert.equal(token, "token");
+      assert.equal(account, "accounts/2");
+      return { locations: [
+        { name: "locations/1", title: "One", storefrontAddress: { locality: "Pune" } },
+        { name: "locations/2", title: "Two" },
+      ] };
+    },
+    collection: async (name) => {
+      assert.equal(name, "locations");
+      return {
+        find: (filter) => {
+          assert.deepEqual(filter, {
+            user_id: "user-1", provider: "google", integration_id: "int-1",
+            provider_account_name: "accounts/2", provider_location_name: { $in: ["locations/1", "locations/2"] },
+          });
+          return { toArray: async () => [{ provider_location_name: "locations/2" }] };
+        },
+      };
+    },
+  });
+  assert.deepEqual(response.map(({ title, address, imported }) => ({ title, address, imported })), [
+    { title: "One", address: "Pune", imported: false },
+    { title: "Two", address: null, imported: true },
+  ]);
+});
+
+test("configure accepts only unique, accessible locations and rejects the entire invalid selection", () => {
+  for (const names of [[], ["locations/1", "locations/1"], ["accounts/2/locations/1"], [1]]) {
+    assert.throws(() => validateLocationNames(names), { status: 400 });
+  }
+  const available = [{ name: "locations/1" }, { name: "locations/2" }];
+  assert.deepEqual(resolveConfigurationLocations(available, validateLocationNames(["locations/2"])), [available[1]]);
+  assert.throws(() => resolveConfigurationLocations(available, ["locations/1", "locations/3"]), { status: 403 });
+});
+
+function configurationStore({ rows = [], failInsert, integrations = [integration] } = {}) {
+  let state = { selection: null, rows };
+  let pending = Promise.resolve();
+  const dependencies = {
+    collection: async (name) => name === "google_user_preferences" ? {
+      findOne: async ({ user_id }, { session }) => session.selection?.user_id === user_id ? session.selection : null,
+      insertOne: async (selection, { session }) => { session.selection = selection; },
+      findOneAndUpdate: async ({ user_id, version }, { $set, $inc }, { session }) => {
+        if (session.selection?.user_id !== user_id || session.selection?.version !== version) return { value: null };
+        session.selection = { ...session.selection, ...$set, version: version + $inc.version };
+        return { value: session.selection };
+      },
+    } : {
+      find: ({ provider, provider_location_name }, { session }) => ({
+        toArray: async () => session.rows.filter((row) =>
+          row.provider === provider && provider_location_name.$in.includes(row.provider_location_name)),
+      }),
+      updateOne: async (binding, { $set }, { session }) => {
+        const row = session.rows.find((candidate) => Object.entries(binding).every(([key, value]) => candidate[key] === value));
+        if (!row) return { matchedCount: 0 };
+        Object.assign(row, $set);
+        return { matchedCount: 1 };
+      },
+      insertOne: async (row, { session }) => {
+        if (row.provider_location_name === failInsert?.name) throw failInsert.error;
+        session.rows.push(row);
+      },
+    },
+    listIntegrations: async () => integrations,
+    transaction: (operation) => {
+      const work = pending.then(async () => {
+        const session = structuredClone(state);
+        const result = await operation(session);
+        state = session;
+        return result;
+      });
+      pending = work.catch(() => {});
+      return work;
+    },
+  };
+  return {
+    save: (options = {}) => saveGoogleConfiguration({
+      userId: "user-1", accountName: "accounts/1", integration,
+      locations: [{ name: "locations/1", title: "One" }], ...options,
+    }, dependencies),
+    snapshot: () => structuredClone(state),
+  };
+}
+
+test("configure imports only selected locations, safely replays and preserves existing IDs and metadata", async () => {
+  const store = configurationStore();
+  assert.equal((await store.save()).selection.version, 1);
+  const first = store.snapshot();
+  const id = first.rows[0].id;
+  assert.match(id, /^[\da-f-]{36}$/);
+  assert.equal((await store.save()).imports.unchanged, 1);
+  assert.equal((await store.save({ expectedVersion: 1 })).selection.version, 1);
+  assert.deepEqual(store.snapshot(), first);
+
+  const added = await store.save({
+    expectedVersion: 1,
+    locations: [{ name: "locations/1", title: "Updated" }, { name: "locations/2" }],
+  });
+  assert.equal(added.selection.version, 2);
+  assert.deepEqual(added.imports, { inserted: 1, updated: 1, unchanged: 0 });
+  assert.equal(store.snapshot().rows[0].id, id);
+  await store.save({ expectedVersion: 2, locations: [{ name: "locations/2" }] });
+  const switched = await store.save({ expectedVersion: 3, accountName: "accounts/2", locations: [{ name: "locations/3" }] });
+  assert.equal(switched.selection.providerAccountName, "accounts/2");
+  assert.equal(store.snapshot().rows[0].provider_account_name, "accounts/1");
+  assert.deepEqual(store.snapshot().rows.map((row) => row.provider_location_name), ["locations/1", "locations/2", "locations/3"]);
+});
+
+test("configure rejects missing and stale versions, including a second browser saving different locations", async () => {
+  const store = configurationStore();
+  const results = await Promise.allSettled([
+    store.save(),
+    store.save({ accountName: "accounts/2", locations: [{ name: "locations/2" }] }),
+  ]);
+  assert.equal(results[0].status, "fulfilled");
+  assert.equal(results[1].reason.code, "selection_version_required");
+  await store.save({ expectedVersion: 1, locations: [{ name: "locations/2" }] });
+  await assert.rejects(store.save({ expectedVersion: 1 }), { code: "selection_version_conflict" });
+  assert.equal(store.snapshot().selection.version, 2);
+});
+
+test("configure aborts all writes on binding conflicts, duplicate-key races and later database failures", async () => {
+  for (const conflict of [{ user_id: "other-user" }, { provider_account_name: "accounts/2" }, { integration_id: "other-integration" }]) {
+    const row = { _id: "original", provider: "google", user_id: "user-1", integration_id: "int-1",
+      provider_account_name: "accounts/1", provider_location_name: "locations/1", ...conflict };
+    const store = configurationStore({ rows: [row] });
+    await assert.rejects(store.save(), { code: "google_location_binding_conflict" });
+    assert.deepEqual(store.snapshot(), { selection: null, rows: [row] });
+  }
+  for (const code of [11000, 123]) {
+    const failInsert = { name: "locations/2", error: Object.assign(new Error("write failed"), { code }) };
+    const store = configurationStore({ failInsert });
+    await assert.rejects(store.save({ locations: [{ name: "locations/1" }, { name: "locations/2" }] }),
+      { code: code === 11000 ? "google_location_binding_conflict" : code });
+    assert.deepEqual(store.snapshot(), { selection: null, rows: [] });
+    assert.equal((await store.save()).selection.version, 1);
+  }
+});
+
+test("configure rechecks canonical integration inside the transaction before writes", async () => {
+  const store = configurationStore({ integrations: [{ ...integration, needs_reauth: true }] });
+  await assert.rejects(store.save(), { code: "google_identity_selection_mismatch" });
+  assert.deepEqual(store.snapshot(), { selection: null, rows: [] });
+});
 
 test("selection response includes version and excludes credentials", () => {
   const integration = { id: "int-1", provider_subject: "sub-1", access_token: "secret", refresh_token: "secret" };

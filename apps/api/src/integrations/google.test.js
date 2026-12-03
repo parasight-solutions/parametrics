@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deleteLocalPost } from "./google.js";
+import { deleteLocalPost, listLocations } from "./google.js";
 
 const POST_NAME = "accounts/123/locations/456/localPosts/789";
 
@@ -9,7 +9,7 @@ function withFetch(response, run) {
   const calls = [];
   globalThis.fetch = async (...args) => {
     calls.push(args);
-    return response;
+    return typeof response === "function" ? response(...args) : response;
   };
   return Promise.resolve()
     .then(() => run(calls))
@@ -17,6 +17,22 @@ function withFetch(response, run) {
       globalThis.fetch = originalFetch;
     });
 }
+
+test("listLocations follows provider pagination within the requested Google account", async () => {
+  await withFetch((url) => {
+    const pageToken = new URL(url).searchParams.get("pageToken");
+    const body = pageToken
+      ? { locations: [{ name: "locations/2" }] }
+      : { locations: [{ name: "locations/1" }], nextPageToken: "page-two" };
+    return { ok: true, text: async () => JSON.stringify(body) };
+  }, async (calls) => {
+    const result = await listLocations("test-token", "accounts/123");
+    assert.deepEqual(result.locations.map(({ name }) => name), ["locations/1", "locations/2"]);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(([url]) => new URL(url).pathname === "/v1/accounts/123/locations"));
+    assert.equal(new URL(calls[1][0]).searchParams.get("pageToken"), "page-two");
+  });
+});
 
 test("deleteLocalPost sends the exact Google DELETE request without a body", async () => {
   await withFetch(

@@ -26,6 +26,12 @@ import {
   saveGoogleSelection,
   toSelectionState,
 } from "../services/googleSelection.js";
+import {
+  googleConfigurationError,
+  resolveConfigurationLocations,
+  saveGoogleConfiguration,
+  validateLocationNames,
+} from "../services/googleConfiguration.js";
 
 const router = Router()
 const LOCAL_ACCESS_CODES = new Set([
@@ -187,6 +193,104 @@ async function selectionContext(userId) {
   return { selection, canonical: resolveCanonicalGoogleIntegration(integrations, selection), integrations };
 }
 
+export async function resolvePreviewAccount(userId, accountName, integrationId, {
+  getContext = selectionContext,
+  ensureToken = ensureAccessToken,
+  fetchAccounts = listAccounts,
+} = {}) {
+  const { canonical } = await getContext(userId);
+  if (canonical.status === "migration_required") {
+    throw googleConfigurationError(409, "google_identity_migration_required", "Multiple Google identities require explicit migration.");
+  }
+  const integration = canonical.integration;
+  if (canonical.status !== "connected" || integration?.user_id !== userId ||
+      integration.provider !== "google" || integration.active === false || integration.needs_reauth) {
+    throw googleConfigurationError(409, "reauth_required", "Reconnect Google to manage locations.");
+  }
+  if (integrationId && integrationId !== integration.id) {
+    throw googleConfigurationError(409, "google_identity_selection_mismatch", "Use the canonical Google connection to manage locations.");
+  }
+  const { access_token } = await ensureToken(integration);
+  const accounts = await fetchAccounts(access_token);
+  if (!(accounts.accounts || []).some(({ name }) => name === accountName)) {
+    throw googleConfigurationError(403, "google_account_not_accessible", "This Google account is no longer accessible through your connection.");
+  }
+  return { integration, access_token };
+}
+
+export async function previewGoogleLocations(userId, accountName, {
+  resolveAccount = resolvePreviewAccount,
+  fetchLocations = listLocations,
+  collection = col,
+} = {}) {
+  const { integration, access_token } = await resolveAccount(userId, accountName);
+  const { locations } = await fetchLocations(access_token, accountName);
+  const available = (locations || []).map(normalizeLocation).filter(({ name }) => /^locations\/\d+$/.test(name));
+  const imported = await (await collection("locations")).find({
+    user_id: userId,
+    provider: "google",
+    integration_id: integration.id,
+    provider_account_name: accountName,
+    provider_location_name: { $in: available.map(({ name }) => name) },
+  }, { projection: { provider_location_name: 1 } }).toArray();
+  const importedNames = new Set(imported.map(({ provider_location_name }) => provider_location_name));
+  return available.map((location) => ({ ...location, imported: importedNames.has(location.name) }));
+}
+
+function configurationFailure(res, error, operation) {
+  if (error?.code === "reauth_required" || (error?.code === "google_http_error" && error.status === 401)) {
+    return googleError(res, 409, "reauth_required", "Reconnect Google to manage locations.", "access_revoked");
+  }
+  if (error?.code === "google_http_error" && [403, 404, 429].includes(error.status)) {
+    return googleError(res, error.status, "google_request_failed", error.status === 429
+      ? "Google is receiving too many requests. Try again shortly."
+      : "Google no longer grants access to the requested account or locations.");
+  }
+  if (error?.status >= 400 && error.status < 500) {
+    return googleError(res, error.status, error.code || "bad_request", error.message);
+  }
+  if (error?.code === 20 || error?.codeName === "IllegalOperation") {
+    return googleError(res, 503, "google_configuration_transactions_required", "Saving Google configuration requires a transaction-capable database.");
+  }
+  console.error(`[integrations.google/${operation}] failed`, error?.code || error?.name);
+  return googleError(res, 502, "google_configuration_request_failed", operation === "configure"
+    ? "Unable to confirm the Google configuration was saved. Try saving again."
+    : "Unable to load Google locations.");
+}
+
+router.get("/locations/preview", authenticate, syncRateLimit, async (req, res) => {
+  try {
+    const accountName = normalizeSelectedAccountResourceName(req.query.accountName);
+    const locations = await previewGoogleLocations(req.user.user_id, accountName);
+    return sendSuccess(res, { data: { locations }, message: "Google locations loaded" });
+  } catch (error) {
+    return configurationFailure(res, error, "locations/preview");
+  }
+});
+
+router.post("/configure", authenticate, mutationRateLimit, async (req, res) => {
+  try {
+    const userId = req.user.user_id;
+    const { integrationId, providerAccountName, expectedVersion, locationNames } = req.body || {};
+    const accountName = normalizeSelectedAccountResourceName(providerAccountName);
+    if (typeof integrationId !== "string" || !integrationId.trim()) {
+      return googleError(res, 400, "bad_request", "integrationId is required.");
+    }
+    if (expectedVersion != null && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) {
+      return googleError(res, 409, "selection_version_conflict", "Google account selection version conflict.");
+    }
+    const names = validateLocationNames(locationNames);
+    const { integration, access_token } = await resolvePreviewAccount(userId, accountName, integrationId);
+    const { locations } = await listLocations(access_token, accountName);
+    const selected = resolveConfigurationLocations(locations || [], names).map(normalizeLocation);
+    const data = await saveGoogleConfiguration({
+      userId, accountName, integration, expectedVersion, locations: selected,
+    });
+    return sendSuccess(res, { data, message: "Google configuration saved." });
+  } catch (error) {
+    return configurationFailure(res, error, "configure");
+  }
+});
 
 export async function resolveSelectedLocationScope(userId, suppliedAccountName, suppliedIntegrationId, dependencies = {}) {
   const getSelection = dependencies.getSelection || getGoogleSelection;

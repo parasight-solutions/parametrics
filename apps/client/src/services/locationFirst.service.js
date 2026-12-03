@@ -9,6 +9,11 @@ export const googleSelectionEndpoints = {
 
   getAccounts: (signal) =>
     api.get(`${google}/accounts`, { params: { scope: "selected" }, signal }),
+
+  getAccountLocations: (accountName, signal) =>
+    api.get(`${google}/locations/preview`, { params: { accountName }, signal }),
+
+  saveConfiguration: (payload) => api.post(`${google}/configure`, payload),
 };
 
 export const locationEndpoints = {

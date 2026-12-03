@@ -17,7 +17,7 @@ export async function getGoogleSelection(userId, options = {}) {
   const uid = clean(userId, 200);
   if (!uid) throw selectionError(401, "unauthorized", "authenticated user required");
   const collection = options.collection || await col("google_user_preferences");
-  return collection.findOne({ user_id: uid });
+  return collection.findOne({ user_id: uid }, { session: options.session });
 }
 
 export function resolveCanonicalGoogleIntegration(integrations, selection = null) {
@@ -47,6 +47,8 @@ export async function saveGoogleSelection({
   providerAccountName,
   expectedVersion,
   collection: suppliedCollection,
+  session,
+  configurationHash,
   now = new Date(),
 }) {
   const uid = clean(userId, 200);
@@ -60,7 +62,7 @@ export async function saveGoogleSelection({
     throw selectionError(400, "invalid_google_account", "providerAccountName must match accounts/<id>");
   }
   const collection = suppliedCollection || await col("google_user_preferences");
-  const existing = await collection.findOne({ user_id: uid });
+  const existing = await collection.findOne({ user_id: uid }, { session });
 
   if (!existing) {
     if (expectedVersion !== undefined && expectedVersion !== null) {
@@ -74,9 +76,10 @@ export async function saveGoogleSelection({
       selected_at: now,
       validated_at: now,
       version: 1,
+      ...(configurationHash && { configuration_hash: configurationHash }),
     };
     try {
-      await collection.insertOne(document);
+      await collection.insertOne(document, { session });
       return document;
     } catch (error) {
       if (isDuplicateKey(error)) throw selectionError(409, "selection_version_conflict", "Google account selection already exists");
@@ -100,15 +103,20 @@ export async function saveGoogleSelection({
         provider_account_name: accountName,
         selected_at: now,
         validated_at: now,
+        ...(configurationHash && { configuration_hash: configurationHash }),
       },
+      ...(!configurationHash && { $unset: { configuration_hash: "" } }),
       $inc: { version: 1 },
     },
-    { returnDocument: "after" },
+    { returnDocument: "after", session },
   );
   const updated = result?.value ?? (result?.user_id ? result : null);
   if (updated) return updated;
 
-  const current = await collection.findOne({ user_id: uid });
+  if (configurationHash) {
+    throw selectionError(409, "selection_version_conflict", "Google account selection version conflict");
+  }
+  const current = await collection.findOne({ user_id: uid }, { session });
   if (current && current.version === version + 1 && current.integration_id === integrationId &&
       current.provider_subject === subject && current.provider_account_name === accountName) {
     return current;

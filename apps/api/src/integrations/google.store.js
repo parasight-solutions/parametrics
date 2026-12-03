@@ -77,10 +77,10 @@ export async function getGoogleIntegrationBySubject(userId, provider_subject) {
   });
 }
 
-export async function listGoogleIntegrations(userId) {
+export async function listGoogleIntegrations(userId, { session } = {}) {
   const c = await col(COLLECTION);
   return c
-    .find({ user_id: userId, provider: "google", active: { $ne: false } })
+    .find({ user_id: userId, provider: "google", active: { $ne: false } }, { session })
     .sort({ updated_at: -1 })
     .toArray();
 }

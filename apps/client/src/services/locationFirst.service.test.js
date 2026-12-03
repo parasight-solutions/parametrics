@@ -26,6 +26,19 @@ test("account selection and import keep the original write payloads", () => {
   expect(api.post).toHaveBeenLastCalledWith("/integrations/google/locations/import", imported);
 });
 
+test("Google configuration previews an unsaved account and saves only the selected locations", () => {
+  const { signal } = new AbortController();
+  googleSelectionEndpoints.getAccountLocations("accounts/2", signal);
+  expect(api.get).toHaveBeenLastCalledWith("/integrations/google/locations/preview", {
+    params: { accountName: "accounts/2" }, signal,
+  });
+  const payload = {
+    integrationId: "int", providerAccountName: "accounts/2", expectedVersion: 3, locationNames: ["locations/5"],
+  };
+  googleSelectionEndpoints.saveConfiguration(payload);
+  expect(api.post).toHaveBeenLastCalledWith("/integrations/google/configure", payload);
+});
+
 test("recurrence reads, profile edits, and planning use the selected location", () => {
   const { signal } = new AbortController();
   recurrenceEndpoints.getPosts("loc", signal);

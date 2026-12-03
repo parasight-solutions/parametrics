@@ -64,6 +64,21 @@ export async function col(name) {
   return db.collection(name);
 }
 
+export async function withMongoTransaction(operation) {
+  await getDb();
+  let result;
+  await _client.withSession((session) =>
+    session.withTransaction(async () => {
+      result = await operation(session);
+    }, {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority" },
+      readPreference: "primary",
+    }),
+  );
+  return result;
+}
+
 export async function closeDb() {
   if (_client) {
     await _client.close();
