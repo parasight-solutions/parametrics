@@ -20,7 +20,6 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import ActionButton from "../../components/ui/ActionButton";
-import CustomCheckbox from "../../components/ui/CustomCheckbox";
 
 import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
 import {
@@ -78,7 +77,6 @@ const Posts = () => {
     {
       keyword: null,
       status: "all",
-      showAll: false,
       page: 1,
       perPage: 5,
     },
@@ -86,11 +84,11 @@ const Posts = () => {
   );
 
   const fetchPosts = useCallback(() => {
-    if (locationFirstUi && !activeLocation) return;
-    const { showAll, ...rest } = getParams();
+    if (!activeLocation) return;
+    const rest = getParams();
 
     const apiParams = {
-      locationId: showAll ? "all" : activeLocation || "",
+      locationId: activeLocation,
       ...rest,
     };
 
@@ -179,7 +177,6 @@ const Posts = () => {
     activeLocation,
     params?.keyword,
     params?.status,
-    params?.showAll,
     params?.page,
   ]);
 
@@ -333,22 +330,6 @@ const Posts = () => {
         </FormField>
 
         {/* Show All */}
-        {!locationFirstUi && (
-          <FormField
-            id="showAll"
-            label="Show All Locations"
-            colSpan="lg:mt-8 col-span-12 lg:col-span-6"
-            type="checkbox"
-          >
-            <CustomCheckbox
-              id="showAll"
-              checked={params?.showAll}
-              onChange={(e) =>
-                changeParams("showAll", e.target.checked ? true : false)
-              }
-            />
-          </FormField>
-        )}
 
         <div className="col-span-12 lg:col-span-6">
           <CustomInput
@@ -386,4 +367,3 @@ const Posts = () => {
 };
 
 export default Posts;
-import { locationFirstUi } from "../../services/locationFirst.service";

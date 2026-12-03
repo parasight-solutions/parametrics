@@ -2,7 +2,6 @@ import {
   assertDomainResourceScope,
   requireDomainLocationAccess,
 } from "./locationFirstDomainAuthorization.js";
-import { requireOwnedLocation } from "./ownership.js";
 
 function authorizationError(code) {
   const error = new Error(code);
@@ -15,7 +14,6 @@ export async function authorizePostForPublishing(
   { postId, userId, env = process.env },
   {
     posts,
-    requireLegacyOwnedLocation = requireOwnedLocation,
     requireUserAccess,
     userAccessOptions,
   } = {},
@@ -35,10 +33,6 @@ export async function authorizePostForPublishing(
     provider: "google",
   }, {
     env,
-    requireLegacyAccess: async ({ userId: ownerId, locationId, provider }) => ({
-      location: await requireLegacyOwnedLocation(ownerId, locationId, { provider }),
-      membership: null,
-    }),
     ...(requireUserAccess ? { requireUserAccess } : {}),
     ...(userAccessOptions ? { userAccessOptions } : {}),
   });

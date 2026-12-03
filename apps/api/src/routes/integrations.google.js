@@ -6,24 +6,19 @@ import { col } from '../lib/mongo.js'
 import { encJson, decJson } from '../lib/crypto.js'
 import {
   listGoogleIntegrations,
-  setActiveGoogleIntegration,
   getGoogleIntegrationBySubject,
-  getActiveGoogleIntegration,
   upsertGoogleIntegration,
   ensureAccessToken,
   getGoogleIntegrationById
 } from '../integrations/google.store.js'
 import {
   listAccounts,
-  listLocations,
-  fetchPerformance,
-  listLocationMedia
+  listLocations
 } from '../integrations/google.js'
 import { authenticate } from '../middleware/auth.js'
 import { mutationRateLimit, oauthRateLimit, syncRateLimit } from '../middleware/rateLimit.js'
 import { ensureGoogleIntegrationIndexes } from "../integrations/google.indexes.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
-import { requireOwnedOrganizationLocationAccess } from "../services/organizationAccess.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   getGoogleSelection,
@@ -33,7 +28,6 @@ import {
 } from "../services/googleSelection.js";
 
 const router = Router()
-const LOCATION_READ_ROLES = Object.freeze(["owner", "admin", "manager", "viewer"]);
 const LOCAL_ACCESS_CODES = new Set([
   "bad_request",
   "not_found",
@@ -91,7 +85,7 @@ function computeRedirectUri(req) {
 }
 
 function postConnectRedirect() {
-  return process.env.GOOGLE_POST_CONNECT_REDIRECT || 'http://localhost:3000/integrations/google/connected';
+  return process.env.GOOGLE_POST_CONNECT_REDIRECT || 'http://localhost:5000/integrations/google/connected';
 }
 
 function decodeJwtPayload(idToken) {
@@ -193,9 +187,6 @@ async function selectionContext(userId) {
   return { selection, canonical: resolveCanonicalGoogleIntegration(integrations, selection), integrations };
 }
 
-export function locationFirstSelectionEnabled(env = process.env) {
-  return String(env.LOCATION_FIRST_GOOGLE_SELECTION_ENABLED || "false").trim().toLowerCase() === "true";
-}
 
 export async function resolveSelectedLocationScope(userId, suppliedAccountName, suppliedIntegrationId, dependencies = {}) {
   const getSelection = dependencies.getSelection || getGoogleSelection;
@@ -210,8 +201,15 @@ export async function resolveSelectedLocationScope(userId, suppliedAccountName, 
   if (suppliedIntegrationId && String(suppliedIntegrationId) !== selection.integration_id) {
     throw Object.assign(new Error("Supplied integration does not match the selected Google identity"), { status: 409, code: "google_identity_selection_mismatch" });
   }
+  if (!/^accounts\/\d+$/.test(selection.provider_account_name) ||
+      !Number.isSafeInteger(selection.version) || selection.version < 1 ||
+      !selection.validated_at || !Number.isFinite(new Date(selection.validated_at).getTime())) {
+    throw Object.assign(new Error("Selected Google account requires revalidation"), { status: 409, code: "google_selection_revalidation_required" });
+  }
   const integration = await getIntegration(userId, selection.integration_id);
-  if (!integration || integration.active === false || integration.needs_reauth === true || integration.provider_subject !== selection.provider_subject) {
+  if (!integration || integration.id !== selection.integration_id || integration.user_id !== userId ||
+      integration.active === false || integration.needs_reauth === true ||
+      !integration.provider_subject || integration.provider_subject !== selection.provider_subject) {
     throw Object.assign(new Error("Selected Google identity requires revalidation"), { status: 409, code: "google_selection_revalidation_required" });
   }
   const { access_token } = await ensureToken(integration);
@@ -222,9 +220,8 @@ export async function resolveSelectedLocationScope(userId, suppliedAccountName, 
   return { accountName: selection.provider_account_name, integrationId: integration.id, access_token, integ: integration };
 }
 
-export function selectProviderLocationsForImport(providerLocations, body, locationFirst) {
+export function selectProviderLocationsForImport(providerLocations, body) {
   const rows = Array.isArray(providerLocations) ? providerLocations : [];
-  if (!locationFirst) return rows;
   if (body?.importAll === true) return rows;
   const names = Array.isArray(body?.locationNames)
     ? new Set(body.locationNames.map((value) => String(value || "").trim()).filter(Boolean))
@@ -265,9 +262,6 @@ router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
     const state = {
       ...toSelectionState(selection, canonical),
       identityEmail: canonical.integration?.provider_email || null,
-      locationFirstDiscovery: locationFirstSelectionEnabled(),
-      locationFirstRecurrence: String(process.env.LOCATION_FIRST_AI_RECURRENCE_ENABLED || "").trim().toLowerCase() === "true",
-      locationFirstReports: String(process.env.LOCATION_FIRST_REPORTS_ENABLED || "").trim().toLowerCase() === "true",
     };
     if (selection && state.selectionStatus === "valid") {
       try {
@@ -304,6 +298,9 @@ router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
     if (canonical.status === "migration_required") {
       return googleError(res, 409, "google_identity_migration_required", "Multiple Google identities require explicit migration");
     }
+    if (canonical.status !== "connected" || canonical.integration?.id !== integrationId) {
+      return googleError(res, 409, "google_identity_selection_mismatch", "Select an account through the canonical Google identity");
+    }
     const integration = await getGoogleIntegrationById(userId, integrationId);
     if (!integration || integration.active === false || integration.needs_reauth === true) {
       return googleError(res, 403, "invalid_google_integration", "Google integration is not available to this user");
@@ -333,48 +330,6 @@ router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
     return googleError(res, 502, "selection_save_failed", "Unable to validate or save Google account selection");
   }
 });
-
-// Map accountName ("accounts/..") -> integration doc (for multi-connection support)
-const ACCOUNT_TO_INTEG_CACHE = new Map(); // userId -> { ts, map: Map(accountName -> integrationId) }
-const ACCOUNT_TO_INTEG_TTL_MS = 60_000;
-
-async function pickIntegrationForAccount(userId, accountName) {
-  if (!accountName) return null;
-
-  const now = Date.now();
-  const cached = ACCOUNT_TO_INTEG_CACHE.get(userId);
-  if (cached && (now - cached.ts) < ACCOUNT_TO_INTEG_TTL_MS) {
-    const integId = cached.map?.get(accountName);
-    if (integId) return getGoogleIntegrationById(userId, integId);
-  }
-
-  const integrations = await listGoogleIntegrations(userId);
-  const map = new Map();
-
-  for (const integ of integrations) {
-    try {
-      const { access_token } = await ensureAccessToken(integ);
-      const data = await listAccounts(access_token);
-      for (const a of (data?.accounts || [])) {
-        if (a?.name) map.set(a.name, integ.id);
-      }
-    } catch (e) {
-      // ignore per-connection failures; they may be revoked. status endpoint handles reauth separately.
-      console.warn(
-        "[pickIntegrationForAccount] integration failed",
-        integ?.id,
-        e?.status || "",
-        e?.body || e?.message || e
-      );
-    }
-  }
-
-  ACCOUNT_TO_INTEG_CACHE.set(userId, { ts: now, map });
-
-  const integId = map.get(accountName);
-  if (!integId) return null;
-  return getGoogleIntegrationById(userId, integId);
-}
 
 // ----------------------
 // 1) START
@@ -610,116 +565,6 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
 // ---------------------------
 // 3) STATUS (session auth)
 // ---------------------------
-router.get("/status", authenticate, async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    const integ = await getActiveGoogleIntegration(userId);
-
-    if (!integ) {
-      return sendSuccess(res, { data: {
-        connected: false,
-        needs_reauth: false,
-        email: null,
-        scopes: [],
-        updated_at: null,
-        activeIntegrationId: null,
-      }, message: "Google connection status loaded" });
-    }
-
-    let email = integ.provider_email || null;
-    try {
-      const secrets = decJson(integ.secrets_json || "{}");
-      email = secrets.email || email;
-    } catch { }
-
-    try {
-      // This will clear needs_reauth on success, or throw reauth_required on invalid_grant
-      await ensureAccessToken(integ);
-    } catch (e) {
-      if (e?.code === "reauth_required") {
-        return sendSuccess(res, { data: {
-          connected: false,
-          needs_reauth: true,
-          email,
-          scopes: integ.scopes || [],
-          updated_at: integ.updated_at || null,
-          activeIntegrationId: integ.id || null,
-        }, message: "Google connection requires reconnection" });
-      }
-
-      console.error("[integrations.google/status] token check failed", e);
-      return googleError(res, 502, "status_failed", "Unable to load Google connection status");
-    }
-
-    // Re-read after ensureAccessToken may have cleared flags
-    const fresh = await getActiveGoogleIntegration(userId);
-
-    return sendSuccess(res, { data: {
-      connected: true,
-      needs_reauth: false,
-      email,
-      scopes: fresh?.scopes || integ.scopes || [],
-      updated_at: fresh?.updated_at || integ.updated_at || null,
-      activeIntegrationId: fresh?.id || integ.id || null,
-    }, message: "Google connection status loaded" });
-  } catch (e) {
-    console.error("[integrations.google/status] failed", e);
-    return googleError(res, 502, "status_failed", "Unable to load Google connection status");
-  }
-});
-
-router.get("/connections", authenticate, async (req, res) => {
-  const list = await listGoogleIntegrations(req.user.user_id);
-  const connections = list.map((x) => ({
-    id: x.id,
-
-    // return BOTH shapes to avoid breaking older UI code
-    email: x.provider_email || null,
-    provider_email: x.provider_email || null,
-
-    provider_subject: x.provider_subject || null,
-    // is_active: !!x.is_active || x.active === true,
-    is_active: !!x.is_active,
-    active: x.active !== false,
-
-    scopes: Array.isArray(x.scopes) ? x.scopes : [],
-    needs_reauth: !!x.needs_reauth,
-
-    updated_at: x.updated_at || null,
-  }));
-  return sendSuccess(res, { data: { connections }, message: "Google connections loaded" });
-});
-
-router.post("/connections/:id/activate", authenticate, mutationRateLimit, async (req, res) => {
-  try {
-    const updated = await setActiveGoogleIntegration(req.user.user_id, req.params.id);
-    if (!updated) {
-      await auditFailure(req, "google.connection.activate", {
-        target_type: "integration",
-        target_id: req.params.id,
-        provider: "google",
-        metadata: { reason: "connection_not_found" },
-      });
-      return googleError(res, 404, "connection_not_found", "Google connection not found");
-    }
-    await auditSuccess(req, "google.connection.activate", {
-      target_type: "integration",
-      target_id: updated.id,
-      provider: "google",
-    });
-    return sendSuccess(res, { data: { ok: true, activeIntegrationId: updated.id }, message: "Google connection activated" });
-  } catch (e) {
-    console.error("[integrations.google/activate] failed", e);
-    await auditFailure(req, "google.connection.activate", {
-      target_type: "integration",
-      target_id: req.params.id,
-      provider: "google",
-      metadata: { reason: e?.message || "server_error" },
-    });
-    return googleError(res, 500, "server_error", "Unable to activate Google connection");
-  }
-});
-
 router.post("/disconnect", authenticate, mutationRateLimit, async (req, res) => {
   try {
     const userId = req.user.user_id;
@@ -760,128 +605,9 @@ router.post("/disconnect", authenticate, mutationRateLimit, async (req, res) => 
 // ---------------------------
 // 4) ACCOUNTS (session auth)
 // ---------------------------
-const ACCOUNTS_CACHE = new Map() // user_id -> { ts, data, inflight, cooldownUntil }
-const ACCOUNTS_TTL_MS = 60_000
-const COOLDOWN_MS = 60_000
-
-// --- accountName -> integration mapping (multi-account) ---
-const ACCOUNT_OWNER_CACHE = new Map(); // key: `${userId}:${accountName}` -> { ts, integrationId }
-const ACCOUNT_OWNER_TTL_MS = 5 * 60 * 1000;
-
-async function getIntegrationForAccountName(userId, accountName) {
-  const key = `${userId}:${accountName}`;
-  const cached = ACCOUNT_OWNER_CACHE.get(key);
-  const now = Date.now();
-
-  if (cached && (now - cached.ts) < ACCOUNT_OWNER_TTL_MS) {
-    const integ = await getGoogleIntegrationById(userId, cached.integrationId);
-    if (integ && integ.active !== false) return integ;
-    ACCOUNT_OWNER_CACHE.delete(key);
-  }
-
-  const integrations = await listGoogleIntegrations(userId);
-
-  for (const integ of integrations) {
-    try {
-      const { access_token } = await ensureAccessToken(integ);
-      const data = await listAccounts(access_token);
-      const ok = (data?.accounts || []).some(a => a?.name === accountName);
-      if (ok) {
-        ACCOUNT_OWNER_CACHE.set(key, { ts: now, integrationId: integ.id });
-        return integ;
-      }
-    } catch (e) {
-      // Ignore and try next integration
-    }
-  }
-
-  return null;
-}
-
-async function getAccessTokenForAccount(userId, accountName, integrationId = null) {
-  // If UI passes integrationId, use it directly
-  if (integrationId) {
-    const integ = await getGoogleIntegrationById(userId, integrationId);
-    if (integ && integ.active !== false) {
-      const { access_token } = await ensureAccessToken(integ);
-      return { access_token, integ };
-    }
-  }
-
-  // Fallback: find integration that owns this accountName
-  const integ =
-    (accountName ? await getIntegrationForAccountName(userId, accountName) : null) ||
-    await getActiveGoogleIntegration(userId);
-
-  if (!integ) {
-    const e = new Error("no_integration");
-    e.code = "no_integration";
-    throw e;
-  }
-
-  const { access_token } = await ensureAccessToken(integ);
-  return { access_token, integ };
-}
-
-async function listAllAccountsForUser(userId) {
-  const integrations = await listGoogleIntegrations(userId);
-
-  const raw = [];
-  const errors = [];
-
-  for (const integ of integrations) {
-    // skip disconnected/revoked integrations
-    if (integ?.active === false) continue;
-
-    try {
-      const { access_token } = await ensureAccessToken(integ);
-      const data = await listAccounts(access_token);
-
-      for (const a of (data?.accounts || [])) {
-        const norm = normalizeAccount(a);
-        if (!norm?.name) continue;
-
-        raw.push({
-          ...norm,
-          integration_id: integ.id,
-          owner_email: integ.provider_email || null,
-          owner_subject: integ.provider_subject || null,
-        });
-      }
-    } catch (e) {
-      errors.push({
-        integration_id: integ?.id || null,
-        provider_email: integ?.provider_email || null,
-        code: "integration_failed",
-        status: e?.status || null,
-        message: "Google account access failed",
-      });
-    }
-  }
-
-  // Dedupe by accountName, but keep owners list
-  const byName = new Map();
-  for (const row of raw) {
-    const key = row.name;
-    const existing = byName.get(key);
-    const owner = { integration_id: row.integration_id, email: row.owner_email };
-
-    if (!existing) {
-      byName.set(key, {
-        ...row,
-        owners: [owner],
-      });
-    } else {
-      existing.owners.push(owner);
-    }
-  }
-
-  return { accounts: Array.from(byName.values()), errors };
-}
-
 router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
   const uid = req.user.user_id
-  if (req.query.scope === "selected") {
+  {
     try {
       const { canonical } = await selectionContext(uid);
       if (canonical.status !== "connected") {
@@ -902,51 +628,6 @@ router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
       return googleError(res, 502, "accounts_list_failed", "Unable to load Google accounts");
     }
   }
-  const entry = ACCOUNTS_CACHE.get(uid) || {}
-  const now = Date.now()
-
-  if (entry.cooldownUntil && now < entry.cooldownUntil) {
-    if (entry.data) return sendSuccess(res, { data: { accounts: entry.data.accounts || [], errors: entry.data.errors || [] }, message: 'Google accounts loaded' })
-    return googleError(res, 502, 'accounts_list_failed', 'Unable to load Google accounts')
-  }
-
-  const fresh = entry.ts && (now - entry.ts < ACCOUNTS_TTL_MS)
-  if (fresh && entry.data) return sendSuccess(res, { data: { accounts: entry.data.accounts || [], errors: entry.data.errors || [] }, message: 'Google accounts loaded' })
-
-  if (entry.inflight) {
-    try {
-      const data = await entry.inflight
-      return sendSuccess(res, { data: { accounts: data.accounts || [], errors: data.errors || [] }, message: 'Google accounts loaded' })
-    } catch (err) {
-      console.error("[integrations.google/accounts] inflight failed", err?.status || "", err?.body || err?.message || err)
-      return googleError(res, 502, "accounts_list_failed", "Unable to load Google accounts")
-    }
-  }
-
-  const p = (async () => {
-    try {
-      const data = await listAllAccountsForUser(uid)
-      ACCOUNTS_CACHE.set(uid, { ts: Date.now(), data, inflight: null })
-      return data
-    } catch (err) {
-      if (err?.status === 429) {
-        ACCOUNTS_CACHE.set(uid, { ...entry, inflight: null, cooldownUntil: Date.now() + COOLDOWN_MS })
-      } else {
-        ACCOUNTS_CACHE.set(uid, { ...entry, inflight: null })
-      }
-      throw err
-    }
-  })()
-
-  ACCOUNTS_CACHE.set(uid, { ts: 0, data: null, inflight: p })
-
-  try {
-    const data = await p
-    return sendSuccess(res, { data: { accounts: data.accounts || [], errors: data.errors || [] }, message: 'Google accounts loaded' })
-  } catch (err) {
-    console.error('[integrations.google/accounts] failed', err?.status || '', err?.body || err?.message || err)
-    return googleError(res, 502, "accounts_list_failed", "Unable to load Google accounts")
-  }
 })
 
 
@@ -955,7 +636,6 @@ router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
 // ---------------------------
 router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
   try {
-    const locationFirst = locationFirstSelectionEnabled() || req.query.scope === "selected";
     let accountName;
     try {
       accountName = normalizeAccountResourceName(req.query.accountName);
@@ -963,14 +643,9 @@ router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
       return googleError(res, e.http_status || 400, e.code || "bad_request", e.message || "Invalid account name");
     }
 
-    if (!accountName && !locationFirst) {
-      return googleError(res, 400, 'bad_request', 'accountName required');
-    }
 
     const integrationId = String(req.query.integrationId || "") || null;
-    const selectedScope = locationFirst
-      ? await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId)
-      : await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    const selectedScope = await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId);
     accountName = selectedScope.accountName || accountName;
     const { access_token } = selectedScope;
     const data = await listLocations(access_token, accountName);
@@ -994,7 +669,6 @@ router.get('/locations', authenticate, syncRateLimit, async (req, res) => {
 // ---------------------------
 router.post('/locations/import', authenticate, syncRateLimit, async (req, res) => {
   try {
-    const locationFirst = locationFirstSelectionEnabled();
     let accountName;
     try {
       accountName = normalizeAccountResourceName(req.body?.accountName);
@@ -1002,15 +676,9 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       return googleError(res, e.http_status || 400, e.code || "bad_request", e.message || "Invalid account name");
     }
 
-    if (!accountName && !locationFirst) {
-      return googleError(res, 400, 'bad_request', 'accountName required');
-    }
 
-    // const integ = await getActiveGoogleIntegration(req.user.user_id)
     const integrationId = String(req.body?.integrationId || "") || null;
-    const selectedScope = locationFirst
-      ? await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId)
-      : await getAccessTokenForAccount(req.user.user_id, accountName, integrationId);
+    const selectedScope = await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId);
     accountName = selectedScope.accountName || accountName;
     const { access_token, integ } = selectedScope;
     if (!integ) {
@@ -1025,7 +693,7 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
     // const { access_token } = await ensureAccessToken(integ)
     const data = await listLocations(access_token, accountName)
 
-    const list = selectProviderLocationsForImport(data.locations, req.body, locationFirst)
+    const list = selectProviderLocationsForImport(data.locations, req.body)
     const locations = await col('locations')
     let inserted = 0
     let updated = 0
@@ -1054,7 +722,7 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
       }
 
       const identity = { user_id: req.user.user_id, provider: 'google', provider_location_name: doc.provider_location_name };
-      if (locationFirst) {
+      {
         const outcome = await upsertSelectedLocationAtomic({
           collection: locations,
           identity,
@@ -1064,25 +732,16 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
         if (outcome === "inserted") inserted++;
         else if (outcome === "updated") updated++;
         else conflicted++;
-      } else {
-        await locations.updateOne(
-          identity,
-          { $set: doc, $setOnInsert: { id: crypto.randomUUID(), created_at: new Date() } },
-          { upsert: true }
-        )
-        inserted++
       }
     }
 
     await auditSuccess(req, "google.locations.import", {
       target_type: "location",
       provider: "google",
-      metadata: locationFirst
-        ? { accountName, integration_id: integ.id, inserted, updated, conflicted }
-        : { accountName, integration_id: integ.id, upserted: inserted },
+      metadata: { accountName, integration_id: integ.id, inserted, updated, conflicted },
     });
 
-    const responseData = locationFirst ? { inserted, updated, conflicted } : { inserted };
+    const responseData = { inserted, updated, conflicted };
     return sendSuccess(res, { data: responseData, message: 'Google locations imported' })
   } catch (err) {
     console.error('[integrations.google/locations.import] failed', err?.status || '', err?.body || err?.message || err)
@@ -1093,303 +752,6 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
     });
     const status = Number(err?.http_status || err?.status || 502);
     return googleError(res, status, err?.code || 'locations_import_failed', status < 500 ? err.message : 'Unable to import Google locations')
-  }
-})
-
-router.post("/locations/reconcile", authenticate, syncRateLimit, async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-
-    const integrations = await listGoogleIntegrations(userId);
-    if (!integrations.length) {
-      await auditFailure(req, "google.locations.reconcile", {
-        target_type: "location",
-        provider: "google",
-        metadata: { reason: "no_integration" },
-      });
-      return googleError(res, 409, "no_integration", "Google not connected");
-    }
-
-    // Build accountName -> integrationId mapping
-    const accountToIntegration = new Map();
-    const errors = [];
-
-    for (const integ of integrations) {
-      try {
-        const { access_token } = await ensureAccessToken(integ);
-        const data = await listAccounts(access_token);
-        for (const a of data?.accounts || []) {
-          if (a?.name) accountToIntegration.set(a.name, integ.id);
-        }
-      } catch (e) {
-        errors.push({
-          integration_id: integ.id,
-          code: "integration_failed",
-          message: "Google account access failed",
-          status: e?.status || null,
-        });
-      }
-    }
-
-    const locations = await col("locations");
-    const rows = await locations
-      .find({ user_id: userId, provider: "google" }, { projection: { _id: 0, id: 1, provider_account_name: 1, integration_id: 1 } })
-      .toArray();
-
-    let updated = 0;
-    let unmatched = 0;
-
-    for (const loc of rows) {
-      const want = accountToIntegration.get(loc.provider_account_name);
-      if (!want) {
-        unmatched++;
-        continue;
-      }
-      if (loc.integration_id !== want) {
-        await locations.updateOne(
-          { id: loc.id, user_id: userId, provider: "google" },
-          { $set: { integration_id: want, updated_at: new Date() } }
-        );
-        updated++;
-      }
-    }
-
-    await auditSuccess(req, "google.locations.reconcile", {
-      target_type: "location",
-      provider: "google",
-      metadata: {
-        scanned: rows.length,
-        updated,
-        unmatched,
-        integrations_checked: integrations.length,
-        error_count: errors.length,
-      },
-    });
-
-    return sendSuccess(res, { data: {
-      scanned: rows.length,
-      updated,
-      unmatched,
-      integrations_checked: integrations.length,
-      errors,
-    }, message: "Google locations reconciled" });
-  } catch (err) {
-    console.error("[integrations.google/locations.reconcile] failed", err);
-    await auditFailure(req, "google.locations.reconcile", {
-      target_type: "location",
-      provider: "google",
-      metadata: { reason: err?.message || "server_error" },
-    });
-    return googleError(res, 500, "server_error", "Unable to reconcile Google locations");
-  }
-});
-
-// ---------------------------
-// 7) LOCATION MEDIA (logo/profile photo)
-// ---------------------------
-router.get('/location-media', authenticate, syncRateLimit, async (req, res) => {
-  try {
-    const accountName = String(req.query.accountName || '')
-    const locationName = String(req.query.locationName || '')
-    if (!accountName || !locationName) {
-      return googleError(res, 400, 'bad_request', 'accountName and locationName required')
-    }
-
-    const integ =
-      (await pickIntegrationForAccount(req.user.user_id, accountName)) ||
-      (await getActiveGoogleIntegration(req.user.user_id));
-    if (!integ) return googleError(res, 404, 'no_integration', 'Google connection not found')
-
-    const { access_token } = await ensureAccessToken(integ)
-    const data = await listLocationMedia(accountName, locationName, access_token, { pageSize: 10 })
-
-    // pick best URLs for UI
-    const items = data.mediaItems || []
-    const pick = (cat) => items.find(x => (x?.mediaFormat?.category || x?.category) === cat) || null
-
-    const profile = pick('PROFILE') || pick('LOGO') || null
-    const cover = pick('COVER') || null
-
-    return sendSuccess(res, { data: {
-      profilePhotoUrl: profile?.googleUrl || profile?.mediaFormat?.googleUrl || null,
-      coverPhotoUrl: cover?.googleUrl || cover?.mediaFormat?.googleUrl || null,
-      count: items.length
-    }, message: 'Google location media loaded' })
-  } catch (err) {
-    console.error('[integrations.google/location-media] failed', err?.status || '', err?.body || err?.message || err)
-    return googleError(res, 502, 'location_media_failed', 'Unable to load Google location media')
-  }
-})
-
-// ---------------------------
-// 8) PERFORMANCE (Dashboard)
-// ---------------------------
-
-// GBP Performance API valid DailyMetric values (see docs)
-// https://developers.google.com/my-business/reference/performance/rest/v1/locations/fetchMultiDailyMetricsTimeSeries#dailymetric
-const ALLOWED_DAILY_METRICS = new Set([
-  'WEBSITE_CLICKS',
-  'CALL_CLICKS',
-  'BUSINESS_DIRECTION_REQUESTS',
-  'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
-  'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
-  'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
-  'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
-  'BUSINESS_CONVERSATIONS',
-  'BUSINESS_BOOKINGS',
-  'BUSINESS_FOOD_ORDERS',
-  'BUSINESS_FOOD_MENU_CLICKS',
-])
-
-// Back-compat: map your old “aggregate” names to the actual API enums
-const METRIC_ALIASES = {
-  // legacy -> valid
-  DIRECTIONS_REQUESTS: ['BUSINESS_DIRECTION_REQUESTS'],
-  BUSINESS_IMPRESSIONS_SEARCH: [
-    'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
-    'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
-  ],
-  BUSINESS_IMPRESSIONS_MAPS: [
-    'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
-    'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
-  ],
-}
-
-function normalizeMetricName(m) {
-  return String(m || '').trim().toUpperCase()
-}
-
-function expandAndValidateMetrics(requestedMetrics) {
-  const requested = (requestedMetrics || [])
-    .map(normalizeMetricName)
-    .filter(Boolean)
-
-  const groups = [] // [{ key, expanded: [] }]
-  const expandedSet = new Set()
-
-  for (const key of requested) {
-    const expanded = METRIC_ALIASES[key] || [key]
-
-    for (const m of expanded) {
-      if (!ALLOWED_DAILY_METRICS.has(m)) {
-        const e = new Error(`invalid_metric:${m}`)
-        e.code = 'invalid_metric'
-        e.metric = m
-        e.allowed = Array.from(ALLOWED_DAILY_METRICS).sort()
-        throw e
-      }
-      expandedSet.add(m)
-    }
-
-    groups.push({ key, expanded })
-  }
-
-  return { requested, expanded: Array.from(expandedSet), groups }
-}
-
-function buildTotalsByMetric(raw) {
-  // raw.multiDailyMetricTimeSeries[*].dailyMetricTimeSeries[*]
-  const totals = new Map()
-
-  for (const series of (raw?.multiDailyMetricTimeSeries || [])) {
-    for (const s of (series?.dailyMetricTimeSeries || [])) {
-      const metric = s?.dailyMetric
-      if (!metric) continue
-      const values = s?.timeSeries?.datedValues || []
-      let sum = 0
-      for (const v of values) sum += Number(v?.value || 0)
-      totals.set(metric, (totals.get(metric) || 0) + sum)
-    }
-  }
-
-  return totals
-}
-
-router.get('/performance', authenticate, async (req, res) => {
-  try {
-    const locationId = String(req.query.locationId || '')
-    const days = Math.max(1, Math.min(90, Number(req.query.days || 30)))
-
-    if (!locationId) {
-      return googleError(res, 400, 'bad_request', 'locationId required')
-    }
-
-    const { location: loc } = await requireOwnedOrganizationLocationAccess({
-      userId: req.user.user_id,
-      locationId,
-      provider: 'google',
-      allowedRoles: LOCATION_READ_ROLES,
-    });
-
-    let integ = null;
-
-    // Prefer the integration that imported/owns this location
-    if (loc?.integration_id) {
-      integ = await getGoogleIntegrationById(req.user.user_id, loc.integration_id);
-    }
-
-    // Fallback: active integration (older locations may not have integration_id)
-    if (!integ) {
-      integ = await getActiveGoogleIntegration(req.user.user_id);
-    }
-
-    if (!integ) {
-      return googleError(res, 404, "no_integration", "Google connection not found");
-    }
-
-    const { access_token } = await ensureAccessToken(integ);
-
-    // If caller passes metrics=... use it. Otherwise keep your legacy list (we’ll alias-expand it).
-    const requestedMetrics = req.query.metrics
-      ? String(req.query.metrics).split(',').map(s => s.trim()).filter(Boolean)
-      : [
-        'WEBSITE_CLICKS',
-        'CALL_CLICKS',
-        'DIRECTIONS_REQUESTS',
-        'BUSINESS_IMPRESSIONS_SEARCH',
-        'BUSINESS_IMPRESSIONS_MAPS',
-      ]
-
-    const { requested, expanded, groups } = expandAndValidateMetrics(requestedMetrics)
-
-    // Call API using ONLY valid enums
-    const raw = await fetchPerformance(access_token, loc.provider_location_name, { days, metrics: expanded })
-
-    const totalsByMetric = buildTotalsByMetric(raw)
-
-    // Return totals in the *requested* keys (including legacy names), aggregating where needed
-    const out = groups.map(g => {
-      let total = 0
-      for (const m of g.expanded) total += Number(totalsByMetric.get(m) || 0)
-      return { metric: g.key, total }
-    })
-
-    return sendSuccess(res, { data: {
-      range: { days },
-      metrics: out,
-      // optional debug field (remove if you don’t want)
-      expanded_metrics_used: expanded,
-    }, message: 'Google performance loaded' })
-  } catch (err) {
-    if (sendAccessFailure(res, err)) return;
-
-    if (err?.code === 'invalid_metric') {
-      return sendError(res, { statusCode: 400, message: `Invalid metric: ${err.metric}`, errors: [{
-          code: 'bad_request',
-          message: `Invalid metric: ${err.metric}`,
-        }] })
-    }
-
-    const status = err?.status || 502
-    const body = err?.body || null
-
-    console.error(
-      '[integrations.google/performance] failed',
-      'status=', status,
-      'body=', body || err?.message || err
-    )
-
-    return googleError(res, 502, 'performance_failed', 'Unable to load Google performance')
   }
 })
 

@@ -6,10 +6,8 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomCheckbox from "../../components/ui/CustomCheckbox";
 import { useLocation } from "../../context/location/useLocation";
-import { useLocationFirstCapability } from "../../hooks/useLocationFirstCapability";
 import {
   locationFirstRequest,
-  locationFirstUi,
 } from "../../services/locationFirst.service";
 import { buildRecurrenceRulePayload } from "../../services/recurrence.service";
 
@@ -298,33 +296,14 @@ function LocationRecurrence({ locationId }) {
 
 export default function RecurranceLab() {
   const { activeLocation } = useLocation();
-  const capability = useLocationFirstCapability(
-    locationFirstRequest,
-    locationFirstUi,
-    "locationFirstRecurrence",
-  );
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         heading="Recurrence Lab"
         subHeading="Plan recurring Google Business Profile posts"
       />
-      {locationFirstUi &&
-        (capability?.enabled && activeLocation ? (
-          <LocationRecurrence
-            key={activeLocation}
-            locationId={activeLocation}
-          />
-        ) : (
-          <p role="status">
-            {capability?.error ||
-              (capability?.enabled
-                ? "Select a location to manage recurrence."
-                : capability
-                  ? "Location AI profiles and recurrence are pending backend rollout."
-                  : "Checking recurrence availability…")}
-          </p>
-        ))}
+      {activeLocation ? <LocationRecurrence key={activeLocation} locationId={activeLocation} /> :
+        <p role="status">Select a location to manage recurrence.</p>}
     </div>
   );
 }

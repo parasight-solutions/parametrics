@@ -72,7 +72,8 @@ test("transient generation failure returns the post to pending for BullMQ retry"
   });
   await assert.rejects(processPostGenerationJob({ postId: "post-1" }, {
     posts,
-    organizations: { findOne: async () => ({ id: "org-1", timezone: "UTC" }) },
+    requireLocation: async () => ({}),
+    profiles: { findOne: async () => ({ schema_version: 1, timezone: "UTC" }) },
     env: {},
     generate: async () => { throw new Error("temporary outage"); },
     randomId: () => "attempt-1",
@@ -87,7 +88,8 @@ test("stale generation attempt cannot overwrite a newer claim", async () => {
   });
   const result = await processPostGenerationJob({ postId: "post-1" }, {
     posts,
-    organizations: { findOne: async () => ({ id: "org-1", timezone: "UTC" }) },
+    requireLocation: async () => ({}),
+    profiles: { findOne: async () => ({ schema_version: 1, timezone: "UTC" }) },
     env: {},
     generate: async () => {
       posts.post.ai_generation_attempt_id = "newer-attempt";

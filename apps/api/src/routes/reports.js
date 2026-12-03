@@ -6,7 +6,7 @@ import {
   reportDownloadRateLimit,
   reportListRateLimit,
 } from "../middleware/rateLimit.js";
-import { requireOwnedLocation, requireUserLocationAccess, toApiError } from "../services/ownership.js";
+import { requireUserLocationAccess, toApiError } from "../services/ownership.js";
 import { auditFailure, auditQueued, auditSuccess } from "../services/auditLog.js";
 import { buildDashboardSnapshotReportRun } from "../services/reportService.js";
 import { buildPdfOutputResult } from "../services/reportPdf.js";
@@ -23,18 +23,10 @@ import {
   savePendingReportRun,
   ensureLocationReportDefinition,
 } from "../services/reportStore.js";
-import {
-  isMembershipAssignedToLocation,
-  requireOrganizationLocationAccess,
-  requireOrganizationMembership,
-  requireOrganizationRole,
-} from "../services/organizationAccess.js";
 import { getDefaultReportStorage } from "../services/reportStorage.js";
-import { col } from "../lib/mongo.js";
 import crypto from "node:crypto";
 
 const router = Router();
-const reportsEnabled = (deps) => String((deps.env || process.env).LOCATION_FIRST_REPORTS_ENABLED || "").trim().toLowerCase() === "true";
 
 async function ownedReportLocation(userId, locationId, deps, providerBinding = false) {
   if (!locationId) throw makeError(400, "bad_request", "location_id is required");
@@ -46,10 +38,6 @@ async function ownedReportLocation(userId, locationId, deps, providerBinding = f
   });
 }
 const MAX_TOTAL_FILE_BYTES = 5 * 1024 * 1024;
-const DASHBOARD_REPORT_GENERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
-const DASHBOARD_REPORT_ORGANIZATION_ROLES = Object.freeze(["owner", "admin"]);
-const REPORT_RUN_LIST_ROLES = Object.freeze(["owner", "admin", "manager", "viewer"]);
-const REPORT_RUN_LIST_BROAD_ROLES = Object.freeze(["owner", "admin"]);
 
 const FILE_INFO = Object.freeze({
   pdf: { extension: "pdf", content_type: "application/pdf" },
@@ -106,59 +94,6 @@ function compactReason(error) {
   return {
     code: cleanStr(error?.code || "server_error", 120) || "server_error",
     message: cleanStr(error?.message || "server_error", 300) || "server_error",
-  };
-}
-
-export function assertDashboardSnapshotLocationScope(body = {}, locationDoc = {}) {
-  const locationId = cleanStr(body.location_id || body.locationId, 200);
-  const organizationId = cleanStr(body.organization_id || body.organizationId, 200);
-  const clientId = cleanStr(body.client_id || body.clientId, 200);
-  const locId = cleanStr(locationDoc.id, 200);
-  const locOrgId = cleanStr(locationDoc.organization_id, 200);
-  const locClientId = cleanStr(locationDoc.client_id, 200);
-
-  if (!locationId) return null;
-
-  if (!clientId) {
-    throw makeError(400, "bad_request", "client_id is required when location_id is provided");
-  }
-
-  if (locationId !== locId || organizationId !== locOrgId || clientId !== locClientId) {
-    throw makeError(409, "scope_mismatch", "request scope does not match location scope", {
-      expected: {
-        organization_id: locOrgId || null,
-        client_id: locClientId || null,
-        location_id: locId || null,
-      },
-      received: {
-        organization_id: organizationId || null,
-        client_id: clientId || null,
-        location_id: locationId || null,
-      },
-    });
-  }
-
-  return locationDoc;
-}
-
-function buildReportInput({ body, user, locationDoc = null }) {
-  const organizationId = cleanStr(body.organization_id || body.organizationId, 200);
-  if (!organizationId) {
-    throw makeError(400, "bad_request", "organization_id is required");
-  }
-
-  const locationId = cleanStr(body.location_id || body.locationId, 200);
-  if (locationId && locationDoc) {
-    assertDashboardSnapshotLocationScope(body, locationDoc);
-  }
-
-  return {
-    ...body,
-    report_type: "dashboard_snapshot",
-    organization_id: organizationId,
-    client_id: cleanStr(body.client_id || body.clientId, 200) || null,
-    location_id: locationId || null,
-    requested_by_user_id: cleanStr(user?.user_id || user?.id, 200) || null,
   };
 }
 
@@ -293,7 +228,6 @@ export async function generateDashboardSnapshotReport({
   storeOptions = {},
   buildRunOptions = {},
   onPendingRun = null,
-  onMembership = null,
   deps = {},
   now = new Date(),
   maxTotalFileBytes = MAX_TOTAL_FILE_BYTES,
@@ -303,51 +237,13 @@ export async function generateDashboardSnapshotReport({
     throw makeError(401, "unauthorized", "Unauthorized");
   }
 
-  const locationFirst = reportsEnabled(deps);
-  const organizationId = cleanStr(body.organization_id || body.organizationId, 200);
-  if (!locationFirst && !organizationId) {
-    throw makeError(400, "bad_request", "organization_id is required");
-  }
-
   const locationId = cleanStr(body.location_id || body.locationId, 200);
-  const clientId = cleanStr(body.client_id || body.clientId, 200);
-  if (!locationFirst && locationId && !clientId) {
-    throw makeError(400, "bad_request", "client_id is required when location_id is provided");
-  }
-
-  let locationDoc = null;
-  let membership = null;
-
-  if (locationFirst) {
-    locationDoc = await ownedReportLocation(userId, locationId, deps, true);
-  } else if (locationId) {
-    const ownedLocation = deps.requireOwnedLocation || requireOwnedLocation;
-    locationDoc = await ownedLocation(userId, locationId, { provider: "google" });
-    const requireLocationAccess = deps.requireOrganizationLocationAccess || requireOrganizationLocationAccess;
-    membership = await requireLocationAccess({
-      organizationId: locationDoc.organization_id,
-      clientId: locationDoc.client_id,
-      locationId: locationDoc.id,
-      userId,
-      allowedRoles: DASHBOARD_REPORT_GENERATION_ROLES,
-    }, deps.organizationAccessOptions || {});
-  } else {
-    const requireReportRole = deps.requireOrganizationRole || requireOrganizationRole;
-    membership = await requireReportRole({
-      organizationId,
-      userId,
-      allowedRoles: DASHBOARD_REPORT_ORGANIZATION_ROLES,
-    }, deps.organizationAccessOptions || {});
-  }
-
-  if (onMembership) await onMembership(membership);
-
-  const reportInput = locationFirst ? {
+  const locationDoc = await ownedReportLocation(userId, locationId, deps, true);
+  const reportInput = {
     ...body, user_id: userId, requested_by_user_id: userId, report_type: "dashboard_snapshot",
-    organization_id: locationDoc.organization_id || null, client_id: locationDoc.client_id || null,
-    organizationId: null, clientId: null,
+    organization_id: null, client_id: null, organizationId: null, clientId: null,
     location_id: locationDoc.id,
-  } : buildReportInput({ body, user, locationDoc });
+  };
   let run = null;
   let outputs = [];
 
@@ -356,11 +252,9 @@ export async function generateDashboardSnapshotReport({
       now,
       ...buildRunOptions,
     });
-    if (locationFirst) {
-      reportRun.user_id = userId;
-      const definition = await (deps.ensureLocationReportDefinition || ensureLocationReportDefinition)(reportRun, storeOptions);
-      reportRun.report_id = definition.id;
-    }
+    reportRun.user_id = userId;
+    const definition = await (deps.ensureLocationReportDefinition || ensureLocationReportDefinition)(reportRun, storeOptions);
+    reportRun.report_id = definition.id;
 
     run = await (deps.savePendingReportRun || savePendingReportRun)(reportRun, storeOptions);
     if (onPendingRun) await onPendingRun(run);
@@ -443,31 +337,6 @@ function listFilterFromQuery(query = {}) {
   };
 }
 
-function assertManagerOrViewerListScope(filter, membership) {
-  const role = String(membership?.role || "").toLowerCase();
-  if (REPORT_RUN_LIST_BROAD_ROLES.includes(role)) return;
-
-  const hasScope = Boolean(filter.client_id || filter.location_id);
-  if (!hasScope) {
-    throw makeError(
-      403,
-      "organization_scope_required",
-      "client_id or location_id is required for the requested role",
-    );
-  }
-
-  if (!isMembershipAssignedToLocation(membership, {
-    clientId: filter.client_id || "",
-    locationId: filter.location_id || "",
-  })) {
-    throw makeError(
-      403,
-      "organization_scope_required",
-      "required organization assignment is missing",
-    );
-  }
-}
-
 export async function listReportRunsForUser({
   body = null,
   query = {},
@@ -487,69 +356,12 @@ export async function listReportRunsForUser({
     throw mapValidationError(error);
   }
 
-  if (reportsEnabled(deps) && filter.location_id) {
-    const location = await ownedReportLocation(userId, filter.location_id, deps);
+  const location = await ownedReportLocation(userId, filter.location_id, deps);
+  try {
     const result = await (deps.listReportRuns || listReportRuns)({
       ...filter, organization_id: null, client_id: null, user_id: userId, location_id: location.id,
     }, storeOptions);
     return { report_runs: result.runs, pagination: result.pagination, membership_role: null };
-  }
-
-  if (!filter.organization_id) {
-    throw makeError(400, "bad_request", "organization_id is required");
-  }
-
-  if (reportsEnabled(deps)) {
-    const locations = deps.userLocationOptions?.locationsCollection || await col("locations");
-    const candidates = await locations.find({
-      user_id: userId, organization_id: filter.organization_id, provider: "google",
-      ...(filter.client_id ? { client_id: filter.client_id } : {}),
-    }, { projection: { id: 1 } }).toArray();
-    const ownedIds = [];
-    for (const id of new Set(candidates.map((candidate) => candidate.id).filter(Boolean))) {
-      try {
-        const location = await ownedReportLocation(userId, id, deps);
-        if (location.organization_id === filter.organization_id &&
-          (!filter.client_id || location.client_id === filter.client_id)) ownedIds.push(location.id);
-      } catch (error) {
-        if (![404, 409].includes(error.status)) throw error;
-      }
-    }
-    let includeLegacy = false;
-    try {
-      const membership = await (deps.requireOrganizationMembership || requireOrganizationMembership)({
-        organizationId: filter.organization_id, userId,
-      }, deps.organizationAccessOptions || {});
-      includeLegacy = REPORT_RUN_LIST_BROAD_ROLES.includes(String(membership?.role || "").toLowerCase());
-    } catch (error) {
-      if (![403, 404].includes(error.status)) throw error;
-    }
-    const result = await (deps.listReportRuns || listReportRuns)({
-      ...filter, ownerHistory: { userId, ownedIds, includeLegacy },
-    }, storeOptions);
-    return { report_runs: result.runs, pagination: result.pagination, membership_role: null };
-  }
-
-  const requireMembership = deps.requireOrganizationMembership || requireOrganizationMembership;
-  const membership = await requireMembership({
-    organizationId: filter.organization_id,
-    userId,
-  }, deps.organizationAccessOptions || {});
-
-  const role = String(membership?.role || "").toLowerCase();
-  if (!REPORT_RUN_LIST_ROLES.includes(role)) {
-    throw makeError(403, "organization_role_required", "required organization role is missing");
-  }
-
-  assertManagerOrViewerListScope(filter, membership);
-
-  try {
-    const result = await (deps.listReportRuns || listReportRuns)(filter, storeOptions);
-    return {
-      report_runs: result.runs,
-      pagination: result.pagination,
-      membership_role: role,
-    };
   } catch (error) {
     throw mapValidationError(error);
   }
@@ -632,18 +444,13 @@ router.get("/runs", authenticate, reportListRateLimit, async (req, res) => {
 });
 
 router.post("/dashboard-snapshot", authenticate, generationRateLimit, async (req, res) => {
-  let membershipRole = null;
-
   try {
     const result = await generateDashboardSnapshotReport({
       body: req.body || {},
       user: req.user || {},
-      onMembership: async (membership) => {
-        membershipRole = membership?.role || null;
-      },
       onPendingRun: async (run) => {
         await auditQueued(req, "report.dashboard_snapshot.generate", auditDetailsFromRun(run, {
-          membership_role: membershipRole,
+
         }));
       },
     });
@@ -651,7 +458,7 @@ router.post("/dashboard-snapshot", authenticate, generationRateLimit, async (req
     await auditSuccess(req, "report.dashboard_snapshot.generate", auditDetailsFromRun(result.report_run, {
       output_count: result.outputs.length,
       file_count: result.files.length,
-      membership_role: membershipRole,
+
     }));
 
     return sendSuccess(res, { data: result, message: "Report generated" });
@@ -659,7 +466,7 @@ router.post("/dashboard-snapshot", authenticate, generationRateLimit, async (req
     await auditFailure(req, "report.dashboard_snapshot.generate", {
       ...auditDetailsFromRun(error.reportRun || req.body, {
         reason: compactReason(error),
-        membership_role: membershipRole,
+
       }),
     });
 
@@ -667,8 +474,6 @@ router.post("/dashboard-snapshot", authenticate, generationRateLimit, async (req
   }
 });
 
-const REPORT_DOWNLOAD_BROAD_ROLES = Object.freeze(["owner", "admin"]);
-const REPORT_DOWNLOAD_SCOPED_ROLES = Object.freeze(["manager", "viewer"]);
 const REPORT_DOWNLOAD_FORMATS = Object.freeze(["pdf", "xlsx"]);
 const SAFE_FILENAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
@@ -689,35 +494,6 @@ function contentTypeFor(output, format) {
   const persisted = cleanStr(output?.content_type, 200);
   if (persisted) return persisted;
   return FILE_INFO[format].content_type;
-}
-
-function assertManagerOrViewerDownloadScope(run, membership) {
-  const role = String(membership?.role || "").toLowerCase();
-  if (REPORT_DOWNLOAD_BROAD_ROLES.includes(role)) return;
-  if (!REPORT_DOWNLOAD_SCOPED_ROLES.includes(role)) {
-    throw makeError(403, "organization_role_required", "required organization role is missing");
-  }
-
-  const clientId = cleanStr(run?.client_id, 200);
-  const locationId = cleanStr(run?.location_id, 200);
-  if (!clientId && !locationId) {
-    throw makeError(
-      403,
-      "organization_scope_required",
-      "organization-level reports are not available for the requested role",
-    );
-  }
-
-  if (!isMembershipAssignedToLocation(membership, {
-    clientId: clientId || "",
-    locationId: locationId || "",
-  })) {
-    throw makeError(
-      403,
-      "organization_scope_required",
-      "required organization assignment is missing",
-    );
-  }
 }
 
 export async function downloadReportOutputForUser({
@@ -749,40 +525,14 @@ export async function downloadReportOutputForUser({
   }
 
   const organizationId = cleanStr(run.organization_id, 200);
-  let role = null;
-  const locationFirst = reportsEnabled(deps);
-  if (locationFirst) {
-    const requester = run.requested_by_user_id;
-    const locationId = cleanStr(run.location_id, 200);
-    const validOwner = run.user_id == null
-      ? requester === userId
-      : run.user_id === userId && (requester == null || requester === userId) && Boolean(locationId);
-    if (!validOwner || (run.location_id != null && run.location_id !== (locationId || null))) {
-      throw makeError(404, "report_run_not_found", "report run not found");
-    }
-    if (locationId) await ownedReportLocation(userId, locationId, deps);
+  const requester = run.requested_by_user_id;
+  const locationId = cleanStr(run.location_id, 200);
+  const validOwner = run.user_id == null ? requester === userId
+    : run.user_id === userId && (requester == null || requester === userId);
+  if (!validOwner || !locationId || run.location_id !== locationId) {
+    throw makeError(404, "report_run_not_found", "report run not found");
   }
-  if (!locationFirst || !run.location_id) {
-    if (!organizationId) {
-      throw makeError(404, "report_run_not_found", "report run not found");
-    }
-
-    const requireMembership = deps.requireOrganizationMembership || requireOrganizationMembership;
-    const membership = await requireMembership({
-      organizationId,
-      userId,
-    }, deps.organizationAccessOptions || {});
-
-    role = String(membership?.role || "").toLowerCase();
-    if (
-      !REPORT_DOWNLOAD_BROAD_ROLES.includes(role)
-      && !REPORT_DOWNLOAD_SCOPED_ROLES.includes(role)
-    ) {
-      throw makeError(403, "organization_role_required", "required organization role is missing");
-    }
-
-    assertManagerOrViewerDownloadScope(run, membership);
-  }
+  await ownedReportLocation(userId, locationId, deps);
 
   const findOutput = deps.findReportRunOutput || findReportRunOutput;
   const output = findOutput(run, cleanFormat);
@@ -846,7 +596,7 @@ export async function downloadReportOutputForUser({
     content_type: contentTypeFor(output, cleanFormat),
     filename: downloadFilenameFor(run, output, cleanFormat),
     size: buffer.length,
-    membership_role: role,
+    membership_role: null,
     organization_id: organizationId,
     storage_provider: storageProvider,
     checksum_algorithm: expectedAlgo || null,

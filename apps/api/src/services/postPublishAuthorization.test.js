@@ -40,34 +40,6 @@ test("publishing loads the post through the exact queued user and rejects forged
   assert.deepEqual(filters, [{ id: "post-1", user_id: "attacker" }]);
 });
 
-test("disabled Posts authorization preserves the historical owned-location worker policy", async () => {
-  let organizationAccessCalls = 0;
-  let ownedLocationCalls = 0;
-  const result = await authorizePostForPublishing({
-    postId: "post-1", userId: "user-1", env: {
-      LOCATION_FIRST_POSTS_AUTH_ENABLED: "false",
-      LOCATION_FIRST_REVIEWS_AUTH_ENABLED: "true",
-    },
-  }, {
-    posts: { findOne: async () => post },
-    requireLegacyOwnedLocation: async (userId, locationId, options) => {
-      ownedLocationCalls += 1;
-      assert.equal(userId, "user-1");
-      assert.equal(locationId, "location-1");
-      assert.equal(options.provider, "google");
-      return location;
-    },
-    requireOrganizationAccess: async () => {
-      organizationAccessCalls += 1;
-      throw new Error("worker must not require organization membership");
-    },
-  });
-  assert.equal(result.post, post);
-  assert.equal(result.location, location);
-  assert.equal(ownedLocationCalls, 1);
-  assert.equal(organizationAccessCalls, 0);
-});
-
 test("enabled Posts authorization never falls back to the legacy worker policy", async () => {
   let legacyCalls = 0;
   await assert.rejects(authorizePostForPublishing({

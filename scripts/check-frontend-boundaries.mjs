@@ -18,11 +18,11 @@ function* files(dir) {
   }
 }
 
-for (const app of ["client", "web"]) {
+for (const app of ["client"]) {
   const root = path.join(apps, app);
   const require = createRequire(path.join(root, "package.json"));
   const { parse } = createRequire(require.resolve("eslint"))("espree");
-  const blocked = [path.join(apps, app === "client" ? "web" : "client"), path.join(apps, "shared")];
+  const blocked = [path.join(apps, "web"), path.join(apps, "shared")];
   for (const file of files(path.join(root, "src"))) {
     const check = (specifier, line) => {
       if (typeof specifier !== "string") return;

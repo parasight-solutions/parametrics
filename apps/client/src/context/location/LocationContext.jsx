@@ -1,20 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
-
-import useApi from "../../hooks/useApi";
+import { useEffect, useState } from "react";
 
 import { LocationContext } from "./useLocation";
-
-import { commonEndpoints } from "../../services/common.service";
 
 import { getActiveLocationId, setActiveLocationId } from "../../session";
 import { useAuth } from "../auth/useAuth";
 import {
   locationFirstRequest,
-  locationFirstUi,
 } from "../../services/locationFirst.service";
 
 export const LocationProvider = ({ children }) => {
-  const { loading, callApi } = useApi({ locationsLoading: true });
   const [locations, setLocations] = useState([]);
   const [disableLocationUpdate, setDisbledLocationUpdate] = useState(false);
 
@@ -29,20 +23,6 @@ export const LocationProvider = ({ children }) => {
     setRevision((current) => current + 1);
   };
 
-  const fetchLocations = useCallback(() => {
-    callApi("locationsLoading", commonEndpoints.getLocations, {
-      onSuccess: ({ data }) => {
-        const formatted = data?.locations?.map((location) => ({
-          value: location?.id,
-          label: location?.title,
-          ...location,
-        }));
-
-        setLocations(formatted);
-      },
-    });
-  }, [callApi]);
-
   const handleLocationChange = (value) => {
     setActiveLocation(value);
     setActiveLocationId(value);
@@ -50,10 +30,6 @@ export const LocationProvider = ({ children }) => {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    if (!locationFirstUi) {
-      fetchLocations();
-      return;
-    }
     const controller = new AbortController();
     locationFirstRequest("/locations?scope=selected", {
       signal: controller.signal,
@@ -86,21 +62,19 @@ export const LocationProvider = ({ children }) => {
           );
       });
     return () => controller.abort();
-  }, [fetchLocations, isAuthenticated, revision]);
+  }, [isAuthenticated, revision]);
 
   return (
     <LocationContext.Provider
       value={{
-        locations: !locationFirstUi || scopeLoaded ? locations : [],
-        locationsLoading: locationFirstUi
-          ? !scopeLoaded && !scopeError
-          : loading?.locationsLoading,
+        locations: scopeLoaded ? locations : [],
+        locationsLoading: !scopeLoaded && !scopeError,
         handleLocationChange,
         activeLocation:
-          isAuthenticated && (!locationFirstUi || scopeLoaded)
+          isAuthenticated && (scopeLoaded)
             ? activeLocation
             : "",
-        scopeLoaded: !locationFirstUi || scopeLoaded,
+        scopeLoaded: scopeLoaded,
         scopeError,
         refreshLocations,
         disableLocationUpdate,

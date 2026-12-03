@@ -118,33 +118,29 @@ export async function fetchAllGoogleLocalPosts(
   return { posts, pages, unusuallyLarge: pages > 50 || posts.length > 5000 };
 }
 
-function ownershipScopeEntries(location, locationFirstScope = false) {
+function ownershipScopeEntries(location) {
   return [
     ["user_id", location.user_id],
-    ...(!locationFirstScope ? [
-      ["organization_id", location.organization_id],
-      ["client_id", location.client_id],
-    ] : []),
     ["location_id", location.id],
   ];
 }
 
-function scopeEntries(location, locationFirstScope = false) {
+function scopeEntries(location) {
   return [
-    ...ownershipScopeEntries(location, locationFirstScope),
+    ...ownershipScopeEntries(location),
     ["integration_id", location.integration_id],
     ["provider_account_name", location.provider_account_name],
     ["provider_location_name", location.provider_location_name],
   ];
 }
 
-function sameScope(doc, location, locationFirstScope = false) {
-  return scopeEntries(location, locationFirstScope)
+function sameScope(doc, location) {
+  return scopeEntries(location)
     .every(([key, expected]) => doc[key] === expected);
 }
 
-function scopedFilter(location, locationFirstScope = false) {
-  return Object.fromEntries(ownershipScopeEntries(location, locationFirstScope));
+function scopedFilter(location) {
+  return Object.fromEntries(ownershipScopeEntries(location));
 }
 
 async function findRelevantPosts(posts, names, ids) {
@@ -281,9 +277,9 @@ export async function recoverGooglePosts(
   };
 }
 
-async function findScopedPosts(posts, location, locationFirstScope = false) {
+async function findScopedPosts(posts, location) {
   if (typeof posts.findScoped === "function") return posts.findScoped(location);
-  return posts.find(scopedFilter(location, locationFirstScope)).toArray();
+  return posts.find(scopedFilter(location)).toArray();
 }
 
 function changedFields(existing, patch) {
@@ -292,7 +288,7 @@ function changedFields(existing, patch) {
 
 export async function syncGooglePosts(
   { location, integration, now = new Date() },
-  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts, locationFirstScope = false },
+  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts },
 ) {
   if (!integration || integration.id !== location.integration_id) throw recoveryError("google_integration_mismatch");
   const token = await ensureAccessToken(integration);
@@ -309,7 +305,7 @@ export async function syncGooglePosts(
   const identities = valid.map((remote) => buildGoogleRecoveryIdentity({ locationId: location.id, providerPostName: remote.name }));
   const [relevant, scoped, initialTombstones] = await Promise.all([
     findRelevantPosts(posts, names, identities.map((item) => item.mongoId)),
-    findScopedPosts(posts, location, locationFirstScope),
+    findScopedPosts(posts, location),
     tombstones ? findPostDeletionTombstones(tombstones, { providerPostNames: names }) : new Map(),
   ]);
   const summary = { fetched: fetched.posts.length, inserted: 0, updated: 0, unchanged: 0, missingOnGoogle: 0, tombstoneSkipped: 0, skipped: fetched.posts.length - valid.length, conflicts: 0 };
@@ -320,7 +316,7 @@ export async function syncGooglePosts(
     if (initialTombstones.has(remote.name)) { summary.tombstoneSkipped += 1; continue; }
     const matches = relevant.filter((doc) => doc.provider_post_name === remote.name);
     const idMatch = relevant.find((doc) => doc._id === identity.mongoId);
-    if (matches.length > 1 || matches.some((doc) => !sameScope(doc, location, locationFirstScope)) || (idMatch && (idMatch.provider_post_name !== remote.name || !sameScope(idMatch, location, locationFirstScope)))) {
+    if (matches.length > 1 || matches.some((doc) => !sameScope(doc, location)) || (idMatch && (idMatch.provider_post_name !== remote.name || !sameScope(idMatch, location)))) {
       summary.conflicts += 1; continue;
     }
     const existing = matches[0] || idMatch;
@@ -342,7 +338,7 @@ export async function syncGooglePosts(
     if (patch.provider_missing_since === null) { delete update.$set.provider_missing_since; update.$unset = { provider_missing_since: "" }; }
     const result = await posts.updateOne({
       _id: existing._id,
-      ...scopedFilter(location, locationFirstScope),
+      ...scopedFilter(location),
       integration_id: location.integration_id,
       provider_account_name: location.provider_account_name,
       provider_location_name: location.provider_location_name,
@@ -356,7 +352,7 @@ export async function syncGooglePosts(
     const result = await posts.updateOne(
       {
         _id: existing._id,
-        ...scopedFilter(location, locationFirstScope),
+        ...scopedFilter(location),
         integration_id: location.integration_id,
         status: "published",
         provider_post_name: existing.provider_post_name,

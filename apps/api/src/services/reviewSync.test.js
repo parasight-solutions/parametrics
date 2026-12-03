@@ -162,16 +162,11 @@ test("failed reconciliation records failure without overwriting last_synced_at",
 
 test("MongoDB write failures remain retryable and preserve the previous successful timestamp", async () => {
   const h = harness({ pages: [{ reviews: [{ name: reviewName("1") }] }] });
-  h.deps.getCollection = async (name) => {
-    if (name === "locations") return { findOne: async () => location };
-    if (name === "review_sync_state") return {
-      updateOne: async (filter, update, options) => h.stateUpdates.push({ filter, update, options }),
-    };
-    return {
-      find: () => ({ limit: () => ({ toArray: async () => [] }) }),
-      bulkWrite: async () => { throw new Error("mongo_down"); },
-    };
-  };
+  const getCollection = h.deps.getCollection;
+  h.deps.getCollection = async (name) => name === "reviews" ? {
+    find: () => ({ limit: () => ({ toArray: async () => [] }) }),
+    bulkWrite: async () => { throw new Error("mongo_down"); },
+  } : getCollection(name);
 
   await assert.rejects(
     runReviewSyncJob({ id: "job-db", data: { userId: "owner-1", locationId: "location-1" } }, h.deps),
@@ -182,22 +177,22 @@ test("MongoDB write failures remain retryable and preserve the previous successf
   assert.equal(Object.hasOwn(failedSet, "last_synced_at"), false);
 });
 
-test("a location unbound after enqueue transitions from running to failed", async () => {
+test("a location unbound after enqueue is rejected before provider work", async () => {
   const h = harness();
   h.deps.getCollection = async (name) => {
     if (name === "locations") return { findOne: async () => ({ ...location, integration_id: null }) };
     if (name === "review_sync_state") return {
       updateOne: async (filter, update, options) => h.stateUpdates.push({ filter, update, options }),
     };
+    if (["integrations", "google_user_preferences"].includes(name)) return {};
     throw new Error("reviews collection must not be read");
   };
 
   await assert.rejects(
     runReviewSyncJob({ id: "job-unbound", data: { userId: "owner-1", locationId: "location-1" } }, h.deps),
-    /location_not_bound/,
+    /location provider binding is incomplete/,
   );
-  assert.deepEqual(h.stateUpdates.map((entry) => entry.update.$set.status), ["running", "failed"]);
-  assert.equal(Object.hasOwn(h.stateUpdates[1].update.$set, "last_synced_at"), false);
+  assert.equal(h.stateUpdates.length, 0);
 });
 
 test("reconciliation falls back from rejected orderBy without skipping older reviews", async () => {
@@ -261,7 +256,7 @@ test("a complete snapshot marks absent reviews missing without deleting history"
 
   const absence = h.updateManyCalls.at(-1);
   assert.deepEqual(absence[0], {
-    user_id: "owner-1", organization_id: "org-1", client_id: "client-1",
+    user_id: "owner-1",
     location_id: "location-1", provider: "google",
     $or: [
       { provider_review_id: { $type: "string", $nin: ["present"] } },

@@ -8,13 +8,6 @@ test("profile edits accept business fields and reject invalid schedule timezone"
   assert.throws(() => parseLocationAiProfilePatch({ timezone: "invalid" }), { status: 400 });
 });
 
-test("disabled profile requests do not read ownership or profiles", async () => {
-  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
-  await locationAiProfileHandler({}, res, { env: {}, getCollection: () => assert.fail("unexpected collection") });
-  assert.equal(res.code, 409);
-  assert.equal(res.body.errors[0].code, "location_ai_profiles_disabled");
-});
-
 test("profile writes use authorized location scope and keep other settings intact", async () => {
   const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
   const profile = { name: "Business" };

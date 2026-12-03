@@ -16,12 +16,10 @@ import Integrations from "./pages/private/Integrations";
 import Posts from "./pages/private/Posts";
 import Reviews from "./pages/private/Reviews";
 import Reports from "./pages/private/Reports";
-import OrganizationMembers from "./pages/private/OrganizationMembers";
 import RecurranceLab from "./pages/private/RecurranceLab";
 import PostFormPage from "./pages/private/PostFormPage";
 
 import { useAuth } from "./context/auth/useAuth";
-import { locationFirstUi } from "./services/locationFirst.service";
 import { LocationProvider } from "./context/location/LocationContext";
 
 const GuestWrapper = () => {
@@ -71,16 +69,6 @@ const App = () => {
             </Route>
             <Route path="reviews" element={<Reviews />} />
             <Route path="reports" element={<Reports />} />
-            <Route
-              path="organization-members"
-              element={
-                locationFirstUi ? (
-                  <Navigate to="/integrations" replace />
-                ) : (
-                  <OrganizationMembers />
-                )
-              }
-            />
             <Route path="recurrence" element={<RecurranceLab />} />
           </Route>
         </Route>

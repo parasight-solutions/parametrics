@@ -1,6 +1,5 @@
 import { col } from "../lib/mongo.js";
-import { requireOwnedOrganizationLocationAccess } from "./organizationAccess.js";
-import { buildLocationScopeFilter, buildUserLocationScopeFilter, requireUserLocationAccess } from "./ownership.js";
+import { buildUserLocationScopeFilter, requireUserLocationAccess } from "./ownership.js";
 
 export const LOCATION_AI_PROFILE_SCHEMA_VERSION = 1;
 
@@ -25,9 +24,6 @@ function copyStrings(value) {
     : [];
 }
 
-export function locationFirstAiRecurrenceEnabled(env = process.env) {
-  return String(env.LOCATION_FIRST_AI_RECURRENCE_ENABLED || "false").trim().toLowerCase() === "true";
-}
 
 export function buildLocationAiProfileFromOrganization({ userId, locationId, organization, now = new Date() }) {
   const uid = clean(userId, 200);
@@ -86,17 +82,6 @@ export async function requireLocationAiProfile(userId, locationId, options = {})
 }
 
 export async function requireAiRecurrenceLocationAccess(params = {}, dependencies = {}) {
-  const env = params.env || dependencies.env || process.env;
-  if (!locationFirstAiRecurrenceEnabled(env)) {
-    const requireLegacyAccess = dependencies.requireLegacyAccess || requireOwnedOrganizationLocationAccess;
-    const access = await requireLegacyAccess({
-      userId: params.userId,
-      locationId: params.locationId,
-      provider: params.provider || "google",
-      allowedRoles: params.allowedRoles || [],
-    }, dependencies.legacyOptions || {});
-    return { ...access, authorizationMode: "organization" };
-  }
   const requireUserAccess = dependencies.requireUserAccess || requireUserLocationAccess;
   const location = await requireUserAccess(params.userId, params.locationId, {
     ...(dependencies.userAccessOptions || {}),
@@ -107,8 +92,6 @@ export async function requireAiRecurrenceLocationAccess(params = {}, dependencie
   return { location, membership: null, authorizationMode: "user_location" };
 }
 
-export function buildAiRecurrenceScope(location, extra = {}, env = process.env) {
-  return locationFirstAiRecurrenceEnabled(env)
-    ? buildUserLocationScopeFilter(location, extra)
-    : buildLocationScopeFilter(location, extra);
+export function buildAiRecurrenceScope(location, extra = {}) {
+  return buildUserLocationScopeFilter(location, extra);
 }

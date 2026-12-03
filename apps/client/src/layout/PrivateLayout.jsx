@@ -2,7 +2,6 @@ import { useState } from "react";
 
 import { Outlet, useLocation } from "react-router-dom";
 import { useLocation as useLocationScope } from "../context/location/useLocation";
-import { locationFirstUi } from "../services/locationFirst.service";
 
 import Header from "../components/Header";
 import SideBar from "../components/SideBar";
@@ -32,9 +31,9 @@ const PrivateLayout = () => {
         <Header onClick={() => setIsSidebarOpen(true)} />
 
         <div className="flex-1 w-full p-5 md:px-12 md:py-8 overflow-y-auto">
-          {locationFirstUi && !scopeLoaded && !isIntegrations
+          {!scopeLoaded && !isIntegrations
             ? <p role="status">{scopeError || "Loading selected account locations…"}</p>
-            : <Outlet key={locationFirstUi && !isIntegrations ? activeLocation : undefined} />}
+            : <Outlet key={!isIntegrations ? activeLocation : undefined} />}
         </div>
       </div>
     </div>

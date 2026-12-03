@@ -7,7 +7,6 @@ import { buildReviewSyncDocument } from "./reviewSyncDocument.js";
 import { canonicalReviewFilter, validateGoogleReviewIdentity } from "./googleReviewIdentity.js";
 import {
   buildDomainLocationScope,
-  locationFirstDomainAuthorizationEnabled,
   requireDomainLocationAccess,
 } from "./locationFirstDomainAuthorization.js";
 
@@ -118,21 +117,15 @@ export async function runReviewSyncJob(job, {
   if (!locationId) throw new Error("missing_locationId");
 
   const locations = await getCollection("locations");
-  const locationFirstScope = locationFirstDomainAuthorizationEnabled("reviews", env);
   const access = await requireDomainLocationAccess({
     domain: "reviews", userId, locationId, provider: "google",
   }, {
     env,
-    requireLegacyAccess: async () => {
-      const location = await locations.findOne({ id: locationId, user_id: userId, provider: "google" });
-      if (!location) throw new Error("location_not_found");
-      return { location, membership: null };
-    },
-    userAccessOptions: locationFirstScope ? {
+    userAccessOptions: {
       locationsCollection: locations,
       integrationsCollection: await getCollection("integrations"),
       preferencesCollection: await getCollection("google_user_preferences"),
-    } : {},
+    },
   });
   const location = access.location;
   const reviewScope = (extra = {}) => buildDomainLocationScope("reviews", location, extra, env);

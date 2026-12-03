@@ -11,8 +11,6 @@ import debugGoogle from "./routes/debug.google.js";
 import googleExtras from "./routes/integrations.google.extras.js";
 import googleIntegration from "./routes/integrations.google.js";
 import locationsRoutes from "./routes/locations.js";
-import locationOrgRouter from "./routes/locationOrg.js";
-import orgsRouter from "./routes/orgs.js";
 import postsRoutes from "./routes/posts.js";
 import recurrenceRouter from "./routes/recurrence.js";
 import reportsRouter from "./routes/reports.js";
@@ -77,8 +75,6 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
   app.use("/api/v1", debugRoutes);
   app.use("/api/v1/debug", debugGoogle);
   app.use("/api/v1/recurrence", recurrenceRouter);
-  app.use("/api/v1/orgs", orgsRouter);
-  app.use("/api/v1/location-org", locationOrgRouter);
 
   configureApiRoutes?.(app);
   wrapAsyncLayers(app._router?.stack);

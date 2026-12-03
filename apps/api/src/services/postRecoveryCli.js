@@ -1,5 +1,4 @@
 import {
-  locationFirstDomainAuthorizationEnabled,
   requireDomainLocationAccess,
 } from "./locationFirstDomainAuthorization.js";
 
@@ -21,24 +20,14 @@ export function parsePostRecoveryArgs(argv = []) {
   return { locationId, apply: applyFlags.length === 1 };
 }
 
-function validateLocation(location, { locationFirst = false } = {}) {
+function validateLocation(location) {
   const fields = [
     "id", "user_id", "integration_id", "provider_account_name", "provider_location_name",
-    ...(!locationFirst ? ["organization_id", "client_id"] : []),
   ];
   if (!location || location.provider !== "google" || fields.some((field) => !String(location[field] || "").trim()) ||
       !/^accounts\/[^/]+$/.test(location.provider_account_name) || !/^locations\/[^/]+$/.test(location.provider_location_name)) {
     throw cliError("recovery_location_scope_incomplete", "The selected location has incomplete Google or tenancy scope.");
   }
-}
-
-function membershipCanOperate(membership, location) {
-  if (!membership || membership.status !== "active") return false;
-  if (["owner", "admin"].includes(membership.role)) return true;
-  return membership.role === "manager" && (
-    membership.assigned_location_ids?.includes(location.id) ||
-    membership.assigned_client_ids?.includes(location.client_id)
-  );
 }
 
 async function resolveRecoveryLocation(locations, locationId) {
@@ -55,15 +44,13 @@ async function resolveRecoveryLocation(locations, locationId) {
 export async function runPostRecoveryCli(
   { locationId, apply = false },
   {
-    locations, organizationMembers, integrations, preferences, getIntegrationById,
+    locations, integrations, preferences, getIntegrationById,
     recoverGooglePosts, recoveryDependencies = {}, env = process.env,
   },
 ) {
   const location = await resolveRecoveryLocation(locations, locationId);
   if (!location) throw cliError("recovery_location_not_found", "The selected Google location was not found.");
-  const locationFirst = locationFirstDomainAuthorizationEnabled("posts", env);
-  validateLocation(location, { locationFirst });
-  if (locationFirst) {
+  validateLocation(location);
     await requireDomainLocationAccess({
       domain: "posts", userId: location.user_id, locationId: location.id, provider: "google",
     }, {
@@ -74,16 +61,6 @@ export async function runPostRecoveryCli(
         preferencesCollection: preferences,
       },
     });
-  } else {
-    const membership = await organizationMembers.findOne({
-      organization_id: location.organization_id,
-      user_id: location.user_id,
-      status: "active",
-    });
-    if (!membershipCanOperate(membership, location)) {
-      throw cliError("organization_membership_required", "The location owner lacks active operation access.");
-    }
-  }
   const integration = await getIntegrationById(location.user_id, location.integration_id);
   if (!integration || integration.id !== location.integration_id || integration.active === false || integration.needs_reauth === true) {
     throw cliError("google_integration_unavailable", "The location's Google integration is unavailable.");

@@ -17,37 +17,6 @@ const location = {
   provider_account_name: "accounts/123", provider_location_name: "locations/456",
 };
 
-test("runPostRecoveryCli validates stored scope and membership before recovery", async () => {
-  let called = 0;
-  const result = await runPostRecoveryCli({ locationId: location.id, apply: false }, {
-    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "false" },
-    locations: { findOne: async () => location },
-    organizationMembers: { findOne: async () => ({ status: "active", role: "owner", user_id: location.user_id, organization_id: location.organization_id }) },
-    getIntegrationById: async () => ({ id: location.integration_id }),
-    recoverGooglePosts: async ({ apply }) => { called += 1; return { mode: apply ? "apply" : "dry-run" }; },
-  });
-  assert.equal(called, 1);
-  assert.equal(result.mode, "dry-run");
-});
-
-test("runPostRecoveryCli rejects incomplete, unauthorized, and missing integration scope", async () => {
-  const base = {
-    env: { LOCATION_FIRST_POSTS_AUTH_ENABLED: "false" },
-    locations: { findOne: async () => location },
-    organizationMembers: { findOne: async () => null },
-    getIntegrationById: async () => null,
-    recoverGooglePosts: async () => assert.fail("must not recover"),
-  };
-  await assert.rejects(runPostRecoveryCli({ locationId: "loc-1" }, base), (e) => e.code === "organization_membership_required");
-  await assert.rejects(runPostRecoveryCli({ locationId: "missing" }, { ...base, locations: { findOne: async () => null } }), (e) => e.code === "recovery_location_not_found");
-  const incomplete = { ...location, client_id: "" };
-  await assert.rejects(runPostRecoveryCli({ locationId: "loc-1" }, { ...base, locations: { findOne: async () => incomplete } }), (e) => e.code === "recovery_location_scope_incomplete");
-  await assert.rejects(runPostRecoveryCli({ locationId: "loc-1" }, {
-    ...base,
-    organizationMembers: { findOne: async () => ({ status: "active", role: "owner" }) },
-  }), (e) => e.code === "google_integration_unavailable");
-});
-
 test("location-first recovery uses canonical user/location binding without organization membership", async () => {
   let recovered = 0;
   const locationFirstLocation = { ...location, organization_id: null, client_id: null };

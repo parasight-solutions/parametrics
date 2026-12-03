@@ -84,7 +84,7 @@ test("specific location remains canonically scoped and exposes only its successf
     } : { find: () => cursor([]) },
   });
   assert.deepEqual(postFilter, {
-    user_id: "user-1", organization_id: "org-1", client_id: "client-1", location_id: "loc-1",
+    user_id: "user-1", location_id: "loc-1",
   });
   assert.equal(res.body.data.lastSyncedAt, "2026-11-30T06:00:00.000Z");
 });
@@ -116,31 +116,6 @@ test("a never-synced selected location returns a null timestamp", async () => {
     } : { find: () => cursor([]) },
   });
   assert.equal(res.body.data.lastSyncedAt, null);
-});
-
-test("all-mode authorization excludes unassigned and inactive memberships", async () => {
-  const collections = {
-    locations: {
-      find: () => cursor([
-        { id: "loc-owner", organization_id: "org-owner", client_id: "client-1" },
-        { id: "loc-assigned", organization_id: "org-manager", client_id: "client-2" },
-        { id: "loc-hidden", organization_id: "org-manager", client_id: "client-3" },
-        { id: "loc-inactive", organization_id: "org-inactive", client_id: "client-4" },
-      ]),
-    },
-    organization_members: {
-      find: () => cursor([
-        { organization_id: "org-owner", user_id: "user-1", role: "owner", status: "active" },
-        { organization_id: "org-manager", user_id: "user-1", role: "manager", status: "active", assigned_location_ids: ["loc-assigned"] },
-      ]),
-    },
-  };
-
-  const locations = await listAuthorizedPostLocations({ userId: "user-1" }, {
-    getCollection: async (name) => collections[name],
-  });
-
-  assert.deepEqual(locations.map((location) => location.id), ["loc-owner", "loc-assigned"]);
 });
 
 test("location-first all-mode uses owned locations and does not consult organization membership", async () => {

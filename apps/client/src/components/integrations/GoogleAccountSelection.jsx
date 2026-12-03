@@ -158,7 +158,6 @@ export default function GoogleAccountSelection({
               <li key={location.name}>{location.title || location.name}</li>
             ))}
           </ul>
-          {state.locationFirstDiscovery ? (
             <CustomButton
               type="button"
               name="Import locations from selected account"
@@ -184,12 +183,6 @@ export default function GoogleAccountSelection({
                 })
               }
             />
-          ) : (
-            <p>
-              Selected-account import becomes available when the backend
-              location-first discovery flag is enabled.
-            </p>
-          )}
         </div>
       )}
       {busy && <p role="status">Working…</p>}

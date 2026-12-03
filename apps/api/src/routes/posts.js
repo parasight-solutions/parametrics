@@ -23,10 +23,6 @@ import {
 import {
   toApiError,
 } from "../services/ownership.js";
-import {
-  isMembershipAssignedToLocation,
-  isOrganizationRoleAllowed,
-} from "../services/organizationAccess.js";
 import { auditQueued, auditSuccess } from "../services/auditLog.js";
 import {
   buildPostListFilter,
@@ -57,7 +53,6 @@ import {
   assertDomainResourceScope,
   buildDomainLocationScope,
   domainAuthorizationAuditMetadata,
-  locationFirstDomainAuthorizationEnabled,
   requireDomainLocationAccess,
 } from "../services/locationFirstDomainAuthorization.js";
 
@@ -293,7 +288,7 @@ export async function listAuthorizedPostLocations(
     { user_id: userId, provider: "google" },
     { projection: { _id: 0 } },
   ).toArray();
-  if (locationFirstDomainAuthorizationEnabled("posts", env)) {
+  {
     const integrationsCollection = await getCollection("integrations");
     const preferencesCollection = await getCollection("google_user_preferences");
     const allowed = [];
@@ -313,29 +308,7 @@ export async function listAuthorizedPostLocations(
     }
     return allowed;
   }
-  const organizationIds = Array.from(new Set(
-    locations.map((location) => location.organization_id).filter(Boolean),
-  ));
-  if (!organizationIds.length) return [];
 
-  const membersCollection = await getCollection("organization_members");
-  const memberships = await membersCollection.find({
-    user_id: userId,
-    status: "active",
-    organization_id: { $in: organizationIds },
-  }).toArray();
-  const membershipsByOrganization = new Map(
-    memberships.map((membership) => [membership.organization_id, membership]),
-  );
-
-  return locations.filter((location) => {
-    const membership = membershipsByOrganization.get(location.organization_id);
-    return isOrganizationRoleAllowed(membership?.role, LOCATION_READ_ROLES)
-      && isMembershipAssignedToLocation(membership, {
-        clientId: location.client_id,
-        locationId: location.id,
-      });
-  });
 }
 
 function toIsoTimestamp(value) {
@@ -533,7 +506,6 @@ router.post("/sync", authenticate, syncRateLimit, async (req, res) => {
           listAccounts,
           listLocations,
           listLocalPosts,
-          locationFirstScope: locationFirstDomainAuthorizationEnabled("posts"),
         },
       },
     );

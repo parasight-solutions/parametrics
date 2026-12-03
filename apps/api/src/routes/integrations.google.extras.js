@@ -1,29 +1,22 @@
 // apps/api/src/routes/integrations.google.extras.js
 import express from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { mutationRateLimit, syncRateLimit } from '../middleware/rateLimit.js';
-import { getActiveGoogleIntegration, getGoogleIntegrationById, ensureAccessToken } from '../integrations/google.store.js';
+import { getGoogleIntegrationById, ensureAccessToken } from '../integrations/google.store.js';
 import {
   fetchMultiDailyMetricsTimeSeries,
-  listReviews,
-  updateReviewReply,
-  listLocationMedia,
 } from '../integrations/google.js';
-import { auditFailure, auditSuccess } from '../services/auditLog.js';
-import { requireOwnedOrganizationLocationAccess } from '../services/organizationAccess.js';
+import { requireUserLocationAccess } from '../services/ownership.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
 const router = express.Router();
-const LOCATION_READ_ROLES = Object.freeze(['owner', 'admin', 'manager', 'viewer']);
-const LOCATION_OPERATION_ROLES = Object.freeze(['owner', 'admin', 'manager']);
 const LOCAL_ACCESS_CODES = new Set([
   'bad_request',
   'not_found',
-  'location_not_scoped',
-  'organization_membership_required',
-  'organization_role_required',
-  'organization_scope_required',
   'scope_mismatch',
+  'location_ambiguous',
+  'location_disabled',
+  'invalid_provider_binding',
+  'canonical_google_selection_mismatch',
 ]);
 
 function isGoogleAuthFailure(e) {
@@ -109,29 +102,14 @@ export function readPerformanceDateParams(query = {}) {
   };
 }
 
-async function getOwnedLocationAccess(userId, locationId, allowedRoles) {
-  const result = await requireOwnedOrganizationLocationAccess({
-    userId,
-    locationId,
-    provider: 'google',
-    allowedRoles,
-  });
-
-  if (!result.location?.provider_account_name || !result.location?.provider_location_name) {
-    const e = new Error('location not found');
-    e.status = 404;
-    e.statusCode = 404;
-    e.code = 'not_found';
-    throw e;
-  }
-
-  return result;
+async function getOwnedLocationAccess(userId, locationId) {
+  return { location: await requireUserLocationAccess(userId, locationId, {
+    provider: 'google', requireProviderBinding: true, requireCanonicalSelection: true,
+  }) };
 }
 
 async function getAccessTokenForLocation(userId, loc) {
-  const integ = loc?.integration_id
-    ? await getGoogleIntegrationById(userId, loc.integration_id)
-    : await getActiveGoogleIntegration(userId);
+  const integ = await getGoogleIntegrationById(userId, loc.integration_id);
 
   if (!integ) {
     const e = new Error('no_integration');
@@ -239,7 +217,7 @@ router.get('/performance-series', authenticate, async (req, res) => {
       return sendError(res, { statusCode: 400, message: 'locationId required', errors: [{ code: 'bad_request', message: 'locationId required' }] });
     }
 
-    const { location: loc } = await getOwnedLocationAccess(userId, locationId, LOCATION_READ_ROLES);
+    const { location: loc } = await getOwnedLocationAccess(userId, locationId);
 
     const accessToken = await getAccessTokenForLocation(userId, loc);
 
@@ -373,141 +351,5 @@ router.get('/performance-series', authenticate, async (req, res) => {
   }
 });
 
-router.get('/reviews', authenticate, syncRateLimit, async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    const locationId = req.query.locationId || req.query.location_id;
-
-    if (!locationId) {
-      return sendError(res, { statusCode: 400, message: 'locationId required', errors: [{ code: 'bad_request', message: 'locationId required' }] });
-    }
-
-    const { location: loc } = await getOwnedLocationAccess(userId, locationId, LOCATION_READ_ROLES);
-
-    const accessToken = await getAccessTokenForLocation(userId, loc);
-
-    const data = await listReviews(
-      loc.provider_account_name,
-      loc.provider_location_name,
-      accessToken,
-      { pageSize: 50, orderBy: 'updateTime desc' }
-    );
-
-    return sendSuccess(res, { data: {
-      reviews: data.reviews || [],
-      nextPageToken: data.nextPageToken || null,
-    }, message: 'Reviews loaded' });
-  } catch (e) {
-    if (sendAccessFailure(res, e)) return;
-
-    if (e?.code === 'reauth_required') {
-      return sendError(res, { statusCode: 409, message: 'Google connection expired/revoked. Please reconnect Google.', errors: [{
-          code: 'reauth_required',
-          message: 'Google connection expired/revoked. Please reconnect Google.',
-          details: { provider: 'google', reason: 'access_revoked' },
-        }] });
-    }
-
-    if (e?.message === 'google_http_error') {
-      return sendGoogleFailure(res, e, 'reviews_failed');
-    }
-
-    console.error('[google/reviews] error', e);
-    return sendError(res, { statusCode: 500, message: 'Unable to load reviews', errors: [{ code: 'server_error', message: 'Unable to load reviews' }] });
-  }
-});
-
-router.put('/reviews/reply', authenticate, mutationRateLimit, async (req, res) => {
-  let auditTarget = {};
-  try {
-    const userId = req.user.user_id;
-    const { locationId, reviewName, comment } = req.body || {};
-
-    if (!locationId || !reviewName || !comment) {
-      return sendError(res, { statusCode: 400, message: 'locationId + reviewName + comment required', errors: [{
-          code: 'bad_request',
-          message: 'locationId + reviewName + comment required',
-        }] });
-    }
-
-    const { location: loc, membership } = await getOwnedLocationAccess(userId, locationId, LOCATION_OPERATION_ROLES);
-    auditTarget = {
-      target_type: 'review',
-      target_id: reviewName,
-      organization_id: loc.organization_id || null,
-      client_id: loc.client_id || null,
-      location_id: loc.id,
-      provider: 'google',
-      metadata: { membership_role: membership.role },
-    };
-
-    const accessToken = await getAccessTokenForLocation(userId, loc);
-    await auditSuccess(req, 'review.reply.attempt', auditTarget);
-    const out = await updateReviewReply(reviewName, comment, accessToken);
-    await auditSuccess(req, 'review.reply', auditTarget);
-    return sendSuccess(res, { data: { reply: out }, message: 'Review reply updated' });
-  } catch (e) {
-    await auditFailure(req, 'review.reply', {
-      ...auditTarget,
-      metadata: { ...(auditTarget.metadata || {}), reason: e?.message || e?.code || 'server_error' },
-    });
-    if (sendAccessFailure(res, e)) return;
-
-    if (e?.code === 'reauth_required') {
-      return sendError(res, { statusCode: 409, message: 'Google connection expired/revoked. Please reconnect Google.', errors: [{
-          code: 'reauth_required',
-          message: 'Google connection expired/revoked. Please reconnect Google.',
-          details: { provider: 'google', reason: 'access_revoked' },
-        }] });
-    }
-
-    if (e?.message === 'google_http_error') {
-      return sendGoogleFailure(res, e, 'review_reply_failed');
-    }
-
-    console.error('[google/reviews/reply] error', e);
-    return sendError(res, { statusCode: 500, message: 'Unable to update review reply', errors: [{ code: 'server_error', message: 'Unable to update review reply' }] });
-  }
-});
-
-router.get('/media', authenticate, syncRateLimit, async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    const locationId = req.query.locationId || req.query.location_id;
-
-    if (!locationId) {
-      return sendError(res, { statusCode: 400, message: 'locationId required', errors: [{ code: 'bad_request', message: 'locationId required' }] });
-    }
-
-    const { location: loc } = await getOwnedLocationAccess(userId, locationId, LOCATION_READ_ROLES);
-
-    const accessToken = await getAccessTokenForLocation(userId, loc);
-    const data = await listLocationMedia(
-      loc.provider_account_name,
-      loc.provider_location_name,
-      accessToken,
-      { pageSize: 10 }
-    );
-
-    return sendSuccess(res, { data: { mediaItems: data.mediaItems || [] }, message: 'Media loaded' });
-  } catch (e) {
-    if (sendAccessFailure(res, e)) return;
-
-    if (e?.code === 'reauth_required') {
-      return sendError(res, { statusCode: 409, message: 'Google connection expired/revoked. Please reconnect Google.', errors: [{
-          code: 'reauth_required',
-          message: 'Google connection expired/revoked. Please reconnect Google.',
-          details: { provider: 'google', reason: 'access_revoked' },
-        }] });
-    }
-
-    if (e?.message === 'google_http_error') {
-      return sendGoogleFailure(res, e, 'media_failed');
-    }
-
-    console.error('[google/media] error', e);
-    return sendError(res, { statusCode: 500, message: 'Unable to load media', errors: [{ code: 'server_error', message: 'Unable to load media' }] });
-  }
-});
 
 export default router;

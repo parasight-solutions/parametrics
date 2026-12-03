@@ -8,6 +8,6 @@ export const config = {
   redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
   encKeyB64: process.env.ENCRYPTION_KEY_BASE64 || '',
   defaultTz: process.env.DEFAULT_TZ || 'UTC',
-  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:5000')
+  corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5000')
     .split(',').map(s => s.trim())
 }

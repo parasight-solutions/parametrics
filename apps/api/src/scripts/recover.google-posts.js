@@ -9,7 +9,6 @@ async function main() {
   const options = parsePostRecoveryArgs(process.argv.slice(2));
   const result = await runPostRecoveryCli(options, {
     locations: await col("locations"),
-    organizationMembers: await col("organization_members"),
     integrations: await col("integrations"),
     preferences: await col("google_user_preferences"),
     getIntegrationById: getGoogleIntegrationById,

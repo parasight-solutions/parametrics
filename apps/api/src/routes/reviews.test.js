@@ -26,8 +26,6 @@ test("reviews endpoint authorizes before running a tenant-scoped facet", async (
   const loc = {
     id: "location-1",
     user_id: "owner-1",
-    organization_id: "org-1",
-    client_id: "client-1",
   };
   const aggregateResult = [{
     reviews: [{ id: "review-1", comment: "Great", starRating: "FIVE" }],
@@ -74,8 +72,6 @@ test("reviews endpoint authorizes before running a tenant-scoped facet", async (
   const pipeline = calls.find((entry) => entry.pipeline).pipeline;
   assert.deepEqual(pipeline[0], { $match: {
     user_id: "owner-1",
-    organization_id: "org-1",
-    client_id: "client-1",
     location_id: "location-1",
     provider: "google",
   } });
@@ -100,8 +96,6 @@ test("reviews endpoint authorizes before running a tenant-scoped facet", async (
       lastSyncedAt: "2026-11-26T10:34:43.073Z",
       sync: { status: "ok", last_synced_at: "2026-11-26T10:34:43.073Z", filter: {
         user_id: "owner-1",
-        organization_id: "org-1",
-        client_id: "client-1",
         location_id: "location-1",
       } },
     },
@@ -244,7 +238,7 @@ test("authorized manager receives an AI suggestion without publishing or updatin
         comment: "Great service", starRating: 5, reviewer: { displayName: "Ada" },
       }),
       updateOne: async () => { updates += 1; },
-    } : { findOne: async () => ({ id: "org-1", name: "Example" }) },
+    } : { findOne: async () => ({ schema_version: 1, name: "Example" }) },
     requireAccess: async ({ allowedRoles }) => {
       assert.deepEqual(allowedRoles, ["owner", "admin", "manager"]);
       return { location: {
@@ -345,7 +339,7 @@ test("OpenAI failures return a safe review_ai_unavailable response", async () =>
     getCollection: async (name) => name === "reviews" ? { findOne: async () => ({
       id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
       location_id: "location-1", provider: "google", comment: "Hello", starRating: 4,
-    }) } : { findOne: async () => ({ id: "org-1", name: "Example" }) },
+    }) } : { findOne: async () => ({ schema_version: 1, name: "Example" }) },
     requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1" }, membership: { role: "manager" } }),
     generateSuggestion: async () => { throw new Error("secret provider body"); },
     auditFailure: async () => {}, logger: { warn: (entry) => logged.push(entry) },

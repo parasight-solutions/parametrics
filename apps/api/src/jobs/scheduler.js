@@ -6,6 +6,7 @@ import { makeQueue } from "../lib/queues.js";
 
 const q = makeQueue("post-publish");
 const JOB_ID = (postId) => `publish_${postId}`;
+const aiReady = { $or: [{ ai_status: "done" }, { ai_status: null }] };
 
 console.log("Scheduler booted (DB poller)");
 
@@ -18,19 +19,16 @@ cron.schedule("* * * * *", async () => {
     .find({
       status: "scheduled",
       scheduled_at: { $lte: now },
-      $or: [
-        { ai_status: "done" },
-        { ai_status: { $exists: false } },
-        { ai_status: null },
-      ],
+      ...aiReady,
     })
     .sort({ scheduled_at: 1 })
     .limit(50)
     .toArray();
 
   for (const p of due) {
+    if (typeof p.id !== "string" || !p.id.trim() || typeof p.user_id !== "string" || !p.user_id.trim()) continue;
     const updated = await posts.updateOne(
-      { id: p.id, status: "scheduled", scheduled_at: { $lte: now }, ai_status: "done" },
+      { _id: p._id, id: p.id, user_id: p.user_id, status: "scheduled", scheduled_at: { $lte: now }, ...aiReady },
       { $set: { status: "queued", updated_at: new Date() } }
     );
     if (!updated.modifiedCount) continue;

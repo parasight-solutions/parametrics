@@ -3,9 +3,7 @@
 import crypto from "crypto";
 import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
-import { resolveCanonicalLocationScope } from "./locationBinding.js";
 import {
-  locationFirstAiRecurrenceEnabled,
   requireAiRecurrenceLocationAccess,
   requireLocationAiProfile,
 } from "./locationAiProfile.js";
@@ -93,8 +91,6 @@ export async function ensurePlannerIndexesOnce() {
   if (_indexesReady) return;
   const posts = await col("posts");
   const rules = await col("recurrence_rules");
-  const mapCol = await col("location_org_map");
-  const orgs = await col("orgs");
 
   await posts.createIndex({ recurrence_key: 1 }, { unique: true, sparse: true });
   await posts.createIndex({ recurrence_rule_id: 1, created_at: -1 });
@@ -103,8 +99,6 @@ export async function ensurePlannerIndexesOnce() {
 
   await rules.createIndex({ user_id: 1, location_id: 1 }, { unique: true });
 
-  await mapCol.createIndex({ user_id: 1, location_id: 1 }, { unique: true });
-  await orgs.createIndex({ user_id: 1, id: 1 }, { unique: true });
 
   _indexesReady = true;
 }
@@ -115,7 +109,6 @@ export async function planForRule(rule, dependencies = {}) {
   const getCollection = dependencies.getCollection || col;
   const posts = await getCollection("posts");
   const rules = await getCollection("recurrence_rules");
-  const env = dependencies.env || process.env;
 
   const tz = rule.timezone || "Asia/Kolkata";
   const nowLocal = (dependencies.now ? DateTime.fromJSDate(dependencies.now) : DateTime.utc()).setZone(tz);
@@ -129,48 +122,11 @@ export async function planForRule(rule, dependencies = {}) {
   const endLocal = nowLocal.startOf("day").plus({ days: PLAN_HORIZON_DAYS });
   const endMs = endLocal.toMillis();
 
-  const locationFirst = locationFirstAiRecurrenceEnabled(env);
-  const loc = locationFirst
-    ? (await (dependencies.requireAccess || requireAiRecurrenceLocationAccess)({
-        userId: rule.user_id,
-        locationId: rule.location_id,
-        provider: "google",
-        env,
-      })).location
-    : await (await getCollection("locations")).findOne(
-        { id: rule.location_id, user_id: rule.user_id, provider: "google" },
-        {
-          projection: {
-            _id: 0,
-            id: 1,
-            title: 1,
-            name: 1,
-            provider_location_name: 1,
-            provider_account_name: 1,
-            integration_id: 1,
-            organization_id: 1,
-            client_id: 1,
-            org_id: 1,
-          },
-        }
-      );
-
-  const map = locationFirst ? null : await (await getCollection("location_org_map")).findOne(
-    { user_id: rule.user_id, location_id: rule.location_id },
-    { projection: { _id: 0, location_id: 1, org_id: 1, organization_id: 1 } }
-  );
-
-  const scope = resolveCanonicalLocationScope(loc, map);
-  if (!locationFirst && !scope.effective.organization_id) {
-    await rules.updateOne(
-      { id: rule.id, user_id: rule.user_id },
-      { $set: { last_error: "org_not_set_for_location", updated_at: new Date() } }
-    );
-    return { planned: 0, error: "org_not_set_for_location" };
-  }
-
+  const { location: loc } = await (dependencies.requireAccess || requireAiRecurrenceLocationAccess)({
+    userId: rule.user_id, locationId: rule.location_id, provider: "google",
+  });
   let aiProfile = null;
-  if (locationFirst) {
+  {
     try {
       aiProfile = await requireLocationAiProfile(rule.user_id, rule.location_id, {
         profilesCollection: await getCollection("location_ai_profiles"),
@@ -273,7 +229,7 @@ export async function planForRule(rule, dependencies = {}) {
       location: loc,
       plannedFor: tUtc.toJSDate(),
       recurrenceKey,
-      legacyOrganizationId: scope.effective.organization_id,
+      legacyOrganizationId: null,
       aiProfile,
     });
 

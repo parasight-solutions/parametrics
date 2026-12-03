@@ -3,16 +3,10 @@ import assert from "node:assert/strict";
 
 import {
   buildLocationAiProfileFromOrganization,
-  locationFirstAiRecurrenceEnabled,
   requireLocationAiProfile,
   requireAiRecurrenceLocationAccess,
   buildAiRecurrenceScope,
 } from "./locationAiProfile.js";
-
-test("Phase 4 remains disabled unless explicitly enabled", () => {
-  assert.equal(locationFirstAiRecurrenceEnabled({}), false);
-  assert.equal(locationFirstAiRecurrenceEnabled({ LOCATION_FIRST_AI_RECURRENCE_ENABLED: "true" }), true);
-});
 
 test("profile snapshot contains only configuration consumed by AI generation", () => {
   const migratedAt = new Date("2026-12-02T10:00:00.000Z");

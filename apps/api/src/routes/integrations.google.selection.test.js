@@ -2,19 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  locationFirstSelectionEnabled,
   normalizeSelectedAccountResourceName,
   resolveSelectedLocationScope,
   selectProviderLocationsForImport,
   upsertSelectedLocationAtomic,
 } from "./integrations.google.js";
 import { toSelectionState } from "../services/googleSelection.js";
-
-test("location-first Google selection behavior is disabled by default", () => {
-  assert.equal(locationFirstSelectionEnabled({}), false);
-  assert.equal(locationFirstSelectionEnabled({ LOCATION_FIRST_GOOGLE_SELECTION_ENABLED: "false" }), false);
-  assert.equal(locationFirstSelectionEnabled({ LOCATION_FIRST_GOOGLE_SELECTION_ENABLED: "true" }), true);
-});
 
 test("selection response includes version and excludes credentials", () => {
   const integration = { id: "int-1", provider_subject: "sub-1", access_token: "secret", refresh_token: "secret" };
@@ -40,7 +33,8 @@ test("selected location scope rejects a forged compatibility account", async () 
 
 test("selected location scope revalidates provider access and returns only persisted scope", async () => {
   const result = await resolveSelectedLocationScope("user-1", null, null, {
-    getSelection: async () => ({ integration_id: "int-1", provider_subject: "sub-1", provider_account_name: "accounts/1" }),
+    getSelection: async () => ({ integration_id: "int-1", provider_subject: "sub-1",
+      provider_account_name: "accounts/1", version: 1, validated_at: new Date() }),
     getIntegration: async () => ({ id: "int-1", user_id: "user-1", provider: "google", provider_subject: "sub-1", active: true }),
     ensureToken: async () => ({ access_token: "token" }),
     fetchAccounts: async () => ({ accounts: [{ name: "accounts/1" }] }),
@@ -49,12 +43,18 @@ test("selected location scope revalidates provider access and returns only persi
   assert.equal(result.integrationId, "int-1");
 });
 
+test("unvalidated selections cannot list or import provider locations", async () => {
+  await assert.rejects(resolveSelectedLocationScope("user-1", null, null, {
+    getSelection: async () => ({ integration_id: "int-1", provider_subject: "sub-1", provider_account_name: "accounts/1" }),
+    getIntegration: async () => assert.fail("must reject before retrieving provider credentials"),
+  }), { code: "google_selection_revalidation_required" });
+});
+
 test("selected-account import requires selected locations or explicit importAll", () => {
   const rows = [{ name: "locations/1" }, { name: "locations/2" }];
   assert.deepEqual(selectProviderLocationsForImport(rows, { locationNames: ["locations/2"] }, true), [{ name: "locations/2" }]);
   assert.deepEqual(selectProviderLocationsForImport(rows, { importAll: true }, true), rows);
   assert.throws(() => selectProviderLocationsForImport(rows, {}, true), (error) => error.code === "google_location_import_scope_required");
-  assert.deepEqual(selectProviderLocationsForImport(rows, {}, false), rows);
 });
 
 test("selected-account location import uses one binding-conditional upsert", async () => {

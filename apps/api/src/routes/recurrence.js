@@ -13,7 +13,6 @@ import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import {
   buildAiRecurrenceScope,
   requireAiRecurrenceLocationAccess,
-  locationFirstAiRecurrenceEnabled,
   LOCATION_AI_PROFILE_SCHEMA_VERSION,
 } from "../services/locationAiProfile.js";
 
@@ -85,10 +84,6 @@ export function parseLocationAiProfilePatch(body = {}) {
 
 export async function locationAiProfileHandler(req, res, deps = {}) {
   try {
-    if (!locationFirstAiRecurrenceEnabled(deps.env)) {
-      return sendError(res, { statusCode: 409, message: "Location AI profiles are not enabled",
-        errors: [{ code: "location_ai_profiles_disabled", message: "Location AI profiles are not enabled" }] });
-    }
     const locationId = req.query.locationId;
     if (typeof locationId !== "string" || !locationId.trim() || locationId.length > 200) return badRequest(res, "locationId required");
     const userId = req.user.user_id;

@@ -114,6 +114,7 @@ const Dashboard = () => {
 
   const [details, setDetails] = useState([]);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [reportMessage, setReportMessage] = useState("");
 
   const getRangeForStartDate = (days) =>
     formatDateToISO(today.subtract(days - 1, "day"));
@@ -255,6 +256,7 @@ const Dashboard = () => {
         </FormField>
 
         <div className="col-span-12 border-b border-gray-300"></div>
+        {reportMessage && <p className="col-span-12 text-sm" role="status">{reportMessage}</p>}
 
         <div className="col-span-12 md:col-span-6 self-center">
           <span className="font-medium">Last updated: </span>
@@ -263,6 +265,16 @@ const Dashboard = () => {
 
         {/* Action Buttons */}
         <div className="col-span-12 md:col-span-6 flex items-center justify-end gap-3">
+          <CustomButton name="Generate report" variant="purple_white"
+            disabled={detailsLoading || !activeLocation || !details?.metrics?.length ||
+              details.range?.start !== params.startDate || details.range?.end !== params.endDate}
+            loading={loading?.generatingReport} onClick={() => {
+              setReportMessage("");
+              callApi("generatingReport", () => reportsEndpoints.generate(dashboardReportPayload(activeLocation, details, params)), {
+                onSuccess: () => setReportMessage("Report generated. Open Reports to download the files."),
+                onError: (error) => setReportMessage(error.message || "Unable to generate report."),
+              });
+            }} />
           <CustomButton
             icon={RefreshCcw}
             name="Refresh"
@@ -389,3 +401,4 @@ const Dashboard = () => {
 };
 
 export default Dashboard;
+import { dashboardReportPayload, reportsEndpoints } from "../../services/reports.service";

@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import crypto from "node:crypto";
 import {
-  assertDashboardSnapshotLocationScope,
   buildDownloadAuditDetails,
   buildDownloadFailureAuditDetails,
   buildListAuditDetails,
@@ -78,6 +77,17 @@ test("historical location downloads use the persisted storage key", async () => 
     },
   });
   assert.equal(result.buffer.toString(), "pdf");
+});
+
+test("Organization-only legacy reports remain isolated even for the original requester", async () => {
+  await assert.rejects(downloadReportOutputForUser({
+    runId: "historical", format: "pdf", user: { user_id: "owner" },
+    deps: {
+      getReportRunById: async () => ({ id: "historical", organization_id: "old-org", requested_by_user_id: "owner" }),
+      requireUserLocationAccess: async () => assert.fail("no verified location"),
+      reportStorage: { readOutput: async () => assert.fail("never open an isolated artifact") },
+    },
+  }), { code: "report_run_not_found" });
 });
 
 test("location-first generation requires a location before doing any work", async () => {
@@ -282,39 +292,16 @@ function denyMembership(code = "organization_membership_required") {
   };
 }
 
-test("generateDashboardSnapshotReport rejects missing organization_id", async () => {
-  await assert.rejects(
-    () => generateDashboardSnapshotReport({
-      body: sampleBody({ organization_id: "" }),
-      user: { user_id: "user_1" },
-      deps: { requireOwnedLocation: async () => ownedLocation(), reportStorage: null },
-      storeOptions: { collections: store() },
-      now: fixedNow,
-    }),
-    (err) => err.status === 400 && err.code === "bad_request"
-  );
-});
-
 test("generateDashboardSnapshotReport rejects unsupported formats through report metadata service", async () => {
   await assert.rejects(
     () => generateDashboardSnapshotReport({
-      body: sampleBody({ location_id: "", client_id: "", requested_formats: ["csv"] }),
+      body: sampleBody({ requested_formats: ["csv"] }),
       user: { user_id: "user_1" },
-      deps: { requireOrganizationRole: allowMembership("owner"), reportStorage: null },
+      deps: { requireUserLocationAccess: async () => ownedLocation(), reportStorage: null },
       storeOptions: { collections: store() },
       now: fixedNow,
     }),
     (err) => err.status === 400 && err.code === "invalid_report_formats"
-  );
-});
-
-test("assertDashboardSnapshotLocationScope rejects canonical scope mismatch", () => {
-  assert.throws(
-    () => assertDashboardSnapshotLocationScope(
-      sampleBody({ organization_id: "org_other" }),
-      ownedLocation()
-    ),
-    (err) => err.status === 409 && err.code === "scope_mismatch"
   );
 });
 
@@ -325,8 +312,8 @@ test("generateDashboardSnapshotReport succeeds with PDF/XLSX files and persists 
     body: sampleBody(),
     user: { user_id: "user_1" },
     deps: {
-      requireOrganizationLocationAccess: allowMembership("owner"),
-      requireOwnedLocation: async () => ownedLocation(),
+      ensureLocationReportDefinition: async () => ({ id: "definition" }),
+      requireUserLocationAccess: async () => ownedLocation(),
       reportStorage: storage,
     },
     storeOptions: { collections },
@@ -357,8 +344,8 @@ test("generateDashboardSnapshotReport persists durable storage metadata on each 
     body: sampleBody(),
     user: { user_id: "user_1" },
     deps: {
-      requireOrganizationLocationAccess: allowMembership("owner"),
-      requireOwnedLocation: async () => ownedLocation(),
+      ensureLocationReportDefinition: async () => ({ id: "definition" }),
+      requireUserLocationAccess: async () => ownedLocation(),
       reportStorage: storage,
     },
     storeOptions: { collections },
@@ -370,13 +357,13 @@ test("generateDashboardSnapshotReport persists durable storage metadata on each 
   assert.equal(result.report_run.status, "succeeded");
   assert.equal(storage.writes.length, 2);
   assert.deepEqual(storage.writes.map((w) => w.format), ["pdf", "xlsx"]);
-  assert.equal(storage.writes[0].organization_id, "org_1");
+  assert.equal(storage.writes[0].organization_id, "user_1");
   assert.equal(storage.writes[0].run_id, "run_storage_1");
 
   const storedRun = collections.reportRuns.docs[0];
   for (const output of storedRun.outputs) {
     assert.equal(output.storage_provider, "local");
-    assert.match(output.storage_key, /^report-outputs\/org_1\/2026\/05\/run_storage_1\.(pdf|xlsx)$/);
+    assert.match(output.storage_key, /^report-outputs\/user_1\/2026\/05\/run_storage_1\.(pdf|xlsx)$/);
     assert.equal(output.path, null);
     assert.equal(typeof output.content_type, "string");
     assert.match(output.filename, /^[A-Za-z0-9._-]+$/);
@@ -418,8 +405,8 @@ test("generateDashboardSnapshotReport marks run failed when storage write fails"
       body: sampleBody(),
       user: { user_id: "user_1" },
       deps: {
-        requireOrganizationLocationAccess: allowMembership("owner"),
-        requireOwnedLocation: async () => ownedLocation(),
+        ensureLocationReportDefinition: async () => ({ id: "definition" }),
+        requireUserLocationAccess: async () => ownedLocation(),
         reportStorage: storage,
       },
       storeOptions: { collections },
@@ -435,99 +422,9 @@ test("generateDashboardSnapshotReport marks run failed when storage write fails"
   const xlsxOutput = storedRun.outputs.find((o) => o.format === "xlsx");
   assert.equal(pdfOutput.status, "succeeded");
   assert.equal(pdfOutput.storage_provider, "local");
-  assert.equal(pdfOutput.storage_key.startsWith("report-outputs/org_1/"), true);
+  assert.equal(pdfOutput.storage_key.startsWith("report-outputs/user_1/"), true);
   assert.equal(xlsxOutput.status, "failed");
   assert.equal(xlsxOutput.error.code, "report_storage_failed");
-});
-
-test("generateDashboardSnapshotReport denies missing organization membership before persistence", async () => {
-  const collections = store();
-
-  await assert.rejects(
-    () => generateDashboardSnapshotReport({
-      body: sampleBody(),
-      user: { user_id: "user_1" },
-      deps: {
-        requireOwnedLocation: async () => ownedLocation(),
-        requireOrganizationLocationAccess: denyMembership(),
-        reportStorage: null,
-      },
-      storeOptions: { collections },
-      now: fixedNow,
-    }),
-    (err) => err.status === 403 && err.code === "organization_membership_required"
-  );
-
-  assert.equal(collections.reportRuns.docs.length, 0);
-});
-
-test("generateDashboardSnapshotReport denies viewer and member roles", async () => {
-  for (const role of ["viewer", "member"]) {
-    const collections = store();
-
-    await assert.rejects(
-      () => generateDashboardSnapshotReport({
-        body: sampleBody(),
-        user: { user_id: "user_1" },
-        deps: {
-          requireOwnedLocation: async () => ownedLocation(),
-          requireOrganizationLocationAccess: denyMembership("organization_role_required"),
-          reportStorage: null,
-        },
-        storeOptions: { collections },
-        now: fixedNow,
-      }),
-      (err) => err.status === 403 && err.code === "organization_role_required"
-    );
-
-    assert.equal(collections.reportRuns.docs.length, 0, role);
-  }
-});
-
-test("generateDashboardSnapshotReport allows owner admin and manager roles", async () => {
-  for (const role of ["owner", "admin", "manager"]) {
-    const collections = store();
-    const result = await generateDashboardSnapshotReport({
-      body: sampleBody({ requested_formats: ["pdf"] }),
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationLocationAccess: allowMembership(role),
-        requireOwnedLocation: async () => ownedLocation(),
-        reportStorage: memoryStorage(),
-      },
-      storeOptions: { collections },
-      buildRunOptions: { idFactory: () => `run_${role}` },
-      now: fixedNow,
-    });
-
-    assert.equal(result.report_run.status, "succeeded");
-    assert.deepEqual(result.files.map((file) => file.format), ["pdf"]);
-    assert.equal(collections.reportRuns.docs[0].status, "succeeded");
-    assert.equal(collections.reportRuns.docs[0].outputs[0].storage_provider, "local");
-  }
-});
-
-test("generateDashboardSnapshotReport still rejects canonical location scope mismatch", async () => {
-  await assert.rejects(
-    () => generateDashboardSnapshotReport({
-      body: sampleBody({ organization_id: "org_other" }),
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationLocationAccess: async ({ organizationId, clientId, locationId, allowedRoles }) => {
-          assert.equal(organizationId, "org_1");
-          assert.equal(clientId, "client_1");
-          assert.equal(locationId, "loc_1");
-          assert.equal(allowedRoles.includes("owner"), true);
-          return { role: "owner", status: "active" };
-        },
-        requireOwnedLocation: async () => ownedLocation(),
-        reportStorage: null,
-      },
-      storeOptions: { collections: store() },
-      now: fixedNow,
-    }),
-    (err) => err.status === 409 && err.code === "scope_mismatch"
-  );
 });
 
 test("generateDashboardSnapshotReport marks run failed when an output fails", async () => {
@@ -538,8 +435,8 @@ test("generateDashboardSnapshotReport marks run failed when an output fails", as
       body: sampleBody({ requested_formats: ["pdf"] }),
       user: { user_id: "user_1" },
       deps: {
-        requireOrganizationLocationAccess: allowMembership("owner"),
-        requireOwnedLocation: async () => ownedLocation(),
+        ensureLocationReportDefinition: async () => ({ id: "definition" }),
+        requireUserLocationAccess: async () => ownedLocation(),
         reportStorage: memoryStorage(),
         buildPdfOutputResult: () => ({
           buffer: null,
@@ -570,31 +467,6 @@ test("generateDashboardSnapshotReport marks run failed when an output fails", as
     code: "report_generation_failed",
     message: "one or more report outputs failed",
   });
-});
-
-test("generateDashboardSnapshotReport denies manager for non-location org-level report", async () => {
-  await assert.rejects(
-    () => generateDashboardSnapshotReport({
-      body: sampleBody({ location_id: "", client_id: "", requested_formats: ["pdf"] }),
-      user: { user_id: "user_1" },
-      deps: {
-        reportStorage: null,
-        requireOrganizationRole: async ({ organizationId, userId, allowedRoles }) => {
-          assert.equal(organizationId, "org_1");
-          assert.equal(userId, "user_1");
-          assert.deepEqual(allowedRoles, ["owner", "admin"]);
-          const err = new Error("required organization role is missing");
-          err.status = 403;
-          err.statusCode = 403;
-          err.code = "organization_role_required";
-          throw err;
-        },
-      },
-      storeOptions: { collections: store() },
-      now: fixedNow,
-    }),
-    (err) => err.status === 403 && err.code === "organization_role_required",
-  );
 });
 
 function listMembership(role, { assigned_client_ids = [], assigned_location_ids = [], status = "active", organization_id = "org_1", user_id = "user_1" } = {}) {
@@ -672,187 +544,13 @@ function sampleSanitizedRun(overrides = {}) {
   };
 }
 
-test("listReportRunsForUser rejects missing organization_id", async () => {
-  await assert.rejects(
-    () => listReportRunsForUser({
-      query: { organization_id: "" },
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationMembership: async () => listMembership("owner"),
-        listReportRuns: async () => sampleListResult([]),
-      },
-    }),
-    (err) => err.status === 400 && err.code === "bad_request",
-  );
-});
-
-test("listReportRunsForUser denies missing membership", async () => {
-  let calledList = false;
-  await assert.rejects(
-    () => listReportRunsForUser({
-      query: { organization_id: "org_1" },
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationMembership: denyMembershipForList("organization_membership_required"),
-        listReportRuns: async () => { calledList = true; return sampleListResult([]); },
-      },
-    }),
-    (err) => err.status === 403 && err.code === "organization_membership_required",
-  );
-  assert.equal(calledList, false);
-});
-
-test("listReportRunsForUser denies member/invited/disabled and unknown roles", async () => {
-  for (const role of ["member", "invited", "disabled"]) {
-    await assert.rejects(
-      () => listReportRunsForUser({
-        query: { organization_id: "org_1" },
-        user: { user_id: "user_1" },
-        deps: {
-          requireOrganizationMembership: async () => listMembership(role, { status: role === "member" ? "active" : role }),
-          listReportRuns: async () => sampleListResult([]),
-        },
-      }),
-      (err) => err.status === 403 && err.code === "organization_role_required",
-      `role ${role} should be denied`,
-    );
-  }
-});
-
-test("listReportRunsForUser allows owner and admin without scope filter", async () => {
-  for (const role of ["owner", "admin"]) {
-    const result = await listReportRunsForUser({
-      query: { organization_id: "org_1", limit: "10" },
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationMembership: async () => listMembership(role),
-        listReportRuns: async (filter) => {
-          assert.equal(filter.organization_id, "org_1");
-          assert.equal(filter.limit, 10);
-          return sampleListResult([sampleSanitizedRun({ id: `run_${role}` })]);
-        },
-      },
-    });
-    assert.equal(result.report_runs.length, 1);
-    assert.equal(result.report_runs[0].id, `run_${role}`);
-    assert.equal(result.pagination.limit, 25);
-    assert.equal(result.pagination.has_more, false);
-    assert.equal(result.pagination.next_cursor, null);
-  }
-});
-
-test("listReportRunsForUser allows manager with assigned client/location scope", async () => {
-  const result = await listReportRunsForUser({
-    query: {
-      organization_id: "org_1",
-      client_id: "client_1",
-      location_id: "loc_1",
-    },
-    user: { user_id: "user_1" },
-    deps: {
-      requireOrganizationMembership: async () => listMembership("manager", {
-        assigned_client_ids: ["client_1"],
-        assigned_location_ids: ["loc_1"],
-      }),
-      listReportRuns: async (filter) => {
-        assert.equal(filter.client_id, "client_1");
-        assert.equal(filter.location_id, "loc_1");
-        return sampleListResult([sampleSanitizedRun({ client_id: "client_1", location_id: "loc_1" })]);
-      },
-    },
-  });
-  assert.equal(result.report_runs.length, 1);
-});
-
-test("listReportRunsForUser allows viewer with assigned client/location scope", async () => {
-  const result = await listReportRunsForUser({
-    query: { organization_id: "org_1", location_id: "loc_1" },
-    user: { user_id: "user_1" },
-    deps: {
-      requireOrganizationMembership: async () => listMembership("viewer", {
-        assigned_client_ids: [],
-        assigned_location_ids: ["loc_1"],
-      }),
-      listReportRuns: async (filter) => {
-        assert.equal(filter.location_id, "loc_1");
-        return sampleListResult([sampleSanitizedRun({ location_id: "loc_1" })]);
-      },
-    },
-  });
-  assert.equal(result.report_runs.length, 1);
-});
-
-test("listReportRunsForUser denies manager without any scope filter", async () => {
-  await assert.rejects(
-    () => listReportRunsForUser({
-      query: { organization_id: "org_1" },
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationMembership: async () => listMembership("manager", {
-          assigned_client_ids: ["client_1"],
-          assigned_location_ids: ["loc_1"],
-        }),
-        listReportRuns: async () => sampleListResult([]),
-      },
-    }),
-    (err) => err.status === 403 && err.code === "organization_scope_required",
-  );
-});
-
-test("listReportRunsForUser denies manager when supplied scope is outside assignments", async () => {
-  await assert.rejects(
-    () => listReportRunsForUser({
-      query: { organization_id: "org_1", client_id: "client_other" },
-      user: { user_id: "user_1" },
-      deps: {
-        requireOrganizationMembership: async () => listMembership("manager", {
-          assigned_client_ids: ["client_1"],
-          assigned_location_ids: ["loc_1"],
-        }),
-        listReportRuns: async () => sampleListResult([]),
-      },
-    }),
-    (err) => err.status === 403 && err.code === "organization_scope_required",
-  );
-});
-
-test("listReportRunsForUser passes through filter values without mutating role checks", async () => {
-  let observed = null;
-  await listReportRunsForUser({
-    query: {
-      organization_id: "org_1",
-      status: "succeeded",
-      report_type: "dashboard_snapshot",
-      report_key: "gbp_dashboard_april",
-      date_from: "2026-04-01",
-      date_to: "2026-04-30",
-      limit: "50",
-    },
-    user: { user_id: "user_1" },
-    deps: {
-      requireOrganizationMembership: async () => listMembership("owner"),
-      listReportRuns: async (filter) => {
-        observed = filter;
-        return sampleListResult([]);
-      },
-    },
-  });
-  assert.equal(observed.organization_id, "org_1");
-  assert.equal(observed.status, "succeeded");
-  assert.equal(observed.report_type, "dashboard_snapshot");
-  assert.equal(observed.report_key, "gbp_dashboard_april");
-  assert.equal(observed.date_from, "2026-04-01");
-  assert.equal(observed.date_to, "2026-04-30");
-  assert.equal(observed.limit, 50);
-});
-
 test("listReportRunsForUser rejects a non-positive limit query value", async () => {
   await assert.rejects(
     () => listReportRunsForUser({
-      query: { organization_id: "org_1", limit: "0" },
+      query: { locationId: "loc_1", limit: "0" },
       user: { user_id: "user_1" },
       deps: {
-        requireOrganizationMembership: async () => listMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         listReportRuns: async () => sampleListResult([]),
       },
     }),
@@ -864,14 +562,14 @@ test("listReportRunsForUser surfaces invalid filter codes from the store as 400"
   await assert.rejects(
     () => listReportRunsForUser({
       query: {
-        organization_id: "org_1",
+        locationId: "loc_1",
         status: "succeeded",
         date_from: "2026-04-30",
         date_to: "2026-04-01",
       },
       user: { user_id: "user_1" },
       deps: {
-        requireOrganizationMembership: async () => listMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         listReportRuns: async () => {
           const err = new Error("date_from must be on or before date_to");
           err.code = "invalid_date_range";
@@ -918,7 +616,7 @@ function downloadRun({
   id = "run_dl_1",
   organization_id = "org_dl",
   client_id = null,
-  location_id = null,
+  location_id = "loc_dl",
   outputs = null,
   status = "succeeded",
 } = {}) {
@@ -1017,7 +715,7 @@ test("downloadReportOutputForUser rejects an invalid format", async () => {
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => downloadRun().run,
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: downloadStorage({}),
       },
     }),
@@ -1033,7 +731,7 @@ test("downloadReportOutputForUser rejects a missing runId", async () => {
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => downloadRun().run,
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: downloadStorage({}),
       },
     }),
@@ -1059,170 +757,6 @@ test("downloadReportOutputForUser returns 404 report_run_not_found when run is m
   assert.equal(memberCalled, false);
 });
 
-test("downloadReportOutputForUser denies missing organization membership", async () => {
-  const { run } = downloadRun();
-  await assert.rejects(
-    () => downloadReportOutputForUser({
-      runId: run.id,
-      format: "pdf",
-      user: { user_id: "user_dl" },
-      deps: {
-        getReportRunById: async () => run,
-        requireOrganizationMembership: denyDownloadMembership("organization_membership_required"),
-        reportStorage: downloadStorage({}),
-      },
-    }),
-    (err) => err.status === 403 && err.code === "organization_membership_required",
-  );
-});
-
-test("downloadReportOutputForUser denies member/invited/disabled roles", async () => {
-  const cases = [
-    { role: "member", status: "active" },
-    { role: "viewer", status: "invited" },
-    { role: "viewer", status: "disabled" },
-  ];
-  for (const { role, status } of cases) {
-    const { run } = downloadRun();
-    await assert.rejects(
-      () => downloadReportOutputForUser({
-        runId: run.id,
-        format: "pdf",
-        user: { user_id: "user_dl" },
-        deps: {
-          getReportRunById: async () => run,
-          requireOrganizationMembership: status === "active"
-            ? async () => downloadMembership(role)
-            : denyDownloadMembership("organization_membership_required"),
-          reportStorage: downloadStorage({}),
-        },
-      }),
-      (err) => {
-        if (status === "active") {
-          return err.status === 403 && err.code === "organization_role_required";
-        }
-        return err.status === 403 && err.code === "organization_membership_required";
-      },
-      `${role}/${status} should be denied`,
-    );
-  }
-});
-
-test("downloadReportOutputForUser denies manager/viewer for org-level runs", async () => {
-  for (const role of ["manager", "viewer"]) {
-    const { run } = downloadRun({ client_id: null, location_id: null });
-    await assert.rejects(
-      () => downloadReportOutputForUser({
-        runId: run.id,
-        format: "pdf",
-        user: { user_id: "user_dl" },
-        deps: {
-          getReportRunById: async () => run,
-          requireOrganizationMembership: async () => downloadMembership(role, {
-            assigned_client_ids: ["client_x"],
-            assigned_location_ids: ["loc_x"],
-          }),
-          reportStorage: downloadStorage({}),
-        },
-      }),
-      (err) => err.status === 403 && err.code === "organization_scope_required",
-      `org-level deny for ${role}`,
-    );
-  }
-});
-
-test("downloadReportOutputForUser denies manager/viewer when run scope is outside their assignments", async () => {
-  for (const role of ["manager", "viewer"]) {
-    const { run } = downloadRun({ client_id: "client_other", location_id: "loc_other" });
-    await assert.rejects(
-      () => downloadReportOutputForUser({
-        runId: run.id,
-        format: "pdf",
-        user: { user_id: "user_dl" },
-        deps: {
-          getReportRunById: async () => run,
-          requireOrganizationMembership: async () => downloadMembership(role, {
-            assigned_client_ids: ["client_dl"],
-            assigned_location_ids: ["loc_dl"],
-          }),
-          reportStorage: downloadStorage({}),
-        },
-      }),
-      (err) => err.status === 403 && err.code === "organization_scope_required",
-      `scope-mismatch deny for ${role}`,
-    );
-  }
-});
-
-test("downloadReportOutputForUser allows owner/admin to download an org-level run output", async () => {
-  for (const role of ["owner", "admin"]) {
-    const { run, buffers } = downloadRun({ id: `run_${role}` });
-    const storage = downloadStorage({
-      [run.outputs[0].storage_key]: buffers.pdf,
-      [run.outputs[1].storage_key]: buffers.xlsx,
-    });
-    const result = await downloadReportOutputForUser({
-      runId: run.id,
-      format: "pdf",
-      user: { user_id: "user_dl" },
-      deps: {
-        getReportRunById: async () => run,
-        requireOrganizationMembership: async () => downloadMembership(role),
-        reportStorage: storage,
-      },
-    });
-    assert.equal(result.content_type, "application/pdf");
-    assert.equal(result.filename, `dl-${run.id}.pdf`);
-    assert.equal(result.size, buffers.pdf.length);
-    assert.equal(Buffer.compare(result.buffer, buffers.pdf), 0);
-    assert.equal(result.membership_role, role);
-  }
-});
-
-test("downloadReportOutputForUser allows manager with assigned client scope", async () => {
-  const { run, buffers } = downloadRun({ id: "run_mgr_client", client_id: "client_dl", location_id: null });
-  const storage = downloadStorage({
-    [run.outputs[0].storage_key]: buffers.pdf,
-    [run.outputs[1].storage_key]: buffers.xlsx,
-  });
-  const result = await downloadReportOutputForUser({
-    runId: run.id,
-    format: "xlsx",
-    user: { user_id: "user_dl" },
-    deps: {
-      getReportRunById: async () => run,
-      requireOrganizationMembership: async () => downloadMembership("manager", {
-        assigned_client_ids: ["client_dl"],
-      }),
-      reportStorage: storage,
-    },
-  });
-  assert.equal(result.content_type, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  assert.equal(result.filename, `dl-${run.id}.xlsx`);
-  assert.equal(Buffer.compare(result.buffer, buffers.xlsx), 0);
-});
-
-test("downloadReportOutputForUser allows viewer with assigned location scope", async () => {
-  const { run, buffers } = downloadRun({ id: "run_viewer_loc", client_id: null, location_id: "loc_dl" });
-  const storage = downloadStorage({
-    [run.outputs[0].storage_key]: buffers.pdf,
-    [run.outputs[1].storage_key]: buffers.xlsx,
-  });
-  const result = await downloadReportOutputForUser({
-    runId: run.id,
-    format: "pdf",
-    user: { user_id: "user_dl" },
-    deps: {
-      getReportRunById: async () => run,
-      requireOrganizationMembership: async () => downloadMembership("viewer", {
-        assigned_location_ids: ["loc_dl"],
-      }),
-      reportStorage: storage,
-    },
-  });
-  assert.equal(Buffer.compare(result.buffer, buffers.pdf), 0);
-});
-
 test("downloadReportOutputForUser returns 404 report_output_not_found when the format is not in the run", async () => {
   const { run, buffers } = downloadRun();
   const onlyPdf = [run.outputs[0]];
@@ -1233,7 +767,7 @@ test("downloadReportOutputForUser returns 404 report_output_not_found when the f
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => ({ ...run, outputs: onlyPdf }),
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: downloadStorage({
           [onlyPdf[0].storage_key]: buffers.pdf,
         }),
@@ -1254,7 +788,7 @@ test("downloadReportOutputForUser returns 409 report_output_not_ready for failed
         user: { user_id: "user_dl" },
         deps: {
           getReportRunById: async () => ({ ...run, outputs }),
-          requireOrganizationMembership: async () => downloadMembership("owner"),
+          requireUserLocationAccess: async (_, id) => ({ id }),
           reportStorage: downloadStorage({}),
         },
       }),
@@ -1276,7 +810,7 @@ test("downloadReportOutputForUser returns 409 report_output_not_ready when stora
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => ({ ...run, outputs }),
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: downloadStorage({}),
       },
     }),
@@ -1294,7 +828,7 @@ test("downloadReportOutputForUser returns 500 report_output_read_failed when sto
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => run,
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: storage,
       },
     }),
@@ -1313,7 +847,7 @@ test("downloadReportOutputForUser returns 500 report_output_integrity_failed on 
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => run,
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: storage,
       },
     }),
@@ -1333,7 +867,7 @@ test("downloadReportOutputForUser returns 500 report_output_integrity_failed on 
       user: { user_id: "user_dl" },
       deps: {
         getReportRunById: async () => run,
-        requireOrganizationMembership: async () => downloadMembership("owner"),
+        requireUserLocationAccess: async (_, id) => ({ id }),
         reportStorage: storage,
       },
     }),
@@ -1357,7 +891,7 @@ test("downloadReportOutputForUser returns a raw Buffer and never base64/absolute
     user: { user_id: "user_dl" },
     deps: {
       getReportRunById: async () => run,
-      requireOrganizationMembership: async () => downloadMembership("owner"),
+      requireUserLocationAccess: async (_, id) => ({ id }),
       reportStorage: storage,
     },
   });
@@ -1378,10 +912,10 @@ test("downloadReportOutputForUser returns a raw Buffer and never base64/absolute
 
 test("listReportRunsForUser response shape matches the documented contract", async () => {
   const result = await listReportRunsForUser({
-    query: { organization_id: "org_1" },
+    query: { locationId: "loc_1" },
     user: { user_id: "user_1" },
     deps: {
-      requireOrganizationMembership: async () => listMembership("owner"),
+      requireUserLocationAccess: async (_, id) => ({ id }),
       listReportRuns: async () => sampleListResult([sampleSanitizedRun()]),
     },
   });

@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 
 import { col } from "../lib/mongo.js";
 import { generateGbpPost } from "./postAi.js";
-import { locationFirstAiRecurrenceEnabled, requireLocationAiProfile } from "./locationAiProfile.js";
+import { requireLocationAiProfile } from "./locationAiProfile.js";
 import { requireUserLocationAccess } from "./ownership.js";
 
 function isQuotaError(message) {
@@ -16,7 +16,6 @@ export async function processPostGenerationJob(data = {}, dependencies = {}) {
   const postId = String(data.postId || "").trim();
   if (!postId) return { status: "invalid" };
   const posts = dependencies.posts || await col("posts");
-  const env = dependencies.env || process.env;
   const generate = dependencies.generate || generateGbpPost;
   const attemptId = (dependencies.randomId || crypto.randomUUID)();
   const claimedAt = dependencies.now ? dependencies.now() : new Date();
@@ -31,10 +30,10 @@ export async function processPostGenerationJob(data = {}, dependencies = {}) {
   const attemptFilter = { id: postId, user_id: post.user_id, location_id: post.location_id,
     status: post.status, ai_status: "working", ai_generation_attempt_id: attemptId };
   let businessContext;
-  if (locationFirstAiRecurrenceEnabled(env)) {
+  {
     const profiles = dependencies.profiles || await col("location_ai_profiles");
     try {
-      await (dependencies.requireLocation || requireUserLocationAccess)(post.user_id, post.location_id, { provider: "google" });
+      await (dependencies.requireLocation || requireUserLocationAccess)(post.user_id, post.location_id, { provider: "google", requireProviderBinding: true, requireCanonicalSelection: true });
       businessContext = await requireLocationAiProfile(post.user_id, post.location_id, { profilesCollection: profiles });
     } catch (error) {
       const update = await posts.updateOne(attemptFilter, {
@@ -42,18 +41,7 @@ export async function processPostGenerationJob(data = {}, dependencies = {}) {
       });
       return { status: update.modifiedCount === 1 ? "blocked" : "stale" };
     }
-  } else {
-    const organizations = dependencies.organizations || await col("orgs");
-    businessContext = await organizations.findOne(
-      { user_id: post.user_id, id: post.ai_org_id },
-      { projection: { _id: 0 } },
-    );
-    if (!businessContext) {
-      const update = await posts.updateOne(attemptFilter, {
-        $set: { ai_status: "error", ai_error: "org_not_found", updated_at: new Date() },
-      });
-      return { status: update.modifiedCount === 1 ? "blocked" : "stale" };
-    }
+
   }
 
   const locationTitle = post.provider_location_name || post.location_id;

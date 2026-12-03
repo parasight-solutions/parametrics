@@ -25,11 +25,9 @@ import { postsEndpoints } from "../../services/posts.service";
 
 import useApi from "../../hooks/useApi";
 import { useLocation as useLocationScope } from "../../context/location/useLocation";
-import { locationFirstUi } from "../../services/locationFirst.service";
 
 import { useNotify } from "../../context/notification/useNotify";
 
-import { getActiveLocationId } from "../../session";
 
 const PostFormPage = () => {
   const { notify } = useNotify();
@@ -57,7 +55,7 @@ const PostFormPage = () => {
     formState: { errors },
   } = useForm({
     defaultValues: {
-      locationId: locationFirstUi ? activeLocation : getActiveLocationId(),
+      locationId: activeLocation,
       imageUrl: null,
       callToActionUrl: null,
       publishNow: true,
@@ -76,14 +74,13 @@ const PostFormPage = () => {
         const { post } = data || {};
         const postLocation = post?.location_id || post?.locationId;
         if (
-          locationFirstUi &&
           (!activeLocation || postLocation !== activeLocation)
         )
           return;
         setEditablePostId(postId);
         reset({
           ...post,
-          ...(locationFirstUi ? { locationId: activeLocation } : {}),
+          locationId: activeLocation,
           scheduleAt: utcScheduleToLocalInput(post?.scheduled_at),
         });
       },
@@ -92,7 +89,6 @@ const PostFormPage = () => {
 
   const onSubmit = (data) => {
     if (
-      locationFirstUi &&
       (!activeLocation ||
         data.locationId !== activeLocation ||
         (postId && editablePostId !== postId))
@@ -139,7 +135,6 @@ const PostFormPage = () => {
   }, [fetchPost]);
 
   if (
-    locationFirstUi &&
     (!activeLocation || (postId && editablePostId !== postId))
   ) {
     return (
@@ -182,7 +177,7 @@ const PostFormPage = () => {
                 options={locations}
                 onChange={field.onChange}
                 loading={locationsLoading}
-                disabled={locationFirstUi}
+                disabled
               />
             )}
           />

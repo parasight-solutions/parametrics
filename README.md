@@ -9,7 +9,6 @@ Each application is installed and run independently. There is no root npm worksp
 ```text
 apps/
 ├── api/       Express API, workers, and scheduler
-├── web/       Legacy frontend
 └── client/    New frontend
 ```
 
@@ -39,7 +38,6 @@ Create one environment file inside each application that you want to run:
 
 ```bash
 cp apps/api/.env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env
 cp apps/client/.env.example apps/client/.env
 ```
 
@@ -47,7 +45,6 @@ PowerShell equivalent:
 
 ```powershell
 Copy-Item apps/api/.env.example apps/api/.env
-Copy-Item apps/web/.env.example apps/web/.env
 Copy-Item apps/client/.env.example apps/client/.env
 ```
 
@@ -81,18 +78,6 @@ npm run dev:scheduler
 
 For production-style process management, use `npm start`, `npm run start:workers`, and `npm run start:scheduler` as separate processes.
 
-## Run the legacy frontend
-
-Open another terminal:
-
-```bash
-cd apps/web
-npm install
-npm run dev
-```
-
-The legacy frontend runs at `http://localhost:3000`.
-
 ## Run the new frontend
 
 Open another terminal:
@@ -112,13 +97,6 @@ Run commands from the application they belong to:
 ```bash
 cd apps/api
 npm test
-```
-
-```bash
-cd apps/web
-npm test -- --run
-npm run lint
-npm run build
 ```
 
 ```bash

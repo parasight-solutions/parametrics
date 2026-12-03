@@ -1,5 +1,7 @@
 # React + Vite
 
+This deprecated ParaMetrics frontend is retained for reference. The supported frontend is `apps/client`. The current API no longer provides some endpoints used by this legacy app.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

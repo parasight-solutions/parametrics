@@ -28,7 +28,7 @@ function cleanStr(value, max = 500) {
 }
 
 function appUrl() {
-  return cleanStr(process.env.APP_URL || "http://localhost:3000", 500);
+  return cleanStr(process.env.APP_URL || "http://localhost:5000", 500);
 }
 
 function redirectUri() {
