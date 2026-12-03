@@ -1,4 +1,3 @@
-import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ConfigProvider } from "antd";
 
@@ -9,19 +8,17 @@ import { AuthProvider } from "./context/auth/AuthContext.jsx";
 import { NotificationsProvider } from "./context/notification/NotificationsProvider.jsx";
 
 createRoot(document.getElementById("root")).render(
-  <StrictMode>
-    <ConfigProvider
-      theme={{
-        token: {
-          fontFamily: "Poppins, sans-serif",
-        },
-      }}
-    >
-      <NotificationsProvider>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
-      </NotificationsProvider>
-    </ConfigProvider>
-  </StrictMode>,
+  <ConfigProvider
+    theme={{
+      token: {
+        fontFamily: "Poppins, sans-serif",
+      },
+    }}
+  >
+    <NotificationsProvider>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </NotificationsProvider>
+  </ConfigProvider>,
 );

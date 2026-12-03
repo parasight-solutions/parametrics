@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
-import PageHeader from "../../components/ui/PageHeader";
+
+import { Controller, useForm } from "react-hook-form";
+
 import FormField from "../../components/ui/FormField";
-import CustomButton from "../../components/ui/CustomButton";
+import PageHeader from "../../components/ui/PageHeader";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomSelect from "../../components/ui/CustomSelect";
+import CustomButton from "../../components/ui/CustomButton";
 import CustomCheckbox from "../../components/ui/CustomCheckbox";
-import { useLocation } from "../../context/location/useLocation";
+import CustomTextarea from "../../components/ui/CustomTextarea";
+
+import useApi from "../../hooks/useApi";
 import {
   buildRecurrenceRulePayload,
   recurrenceEndpoints,
 } from "../../services/recurrence.service";
 
-const defaults = {
+import { useLocation } from "../../context/location/useLocation";
+import { useNotify } from "../../context/notification/useNotify";
+
+const defaultRule = {
   enabled: false,
   mode: "manual",
   frequency: "weekly",
@@ -22,246 +30,417 @@ const defaults = {
   summary: "",
   ai_image_enabled: false,
 };
-const profileFields = {
-  name: "Business name",
-  website: "Website",
-  industry: "Industry",
-  description: "Description",
-  timezone: "Timezone",
-  language_code: "Language",
-  tone: "Writing tone",
-  keywords: "Keywords (comma separated)",
-};
 
-function Fields({ prefix, fields, values, update, disabled }) {
-  return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {Object.entries(fields).map(([name, label]) => (
-        <FormField key={name} id={`${prefix}-${name}`} label={label}>
-          <CustomInput
-            id={`${prefix}-${name}`}
-            value={values[name]}
-            disabled={disabled}
-            type={
-              name.startsWith("window")
-                ? "time"
-                : name === "count"
-                  ? "number"
-                  : "text"
-            }
-            onChange={(event) => update(name, event.target.value)}
-          />
-        </FormField>
-      ))}
-    </div>
-  );
-}
+const modeOptions = [
+  { value: "manual", label: "Manual" },
+  { value: "auto", label: "Automatic" },
+];
+
+const frequencyOptions = [
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+  { value: "monthly", label: "Monthly" },
+  { value: "yearly", label: "Yearly" },
+];
 
 function LocationRecurrence({ locationId }) {
-  const [loaded, setLoaded] = useState(null);
-  const [rule, setRule] = useState(defaults);
-  const [profile, setProfile] = useState({});
+  const { notify } = useNotify();
+
+  const { loading, callApi } = useApi();
+  const [savedRule, setSavedRule] = useState(null);
   const [posts, setPosts] = useState([]);
-  const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+
+  const {
+    register: registerProfile,
+    reset: resetProfile,
+    handleSubmit: handleProfileSubmit,
+    formState: { errors: profileErrors },
+  } = useForm();
+
+  const {
+    register,
+    reset: resetRule,
+    handleSubmit: handleRuleSubmit,
+    control,
+    getValues,
+    formState: { errors: ruleErrors },
+  } = useForm({ defaultValues: defaultRule });
 
   useEffect(() => {
     const controller = new AbortController();
-    const signal = controller.signal;
+    const { signal } = controller;
 
-    Promise.all([
-      recurrenceEndpoints.getRule(locationId, signal),
-      recurrenceEndpoints.getProfile(locationId, signal),
-      recurrenceEndpoints.getPosts(locationId, signal),
-    ])
-      .then(([ruleResult, profileResult, postsResult]) => {
-        if (signal.aborted) return;
-        const existing = ruleResult.data.rule || {};
-        const business = profileResult.data.profile || {};
-        setLoaded(existing);
-        setRule({
-          ...defaults,
-          ...existing,
-          windowStart: existing.window_start || defaults.windowStart,
-          windowEnd: existing.window_end || defaults.windowEnd,
-          summary: existing.template_summary || "",
-        });
-        setProfile(
-          Object.fromEntries(
-            Object.keys(profileFields).map((key) => [
-              key,
-              key === "keywords"
-                ? (business.keywords || []).join(", ")
-                : key === "tone"
-                  ? business.onboarding?.tone || ""
-                  : business[key] ||
-                    (key === "timezone" ? defaults.timezone : ""),
-            ]),
-          ),
-        );
-        setPosts(postsResult.data.posts || []);
-      })
-      .catch((error) => {
-        if (!signal.aborted)
-          setMessage(error.message || "Unable to load recurrence.");
-      });
+    callApi(
+      "loadingRecurrence",
+      () =>
+        Promise.all([
+          recurrenceEndpoints.getRule(locationId, signal),
+          recurrenceEndpoints.getProfile(locationId, signal),
+          recurrenceEndpoints.getPosts(locationId, signal),
+        ]),
+      {
+        loading: false,
+        onSuccess: ([ruleResult, profileResult, postsResult]) => {
+          if (signal.aborted) return;
+
+          const rule = ruleResult.data.rule || {};
+          const profile = profileResult.data.profile || {};
+          resetRule({
+            enabled: rule.enabled ?? defaultRule.enabled,
+            ai_image_enabled:
+              rule.ai_image_enabled ?? defaultRule.ai_image_enabled,
+            mode: rule.mode ?? defaultRule.mode,
+            frequency: rule.frequency ?? defaultRule.frequency,
+            count: rule.count ?? defaultRule.count,
+            timezone: rule.timezone || defaultRule.timezone,
+            windowStart: rule.window_start || defaultRule.windowStart,
+            windowEnd: rule.window_end || defaultRule.windowEnd,
+            summary: rule.template_summary || "",
+          });
+          resetProfile({
+            name: profile.name || "",
+            website: profile.website || "",
+            industry: profile.industry || "",
+            description: profile.description || "",
+            timezone: profile.timezone || defaultRule.timezone,
+            language_code: profile.language_code || "",
+            tone: profile.onboarding?.tone || "",
+            keywords: (profile.keywords || []).join(", "),
+          });
+          setPosts(postsResult.data.posts || []);
+          setSavedRule(rule);
+        },
+        onError: (error) => {
+          if (!signal.aborted)
+            setMessage(error.message || "Unable to load recurrence.");
+        },
+      },
+    );
 
     return () => controller.abort();
-    // The parent remounts this form whenever the location changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locationId]);
+  }, [callApi, locationId, resetProfile, resetRule]);
 
-  async function act(name, action) {
-    setBusy(name);
+  const saveProfile = (profile) => {
     setMessage("");
-    try {
-      setMessage(await action());
-    } catch (error) {
-      setMessage(error.message || "The request failed.");
-    } finally {
-      setBusy("");
-    }
-  }
+    return callApi(
+      "savingProfile",
+      () => recurrenceEndpoints.saveProfile(locationId, profile),
+      {
+        onSuccess: ({ data }) => {
+          notify.msgSuccess(data?.message || "Location AI profile saved.");
+        },
+        onError: (error) => {
+          notify.msgError(error?.message || "Unable to save the AI profile.");
+        },
+      },
+    );
+  };
 
-  if (!loaded) return <p role="status">{message || "Loading recurrence…"}</p>;
-  const locked = Boolean(busy);
+  const saveRule = (rule) => {
+    setMessage("");
+    return callApi(
+      "savingRule",
+      () =>
+        recurrenceEndpoints.saveRule(
+          locationId,
+          buildRecurrenceRulePayload(rule, savedRule),
+        ),
+      {
+        onSuccess: ({ data }) => {
+          setSavedRule(data.rule);
+          notify.msgSuccess(data?.message || "Recurrence rule saved.");
+        },
+        onError: (error) => {
+          notify.msgError(error?.message || "Unable to save the rule.");
+        },
+      },
+    );
+  };
+
+  const planPosts = () => {
+    setMessage("");
+    return callApi(
+      "planningPosts",
+      () => recurrenceEndpoints.planNow(locationId),
+      {
+        onSuccess: async ({ data }) => {
+          if (data.error) {
+            setMessage(
+              data.error.startsWith("location_ai_profile_")
+                ? "Save a valid location AI profile before planning."
+                : data.error,
+            );
+            return;
+          }
+          const { data: result } =
+            await recurrenceEndpoints.getPosts(locationId);
+          setPosts(result.posts || []);
+          setMessage(`Planned ${data.planned || 0} posts.`);
+        },
+        onError: (error) =>
+          setMessage(error.message || "Unable to plan posts."),
+      },
+    );
+  };
+
+  const refreshPosts = () => {
+    setMessage("");
+    return callApi(
+      "refreshingPosts",
+      () => recurrenceEndpoints.getPosts(locationId),
+      {
+        onSuccess: ({ data }) => {
+          setPosts(data.posts || []);
+        },
+        onError: (error) =>
+          setMessage(error.message || "Unable to refresh posts."),
+      },
+    );
+  };
+
+  if (!savedRule)
+    return <p role="status">{message || "Loading recurrence…"}</p>;
+
+  const locked =
+    loading.savingProfile ||
+    loading.savingRule ||
+    loading.planningPosts ||
+    loading.refreshingPosts;
 
   return (
     <div className="space-y-5 text-sm">
-      <section className="space-y-4 rounded-xl border border-gray-300 p-5">
+      <form
+        className="space-y-4 rounded-xl border border-gray-300 p-5"
+        onSubmit={handleProfileSubmit(saveProfile)}
+      >
         <h2 className="font-semibold">Location AI profile</h2>
-        <Fields
-          prefix="profile"
-          fields={profileFields}
-          values={profile}
-          disabled={locked}
-          update={(key, value) =>
-            setProfile((current) => ({ ...current, [key]: value }))
-          }
-        />
-        <CustomButton
-          name="Save AI profile"
-          loading={busy === "profile"}
-          disabled={locked || !profile.name?.trim()}
-          onClick={() =>
-            act("profile", async () => {
-              await recurrenceEndpoints.saveProfile(locationId, profile);
-              return "Location AI profile saved.";
-            })
-          }
-        />
-      </section>
-      <section className="space-y-4 rounded-xl border border-gray-300 p-5">
-        <h2 className="font-semibold">Recurrence rule</h2>
-        <label className="flex gap-2">
-          <CustomCheckbox
-            checked={rule.enabled}
-            disabled={locked}
-            onChange={(event) =>
-              setRule({ ...rule, enabled: event.target.checked })
-            }
-          />{" "}
-          Enable recurrence
-        </label>
-        <label className="flex gap-2">
-          <CustomCheckbox
-            checked={rule.ai_image_enabled}
-            disabled={locked}
-            onChange={(event) =>
-              setRule({ ...rule, ai_image_enabled: event.target.checked })
-            }
-          />{" "}
-          Enable AI images
-        </label>
-        {Object.entries({
-          mode: ["manual", "auto"],
-          frequency: ["daily", "weekly", "monthly", "yearly"],
-        }).map(([key, items]) => (
+
+        <fieldset disabled={locked} className="grid gap-6 md:grid-cols-2">
           <FormField
-            key={key}
-            id={key}
-            label={key === "mode" ? "Mode" : "Frequency"}
+            id="profile-name"
+            label="Business name"
+            required
+            error={profileErrors.name?.message}
           >
-            <CustomSelect
-              id={key}
-              value={rule[key]}
-              options={items.map((value) => ({ value, label: value }))}
-              required
-              disabled={locked}
-              onChange={(value) => setRule({ ...rule, [key]: value })}
+            <CustomInput
+              id="profile-name"
+              {...registerProfile("name", {
+                validate: (value) =>
+                  Boolean(value.trim()) || "Enter the business name.",
+              })}
             />
           </FormField>
-        ))}
 
-        <Fields
-          prefix="rule"
-          fields={{
-            count: "Posts per period",
-            timezone: "Schedule timezone",
-            windowStart: "Window start",
-            windowEnd: "Window end",
-            summary: "Post instructions",
-          }}
-          values={rule}
+          <FormField id="profile-website" label="Website">
+            <CustomInput id="profile-website" {...registerProfile("website")} />
+          </FormField>
+
+          <FormField id="profile-industry" label="Industry">
+            <CustomInput
+              id="profile-industry"
+              {...registerProfile("industry")}
+            />
+          </FormField>
+
+          <FormField id="profile-description" label="Description">
+            <CustomInput
+              id="profile-description"
+              {...registerProfile("description")}
+            />
+          </FormField>
+
+          <FormField id="profile-timezone" label="Timezone">
+            <CustomInput
+              id="profile-timezone"
+              {...registerProfile("timezone")}
+            />
+          </FormField>
+
+          <FormField id="profile-language" label="Language">
+            <CustomInput
+              id="profile-language"
+              {...registerProfile("language_code")}
+            />
+          </FormField>
+
+          <FormField id="profile-tone" label="Writing tone">
+            <CustomInput id="profile-tone" {...registerProfile("tone")} />
+          </FormField>
+
+          <FormField id="profile-keywords" label="Keywords (comma separated)">
+            <CustomInput
+              id="profile-keywords"
+              {...registerProfile("keywords")}
+            />
+          </FormField>
+        </fieldset>
+
+        <CustomButton
+          type="submit"
+          name="Save AI profile"
+          loading={loading.savingProfile}
           disabled={locked}
-          update={(key, value) => setRule({ ...rule, [key]: value })}
         />
+      </form>
+
+      <form
+        className="space-y-4 rounded-xl border border-gray-300 p-5"
+        onSubmit={handleRuleSubmit(saveRule)}
+      >
+        <h2 className="font-semibold">Recurrence rule</h2>
+
+        <div className="grid gap-6 md:grid-cols-2">
+          <FormField
+            id="rule-enabled"
+            label="Enable recurrence"
+            type="checkbox"
+          >
+            <CustomCheckbox id="rule-enabled" {...register("enabled")} />
+          </FormField>
+
+          <FormField id="rule-images" label="Enable AI images" type="checkbox">
+            <CustomCheckbox
+              id="rule-images"
+              {...register("ai_image_enabled")}
+            />
+          </FormField>
+
+          <FormField id="rule-mode" label="Mode">
+            <Controller
+              name="mode"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="rule-mode"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={modeOptions}
+                  required
+                  disabled={locked}
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField id="rule-frequency" label="Frequency">
+            <Controller
+              name="frequency"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="rule-frequency"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={frequencyOptions}
+                  required
+                  disabled={locked}
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField
+            id="rule-count"
+            label="Posts per period"
+            error={ruleErrors.count?.message}
+          >
+            <CustomInput
+              id="rule-count"
+              type="number"
+              {...register("count", {
+                valueAsNumber: true,
+                validate: (count) =>
+                  (Number.isInteger(count) &&
+                    count >= 1 &&
+                    count <= (getValues("frequency") === "daily" ? 10 : 30)) ||
+                  "Enter a valid post count.",
+              })}
+            />
+          </FormField>
+
+          <FormField id="rule-timezone" label="Schedule timezone">
+            <CustomInput id="rule-timezone" {...register("timezone")} />
+          </FormField>
+
+          <FormField
+            id="rule-window-start"
+            label="Window start"
+            error={ruleErrors.windowStart?.message}
+          >
+            <CustomInput
+              id="rule-window-start"
+              type="time"
+              {...register("windowStart", {
+                required: "Select a start time.",
+              })}
+            />
+          </FormField>
+
+          <FormField
+            id="rule-window-end"
+            label="Window end"
+            error={ruleErrors.windowEnd?.message}
+          >
+            <CustomInput
+              id="rule-window-end"
+              type="time"
+              {...register("windowEnd", {
+                validate: (end) =>
+                  (end && getValues("windowStart") < end) ||
+                  "Select a valid time window.",
+              })}
+            />
+          </FormField>
+
+          <FormField
+            id="rule-summary"
+            label="Post instructions"
+            error={ruleErrors.summary?.message}
+          >
+            <CustomTextarea
+              id="rule-summary"
+              rows={3}
+              {...register("summary", {
+                validate: (summary) =>
+                  !getValues("enabled") ||
+                  Boolean(summary.trim()) ||
+                  "Enter post instructions before enabling recurrence.",
+              })}
+            />
+          </FormField>
+        </div>
 
         <div className="flex flex-wrap gap-3">
           <CustomButton
+            type="submit"
             name="Save rule"
-            loading={busy === "rule"}
+            loading={loading.savingRule}
             disabled={locked}
-            onClick={() =>
-              act("rule", async () => {
-                const { data } = await recurrenceEndpoints.saveRule(
-                  locationId,
-                  buildRecurrenceRulePayload(rule, loaded),
-                );
-                setLoaded(data.rule);
-                return "Recurrence rule saved.";
-              })
-            }
           />
+
           <CustomButton
+            type="button"
             name="Plan now"
             variant="purple_white"
-            loading={busy === "plan"}
-            disabled={locked || !loaded.enabled}
-            onClick={() =>
-              act("plan", async () => {
-                const { data } = await recurrenceEndpoints.planNow(locationId);
-                if (data.error)
-                  throw new Error(
-                    data.error.startsWith("location_ai_profile_")
-                      ? "Save a valid location AI profile before planning."
-                      : data.error,
-                  );
-                setPosts(
-                  (await recurrenceEndpoints.getPosts(locationId)).data.posts ||
-                    [],
-                );
-                return `Planned ${data.planned || 0} posts.`;
-              })
-            }
+            loading={loading.planningPosts}
+            disabled={locked || !savedRule.enabled}
+            onClick={planPosts}
           />
+
           <CustomButton
+            type="button"
             name="Refresh posts"
             variant="white"
-            loading={busy === "refresh"}
+            loading={loading.refreshingPosts}
             disabled={locked}
-            onClick={() =>
-              act("refresh", async () => {
-                setPosts(
-                  (await recurrenceEndpoints.getPosts(locationId)).data.posts ||
-                    [],
-                );
-                return "Planned posts refreshed.";
-              })
-            }
+            onClick={refreshPosts}
           />
         </div>
-      </section>
+      </form>
+
       {message && <p role="status">{message}</p>}
       <section className="space-y-2 rounded-xl border border-gray-300 p-5">
         <h2 className="font-semibold">Planned posts</h2>
@@ -286,6 +465,7 @@ function LocationRecurrence({ locationId }) {
 
 export default function RecurranceLab() {
   const { activeLocation } = useLocation();
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
