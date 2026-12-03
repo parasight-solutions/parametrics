@@ -75,6 +75,7 @@ function mapValidationError(error) {
       "missing_report_scope",
       "invalid_report_run_status",
       "invalid_report_run_limit",
+      "invalid_report_run_pagination",
     ].includes(code)
   ) {
     error.status = 400;
@@ -334,6 +335,8 @@ function listFilterFromQuery(query = {}) {
     date_from: cleanStr(query.date_from || query.dateFrom, 40) || null,
     date_to: cleanStr(query.date_to || query.dateTo, 40) || null,
     limit: parseListLimit(query.limit),
+    page: query.page,
+    perPage: query.perPage,
   };
 }
 

@@ -227,7 +227,7 @@ const Dashboard = () => {
         >
           <CustomDatepicker
             id="startDate"
-            max={dayjs(params?.endDate).format("YYYY-MM-DD")}
+            max={formatDateToISO(params?.endDate)}
             value={params?.startDate}
             onChange={(e) => {
               changeParams("startDate", e.target.value);
@@ -244,8 +244,8 @@ const Dashboard = () => {
         >
           <CustomDatepicker
             id="endDate"
-            min={dayjs(params?.startDate).format("YYYY-MM-DD")}
-            max={today.format("YYYY-MM-DD")}
+            min={formatDateToISO(params?.startDate)}
+            max={formatDateToISO(today)}
             value={params?.endDate}
             onChange={(e) => {
               changeParams("endDate", e.target.value);

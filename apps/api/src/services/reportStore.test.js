@@ -24,11 +24,13 @@ const later = new Date("2026-05-01T12:30:00.000Z");
 
 function matchesFilter(doc, filter) {
   return Object.entries(filter).every(([key, value]) => {
+    if (key === "$or") return value.some((branch) => matchesFilter(doc, branch));
     if (value && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
       const ops = Object.keys(value);
       return ops.every((op) => {
         const target = doc[key];
         const rhs = value[op];
+        if (op === "$in") return rhs.includes(target ?? null);
         if (op === "$gte") return target instanceof Date && rhs instanceof Date && target.getTime() >= rhs.getTime();
         if (op === "$lte") return target instanceof Date && rhs instanceof Date && target.getTime() <= rhs.getTime();
         if (op === "$gt") return target instanceof Date && rhs instanceof Date && target.getTime() > rhs.getTime();
@@ -36,7 +38,7 @@ function matchesFilter(doc, filter) {
         return false;
       });
     }
-    return doc[key] === value;
+    return (doc[key] ?? null) === value;
   });
 }
 
@@ -95,11 +97,16 @@ class MemoryCollection {
   find(filter, options = {}) {
     const matched = this.docs.filter((item) => matchesFilter(item, filter));
     const sorted = applySort(matched, options.sort);
-    const limited = options.limit ? sorted.slice(0, options.limit) : sorted;
+    const offset = options.skip || 0;
+    const limited = options.limit ? sorted.slice(offset, offset + options.limit) : sorted.slice(offset);
     const projected = limited.map((doc) => applyProjection(doc, options.projection));
     return {
       toArray: async () => projected.map((doc) => structuredClone(doc)),
     };
+  }
+
+  async countDocuments(filter) {
+    return this.docs.filter((item) => matchesFilter(item, filter)).length;
   }
 }
 
@@ -362,6 +369,54 @@ test("listReportRuns rejects a non-positive limit", async () => {
     () => listReportRuns({ organization_id: "org_seed", limit: 0 }, { collections: store }),
     (err) => err.code === "invalid_report_run_limit",
   );
+});
+
+test("paginated report runs count only matching owned rows and sort ties by ID", async () => {
+  const store = collections();
+  const scope = { location_id: "selected", requested_by_user_id: "owner", status: "succeeded" };
+  const atEnd = new Date("2026-05-02T23:59:59.999Z");
+  await store.reportRuns.insertOne({ ...scope, id: "b", user_id: "owner", created_at: atEnd });
+  await store.reportRuns.insertOne({ ...scope, id: "a", user_id: "owner", created_at: atEnd });
+  await store.reportRuns.insertOne({ ...scope, id: "legacy", created_at: fixedNow });
+  for (const excluded of [
+    { location_id: "other" },
+    { requested_by_user_id: "other" },
+    { user_id: "other" },
+    { status: "failed" },
+    { created_at: new Date("2026-05-03T00:00:00.000Z") },
+  ]) {
+    await store.reportRuns.insertOne({ ...scope, id: "excluded", created_at: atEnd, ...excluded });
+  }
+  const filter = {
+    location_id: "selected", user_id: "owner", status: "succeeded",
+    dateFrom: "2026-05-01", dateTo: "2026-05-02", page: 1, perPage: 2,
+  };
+  const options = { collections: store };
+  const first = await listReportRuns(filter, options);
+  const second = await listReportRuns({ ...filter, page: 2 }, options);
+  const empty = await listReportRuns({ ...filter, page: 3 }, options);
+  assert.deepEqual(first.runs.map(({ id }) => id), ["b", "a"]);
+  assert.deepEqual(second.runs.map(({ id }) => id), ["legacy"]);
+  assert.deepEqual(first.pagination, {
+    limit: 2, has_more: true, next_cursor: null, page: 1, perPage: 2, total: 3, totalPages: 2,
+  });
+  assert.equal(second.pagination.has_more, false);
+  assert.deepEqual(empty.runs, []);
+  assert.equal(empty.pagination.total, 3);
+});
+
+test("report pagination rejects invalid integers and impossible calendar dates", async () => {
+  const options = { collections: collections() };
+  for (const pagination of [{ page: 0 }, { page: ["1"] }, { page: 2 ** 53 }, { perPage: "2.5" }]) {
+    await assert.rejects(listReportRuns({ user_id: "owner", location_id: "loc", ...pagination }, options), {
+      code: "invalid_report_run_pagination",
+    });
+  }
+  for (const date of [{ dateFrom: "2026-02-30" }, { dateTo: "2026-04-31" }]) {
+    await assert.rejects(listReportRuns({ user_id: "owner", location_id: "loc", ...date }, options), {
+      code: "invalid_date_range",
+    });
+  }
 });
 
 test("listReportRuns scopes by organization_id and sorts newest first", async () => {

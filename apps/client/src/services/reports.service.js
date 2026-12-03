@@ -21,8 +21,18 @@ export function dashboardReportPayload(locationId, details, range) {
 export const reportsEndpoints = {
   generate: (payload) => api.post("/reports/dashboard-snapshot", payload),
 
-  history: (locationId, signal) =>
-    api.get("/reports/runs", { params: { locationId, limit: 100 }, signal }),
+  getHistory: ({ locationId, page, perPage, status, dateFrom, dateTo }, signal) =>
+    api.get("/reports/runs", {
+      params: {
+        locationId,
+        page,
+        perPage,
+        status: status === "all" ? undefined : status,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+      },
+      signal,
+    }),
 
   download: (runId, format) =>
     api.get(

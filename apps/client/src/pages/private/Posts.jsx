@@ -329,8 +329,12 @@ const Posts = () => {
           />
         </FormField>
 
-        {/* Show All */}
+        <div className="col-span-12 md:col-span-6 self-center">
+          <span className="font-medium">Last synced: </span>
+          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
+        </div>
 
+        {/* Show All */}
         <div className="col-span-12 lg:col-span-6">
           <CustomInput
             icon={Search}
@@ -343,11 +347,6 @@ const Posts = () => {
               if (e.key === "Enter") applyDraftParams(["keyword"]);
             }}
           />
-        </div>
-
-        <div className="col-span-12 md:col-span-6 self-center">
-          <span className="font-medium">Last synced: </span>
-          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
         </div>
       </div>
 

@@ -47,6 +47,44 @@ test("location history scopes canonical and requester-owned historical reports",
   });
 });
 
+test("report listing forwards page, size and filters only after checking the selected location", async () => {
+  const query = {
+    locationId: "loc", page: "2", perPage: "5", status: "failed",
+    dateFrom: "2026-05-01", dateTo: "2026-05-31",
+  };
+  const { pagination } = await listReportRunsForUser({
+    user: { user_id: "owner" },
+    query,
+    deps: {
+      requireUserLocationAccess: async (user, location) => {
+        assert.deepEqual([user, location], ["owner", "loc"]);
+        return { id: location };
+      },
+      listReportRuns: async (filter) => {
+        assert.deepEqual(
+          [filter.user_id, filter.location_id, filter.page, filter.perPage, filter.status, filter.date_from, filter.date_to],
+          ["owner", "loc", "2", "5", "failed", "2026-05-01", "2026-05-31"],
+        );
+        return { runs: [], pagination: { page: 2, perPage: 5, total: 6, totalPages: 2 } };
+      },
+    },
+  });
+  assert.equal(pagination.total, 6);
+  await assert.rejects(listReportRunsForUser({
+    user: { user_id: "owner" },
+    query: { ...query, locationId: "foreign" },
+    deps: {
+      requireUserLocationAccess: async () => { throw Object.assign(new Error("Location denied"), { status: 404 }); },
+      listReportRuns: async () => assert.fail("must deny before listing or counting"),
+    },
+  }), { status: 404 });
+  await assert.rejects(listReportRunsForUser({
+    user: { user_id: "owner" },
+    query: { ...query, page: "0" },
+    deps: { requireUserLocationAccess: async () => ({ id: "loc" }) },
+  }), { status: 400, code: "invalid_report_run_pagination" });
+});
+
 test("location-first downloads reject foreign and conflicting owners before reading storage", async () => {
   for (const run of [
     { user_id: "foreign", requested_by_user_id: "owner", location_id: "loc" },

@@ -159,7 +159,7 @@ const Reviews = () => {
           <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
         </div>
 
-        <div className="col-span-12">
+        <div className="col-span-12 lg:col-span-6">
           <CustomInput
             icon={Search}
             type="search"

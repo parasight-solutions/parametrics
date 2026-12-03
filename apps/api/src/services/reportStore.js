@@ -292,7 +292,7 @@ function parseYmdStart(value) {
     throw makeError("invalid_date_range", "date must be YYYY-MM-DD");
   }
   const d = new Date(`${s}T00:00:00.000Z`);
-  if (Number.isNaN(d.getTime())) {
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) {
     throw makeError("invalid_date_range", "date must be a valid YYYY-MM-DD");
   }
   return d;
@@ -309,7 +309,7 @@ function parseYmdEnd(value) {
     throw makeError("invalid_date_range", "date must be YYYY-MM-DD");
   }
   const d = new Date(`${s}T23:59:59.999Z`);
-  if (Number.isNaN(d.getTime())) {
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) {
     throw makeError("invalid_date_range", "date must be a valid YYYY-MM-DD");
   }
   return d;
@@ -442,12 +442,21 @@ export function buildReportRunListQuery(filter = {}) {
   return query;
 }
 
-async function fetchReportRunListDocs(reportRuns, query, { limit }) {
+function positivePageValue(value, fallback, name) {
+  if (value === undefined || value === null || value === "") return fallback;
+  if ((typeof value !== "string" && typeof value !== "number") ||
+      !/^\d+$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) {
+    throw makeError("invalid_report_run_pagination", `${name} must be a positive integer`);
+  }
+  return Number(value);
+}
+
+async function fetchReportRunListDocs(reportRuns, query, { limit, skip = 0 }) {
   const sort = { created_at: -1, id: -1 };
   const projection = { _id: 0, input_snapshot: 0 };
 
   if (typeof reportRuns.find === "function") {
-    const cursor = reportRuns.find(query, { sort, limit: limit + 1, projection });
+    const cursor = reportRuns.find(query, { sort, skip, limit, projection });
     if (cursor && typeof cursor.toArray === "function") {
       return cursor.toArray();
     }
@@ -465,9 +474,30 @@ async function fetchReportRunListDocs(reportRuns, query, { limit }) {
 export async function listReportRuns(filter = {}, options = {}) {
   const limit = clampLimit(filter.limit);
   const query = buildReportRunListQuery(filter);
+  const paginated = filter.page != null || filter.perPage != null;
+
+  if (paginated) {
+    const page = positivePageValue(filter.page, 1, "page");
+    const perPage = Math.min(positivePageValue(filter.perPage, limit, "perPage"), REPORT_LIST_MAX_LIMIT);
+    const skip = (page - 1) * perPage;
+    if (!Number.isSafeInteger(skip)) {
+      throw makeError("invalid_report_run_pagination", "Requested page is too large");
+    }
+
+    const { reportRuns } = await resolveCollections(options);
+    const total = await reportRuns.countDocuments(query);
+    const docs = skip < total
+      ? await fetchReportRunListDocs(reportRuns, query, { limit: perPage, skip })
+      : [];
+    const totalPages = Math.ceil(total / perPage);
+    return {
+      runs: docs.map(sanitizeReportRunRow),
+      pagination: { limit: perPage, has_more: page < totalPages, next_cursor: null, page, perPage, total, totalPages },
+    };
+  }
 
   const { reportRuns } = await resolveCollections(options);
-  const docs = await fetchReportRunListDocs(reportRuns, query, { limit });
+  const docs = await fetchReportRunListDocs(reportRuns, query, { limit: limit + 1 });
 
   const has_more = docs.length > limit;
   const trimmed = has_more ? docs.slice(0, limit) : docs;
