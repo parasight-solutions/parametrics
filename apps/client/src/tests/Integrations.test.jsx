@@ -3,10 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import Integrations from "./Integrations";
-import { useNotify } from "../../context/notification/useNotify";
-import { useLocation } from "../../context/location/useLocation";
-import { googleSelectionEndpoints } from "../../services/locationFirst.service";
+import Integrations from "../pages/private/Integrations";
+import { useNotify } from "../context/notification/useNotify";
+import { useLocation } from "../context/location/useLocation";
+import { googleSelectionEndpoints } from "../services/locationFirst.service";
 
 vi.mock("../../context/notification/useNotify", () => ({ useNotify: vi.fn() }));
 vi.mock("../../context/location/useLocation", () => ({ useLocation: vi.fn() }));

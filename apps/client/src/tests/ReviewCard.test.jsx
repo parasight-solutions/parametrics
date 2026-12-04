@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import ReviewCard from "./ReviewCard";
+import ReviewCard from "../components/ReviewCard";
 import { NotificationContext } from "../context/notification/useNotify";
 import { reviewsEndpoints } from "../services/reviews.service";
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   getLocalTimeZone,
   validateLocalSchedule,
-} from "./postSchedule";
+} from "../utils/postSchedule";
 
 const moduleUrl = pathToFileURL(
   fileURLToPath(new URL("./postSchedule.js", import.meta.url)),

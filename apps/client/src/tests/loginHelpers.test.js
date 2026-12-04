@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLoginErrorMessage, getPostLoginPath } from "./loginHelpers";
+import { getLoginErrorMessage, getPostLoginPath } from "../pages/authentication/loginHelpers";
 
 describe("getPostLoginPath", () => {
   it("returns the internal route requested by the private-route guard", () => {

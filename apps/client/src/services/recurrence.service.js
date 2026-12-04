@@ -36,16 +36,14 @@ export function buildRecurrenceRulePayload(rule, existing) {
   };
 }
 export const recurrenceEndpoints = {
-  getRule: (locationId, signal) =>
-    api.get("/recurrence", { params: { locationId }, signal }),
+  getRule: (params, signal) => api.get("/recurrence", { params, signal }),
 
-  saveRule: (locationId, payload) =>
-    api.put("/recurrence", payload, { params: { locationId } }),
+  saveRule: (params, payload) => api.put("/recurrence", payload, { params }),
 
-  getProfile: (locationId, signal) =>
-    api.get("/recurrence/profile", { params: { locationId }, signal }),
+  getProfile: (params, signal) =>
+    api.get("/recurrence/profile", { params, signal }),
 
-  saveProfile: (locationId, profile) =>
+  saveProfile: (params, profile) =>
     api.put(
       "/recurrence/profile",
       {
@@ -55,12 +53,11 @@ export const recurrenceEndpoints = {
           .map((item) => item.trim())
           .filter(Boolean),
       },
-      { params: { locationId } },
+      { params },
     ),
 
-  getPosts: ({ locationId, page, perPage }, signal) =>
-    api.get("/recurrence/posts", { params: { locationId, page, perPage }, signal }),
+  getPosts: (params, signal) =>
+    api.get("/recurrence/posts", { params, signal }),
 
-  planNow: (locationId) =>
-    api.post("/recurrence/plan-now", undefined, { params: { locationId } }),
+  planNow: (params) => api.post("/recurrence/plan-now", undefined, { params }),
 };

@@ -90,6 +90,7 @@ const PostFormPage = () => {
       (postId && editablePostId !== postId)
     )
       return;
+
     const { scheduleAt } = data;
     const payload = {
       ...data,

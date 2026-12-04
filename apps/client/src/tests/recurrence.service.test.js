@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { buildRecurrenceRulePayload } from "./recurrence.service";
+import { buildRecurrenceRulePayload } from "../services/recurrence.service";
 
 const rule = { enabled: true, frequency: "daily", count: "2", timezone: "UTC",
   windowStart: "10:00", windowEnd: "18:00", summary: "Write a post" };

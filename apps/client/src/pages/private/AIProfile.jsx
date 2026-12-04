@@ -59,7 +59,11 @@ const AIProfile = () => {
 
     return callApi(
       "savingProfile",
-      () => recurrenceEndpoints.saveProfile(activeLocation, profile),
+      () =>
+        recurrenceEndpoints.saveProfile(
+          { locationId: activeLocation },
+          profile,
+        ),
       {
         onSuccess: ({ data }) => {
           notify.msgSuccess(data?.message || "Location AI profile saved.");
@@ -77,7 +81,8 @@ const AIProfile = () => {
 
     callApi(
       "loadingProfile",
-      () => recurrenceEndpoints.getProfile(activeLocation, signal),
+      () =>
+        recurrenceEndpoints.getProfile({ locationId: activeLocation }, signal),
 
       {
         loading: false,

@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
-import api from "./api.service";
-import { googleSelectionEndpoints, locationEndpoints } from "./locationFirst.service";
-import { recurrenceEndpoints } from "./recurrence.service";
+import api from "../services/api.service";
+import { googleSelectionEndpoints, locationEndpoints } from "../services/locationFirst.service";
+import { recurrenceEndpoints } from "../services/recurrence.service";
 
 vi.mock("./api.service", () => ({
   default: { get: vi.fn(), put: vi.fn(), post: vi.fn() },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isApplicationAuthFailure } from "./authFailure";
+import { isApplicationAuthFailure } from "../services/authFailure";
 
 describe("isApplicationAuthFailure", () => {
   it("recognizes an unauthorized application response", () => {

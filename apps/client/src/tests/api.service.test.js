@@ -1,7 +1,7 @@
 import axios from "axios";
 import { describe, expect, it, vi } from "vitest";
 
-import { handleResponse, handleResponseError } from "./api.service";
+import { handleResponse, handleResponseError } from "../services/api.service";
 
 const successEnvelope = {
   statusCode: 200,

@@ -1,36 +1,11 @@
 import api from "./api.service";
 
-export function dashboardReportPayload(locationId, details, range) {
-  return {
-    location_id: locationId,
-    report_key: "dashboard_snapshot",
-    report_name: "Dashboard snapshot",
-    date_range: { start: range.startDate, end: range.endDate },
-    requested_formats: ["pdf", "xlsx"],
-    dashboard_snapshot: {
-      title: "Google Business Profile performance",
-      provider: "google",
-      metrics: (details.metrics || []).map(({ metric, total }) => ({
-        metric,
-        total,
-      })),
-    },
-  };
-}
-
 export const reportsEndpoints = {
   generate: (payload) => api.post("/reports/dashboard-snapshot", payload),
 
-  getHistory: ({ locationId, page, perPage, status, dateFrom, dateTo }, signal) =>
+  getHistory: (params, signal) =>
     api.get("/reports/runs", {
-      params: {
-        locationId,
-        page,
-        perPage,
-        status: status === "all" ? undefined : status,
-        dateFrom: dateFrom || undefined,
-        dateTo: dateTo || undefined,
-      },
+      params,
       signal,
     }),
 

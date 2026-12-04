@@ -23,7 +23,7 @@ export const postsEndpoints = {
 
   getPost: (postId) => api.get(`/posts/${postId}`),
 
-  syncPosts: ({ locationId }) => api.post("/posts/sync", { locationId }),
+  syncPosts: (params) => api.post("/posts/sync", params),
 
   addPost: (body) =>
     api.post(`/posts`, buildCreatePostFormData(body), {

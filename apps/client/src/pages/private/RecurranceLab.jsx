@@ -54,7 +54,7 @@ const PLAN_WINDOW_CODES = [
   "recurrence_no_slots_in_horizon",
 ];
 
-export default function RecurranceLab() {
+const RecurranceLab = () => {
   const { activeLocation } = useLocation();
 
   const { notify } = useNotify();
@@ -79,7 +79,7 @@ export default function RecurranceLab() {
 
     callApi(
       "loadingRecurrence",
-      () => recurrenceEndpoints.getRule(activeLocation, signal),
+      () => recurrenceEndpoints.getRule({ locationId: activeLocation }, signal),
       {
         loading: false,
         onSuccess: ({ data }) => {
@@ -118,7 +118,7 @@ export default function RecurranceLab() {
       "savingRule",
       () =>
         recurrenceEndpoints.saveRule(
-          activeLocation,
+          { locationId: activeLocation },
           buildRecurrenceRulePayload(rule, savedRule),
         ),
       {
@@ -138,7 +138,7 @@ export default function RecurranceLab() {
     setMessage("");
     return callApi(
       "planningPosts",
-      () => recurrenceEndpoints.planNow(activeLocation),
+      () => recurrenceEndpoints.planNow({ locationId: activeLocation }),
       {
         onSuccess: ({ data, message }) => {
           const planned = data?.planned ?? 0;
@@ -366,4 +366,6 @@ export default function RecurranceLab() {
       )}
     </div>
   );
-}
+};
+
+export default RecurranceLab;

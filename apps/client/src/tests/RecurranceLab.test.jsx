@@ -3,10 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import RecurranceLab from "./RecurranceLab";
-import { LocationContext } from "../../context/location/useLocation";
-import { NotificationContext } from "../../context/notification/useNotify";
-import { recurrenceEndpoints } from "../../services/recurrence.service";
+import RecurranceLab from "../pages/private/RecurranceLab";
+import { LocationContext } from "../context/location/useLocation";
+import { NotificationContext } from "../context/notification/useNotify";
+import { recurrenceEndpoints } from "../services/recurrence.service";
 
 vi.mock("../../components/ui/CustomSelect", () => ({
   default: ({ id, value, onChange, options }) => (

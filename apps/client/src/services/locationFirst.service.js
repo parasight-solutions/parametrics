@@ -10,8 +10,8 @@ export const googleSelectionEndpoints = {
   getAccounts: (signal) =>
     api.get(`${google}/accounts`, { params: { scope: "selected" }, signal }),
 
-  getAccountLocations: (accountName, signal) =>
-    api.get(`${google}/locations/preview`, { params: { accountName }, signal }),
+  getAccountLocations: (params, signal) =>
+    api.get(`${google}/locations/preview`, { params, signal }),
 
   saveConfiguration: (payload) => api.post(`${google}/configure`, payload),
 };
@@ -20,9 +20,9 @@ export const locationEndpoints = {
   getSelectedLocations: (signal) =>
     api.get("/locations", { params: { scope: "selected" }, signal }),
 
-  getImportableLocations: ({ accountName, integrationId }, signal) =>
+  getImportableLocations: (params, signal) =>
     api.get(`${google}/locations`, {
-      params: { scope: "selected", accountName, integrationId },
+      params: { scope: "selected", ...params },
       signal,
     }),
 

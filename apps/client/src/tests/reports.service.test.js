@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dashboardReportPayload } from "./reports.service";
+import { dashboardReportPayload } from "../services/reports.service";
 
 test("report generation carries only selected location scope and the displayed metrics", () => {
   const payload = dashboardReportPayload("location-1", { metrics: [{ metric: "CALL_CLICKS", total: 7, points: [] }] },

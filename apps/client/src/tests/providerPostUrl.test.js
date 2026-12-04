@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isProviderPostUrl, openProviderPost } from "./providerPostUrl";
+import { isProviderPostUrl, openProviderPost } from "../utils/providerPostUrl";
 
 describe("openProviderPost", () => {
   it("identifies only HTTPS values as navigable provider URLs", () => {

@@ -4,10 +4,10 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import Reports from "./Reports";
-import { LocationContext } from "../../context/location/useLocation";
-import { NotificationContext } from "../../context/notification/useNotify";
-import api from "../../services/api.service";
+import Reports from "../pages/private/Reports";
+import { LocationContext } from "../context/location/useLocation";
+import { NotificationContext } from "../context/notification/useNotify";
+import api from "../services/api.service";
 
 vi.mock("../../services/api.service", () => ({ default: { get: vi.fn() } }));
 vi.mock("../../components/ui/CustomSelect", () => ({

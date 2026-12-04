@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getPostDeleteErrorMessage,
   isPostDeleteDisabled,
-} from "./postDeleteUi";
+} from "../utils/postDeleteUi";
 
 describe("getPostDeleteErrorMessage", () => {
   it("uses the actionable backend error message", () => {

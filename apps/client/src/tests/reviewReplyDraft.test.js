@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applySuggestedReply, canSuggestReply } from "./reviewReplyDraft";
+import { applySuggestedReply, canSuggestReply } from "../utils/reviewReplyDraft";
 
 describe("review reply suggestion draft behavior", () => {
   it("allows eligible legacy and active reviews but blocks unavailable reviews", () => {

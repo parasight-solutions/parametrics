@@ -58,16 +58,25 @@ const Reports = () => {
     result?.params === params && result.revision === revision ? result : null;
   const runs = current?.data?.report_runs;
   const pagination = current?.data?.pagination;
+
   const { dateFrom, dateTo } = draftParams;
+
   const invalidDates = Boolean(dateFrom && dateTo && dateFrom > dateTo);
 
   useEffect(() => {
     const controller = new AbortController();
+
     callApi(
       "loadingHistory",
       () =>
         reportsEndpoints.getHistory(
-          { locationId: activeLocation, ...params },
+          {
+            ...params,
+            locationId: activeLocation,
+            status: params.status === "all" ? undefined : params?.status,
+            dateFrom: params.dateFrom || undefined,
+            dateTo: params.dateTo || undefined,
+          },
           controller.signal,
         ),
       {
@@ -98,6 +107,7 @@ const Reports = () => {
         },
       },
     );
+
     return () => controller.abort();
   }, [callApi, changeParams, activeLocation, params, revision]);
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import api from "./api.service";
-import { reviewsEndpoints } from "./reviews.service";
+import api from "../services/api.service";
+import { reviewsEndpoints } from "../services/reviews.service";
 
 describe("reviewsEndpoints.suggestReply", () => {
   it("posts only the selected tone to the review suggestion endpoint", async () => {

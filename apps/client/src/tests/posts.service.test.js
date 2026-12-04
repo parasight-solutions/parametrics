@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import api from "./api.service";
-import { buildCreatePostFormData, postsEndpoints } from "./posts.service";
+import api from "../services/api.service";
+import { buildCreatePostFormData, postsEndpoints } from "../services/posts.service";
 
 vi.mock("./api.service", () => ({
   default: { post: vi.fn(), patch: vi.fn() },

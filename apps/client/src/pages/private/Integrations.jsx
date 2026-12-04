@@ -21,7 +21,7 @@ import useApi from "../../hooks/useApi";
 import { useNotify } from "../../context/notification/useNotify.js";
 import { useLocation as useLocationScope } from "../../context/location/useLocation";
 
-export default function Integrations() {
+const Integrations = () => {
   const { notify } = useNotify();
   const { refreshLocations } = useLocationScope();
 
@@ -115,7 +115,7 @@ export default function Integrations() {
       "loadingLocations",
       () =>
         googleSelectionEndpoints.getAccountLocations(
-          selectedAccount,
+          { accountName: selectedAccount },
           controller.signal,
         ),
       {
@@ -412,4 +412,6 @@ export default function Integrations() {
       </section>
     </div>
   );
-}
+};
+
+export default Integrations;
