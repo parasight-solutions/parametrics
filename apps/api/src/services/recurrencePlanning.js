@@ -42,13 +42,13 @@ export function buildRecurrencePostDocument({
   };
 }
 
-export async function insertPlannedPost(posts, document, { enqueue }) {
+export async function insertPlannedPost(posts, document) {
   const result = await posts.updateOne(
     { recurrence_key: document.recurrence_key },
     { $setOnInsert: document },
     { upsert: true },
   );
-  if (!result.upsertedCount) return false;
-  await enqueue(document.id);
-  return true;
+  if (result.upsertedCount === 1) return true;
+  if (result.matchedCount === 1) return false;
+  throw new Error("Recurrence upsert neither inserted nor matched a post");
 }

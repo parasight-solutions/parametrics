@@ -1,5 +1,4 @@
 // apps/api/src/services/recurrencePlanner.js
-// apps/api/src/services/recurrencePlanner.js
 import crypto from "crypto";
 import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
@@ -13,17 +12,8 @@ let genQ;
 
 const LIMIT_UPSERTS_PER_RULE = 200;
 
-const HORIZON = {
-  daily: 30,
-  weekly: 84,
-  monthly: 365,
-  yearly: 365,
-};
-
-const PLAN_HORIZON_DAYS = Math.max(
-  1,
-  Math.min(30, Number(process.env.RECURRENCE_PLAN_HORIZON_DAYS || 1))
-);
+const DEFAULT_HORIZON_DAYS = 1;
+const GENERATION_DISPATCH_TIMEOUT_MS = 3_000;
 
 function parseHHMM(hhmm) {
   const m = String(hhmm || "").match(/^(\d{2}):(\d{2})$/);
@@ -53,35 +43,31 @@ function timesInWindow(dayLocal, count, winStartMin, winEndMin) {
 
 async function enqueueGenerate(postId) {
   genQ ||= (await import("../lib/queues.js")).makeQueue("post-generate");
-  const jobId = `gen_${postId}`;
+  // Use the same job ID as pending-draft recovery, including when a queue write completes late.
+  await genQ.add("generate", { postId }, {
+    jobId: `gen_${postId}`,
+    attempts: 5,
+    backoff: { type: "exponential", delay: 2000 },
+    removeOnComplete: 2000,
+    removeOnFail: 2000,
+  });
+}
 
+async function countConfirmedJobs(ids, enqueue, timeoutMs) {
+  if (!ids.length) return 0;
+  let queued = 0;
+  let timer;
   try {
-    const existing = await genQ.getJob(jobId);
-
-    if (existing) {
-      const state = await existing.getState().catch(() => null);
-
-      // If job is finished, we can safely replace it (post may have been reset to pending)
-      if (state === "completed" || state === "failed") {
-        await existing.remove().catch(() => { });
-      } else {
-        return; // waiting/active/delayed -> don't duplicate
-      }
-    }
-
-    await genQ.add(
-      "generate",
-      { postId },
-      {
-        jobId,
-        attempts: 5,
-        backoff: { type: "exponential", delay: 2000 },
-        removeOnComplete: 2000,
-        removeOnFail: 2000,
-      }
-    );
-  } catch (e) {
-    console.error("[recurrence] enqueue generate failed", { postId, err: e?.message || e });
+    await Promise.race([
+      Promise.allSettled(ids.map(async (id) => {
+        await enqueue(id);
+        queued++;
+      })),
+      new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+    ]);
+    return queued;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -111,55 +97,67 @@ export async function planForRule(rule, dependencies = {}) {
   const rules = await getCollection("recurrence_rules");
 
   const tz = rule.timezone || "Asia/Kolkata";
-  const nowLocal = (dependencies.now ? DateTime.fromJSDate(dependencies.now) : DateTime.utc()).setZone(tz);
+  const now = dependencies.now || new Date();
+  const nowLocal = DateTime.fromJSDate(now).setZone(tz);
 
-  const winStartMin = parseHHMM(rule.window_start || "10:00") ?? 600;
-  const winEndMin = parseHHMM(rule.window_end || "18:00") ?? 1080;
+  const winStartMin = parseHHMM(rule.window_start || "10:00");
+  const winEndMin = parseHHMM(rule.window_end || "18:00");
 
   const freq = String(rule.frequency || "weekly").toLowerCase();
 
-  // 🔒 Always clamp planning to a small horizon (default 1 day)
-  const endLocal = nowLocal.startOf("day").plus({ days: PLAN_HORIZON_DAYS });
+  const horizonDays = Math.max(1, Math.min(30, Number(
+    (dependencies.env || process.env).RECURRENCE_PLAN_HORIZON_DAYS || DEFAULT_HORIZON_DAYS
+  )));
+  const startLocal = nowLocal.startOf("day");
+  const endLocal = startLocal.plus({ days: Number.isFinite(horizonDays) ? horizonDays : DEFAULT_HORIZON_DAYS });
   const endMs = endLocal.toMillis();
 
   const { location: loc } = await (dependencies.requireAccess || requireAiRecurrenceLocationAccess)({
     userId: rule.user_id, locationId: rule.location_id, provider: "google",
   });
-  let aiProfile = null;
-  {
-    try {
-      aiProfile = await requireLocationAiProfile(rule.user_id, rule.location_id, {
-        profilesCollection: await getCollection("location_ai_profiles"),
-      });
-    } catch (error) {
-      await rules.updateOne(
-        { id: rule.id, user_id: rule.user_id },
-        { $set: { last_error: error?.code || "location_ai_profile_missing", updated_at: new Date() } }
-      );
-      return { planned: 0, error: error?.code || "location_ai_profile_missing" };
-    }
-  }
+  const scope = { id: rule.id, user_id: rule.user_id, location_id: rule.location_id };
+  const rejectConfiguration = async (reason) => {
+    await rules.updateOne(scope, { $set: { last_error: reason, updated_at: now } });
+    return { planned: 0, reason };
+  };
 
   if (!loc?.integration_id || !loc?.provider_account_name || !loc?.provider_location_name) {
-    await rules.updateOne(
-      { id: rule.id, user_id: rule.user_id },
-      { $set: { last_error: "location_not_bound", updated_at: new Date() } }
-    );
-    return { planned: 0, error: "location_not_bound" };
+    return rejectConfiguration("location_not_bound");
+  }
+
+  const count = Math.max(1, Math.min(30, Number(rule.count || 1)));
+  if (!nowLocal.isValid || !Number.isInteger(count) || winStartMin === null || winEndMin === null ||
+      winStartMin >= winEndMin || !["daily", "weekly", "monthly", "yearly"].includes(freq)) {
+    return rejectConfiguration("recurrence_invalid_configuration");
+  }
+
+  let aiProfile;
+  try {
+    aiProfile = await requireLocationAiProfile(rule.user_id, rule.location_id, {
+      profilesCollection: await getCollection("location_ai_profiles"),
+    });
+  } catch (error) {
+    const reason = error?.code?.startsWith?.("location_ai_profile_") ? error.code : "recurrence_planning_failed";
+    return rejectConfiguration(reason);
   }
 
   const occurrences = [];
-  const count = Math.max(1, Math.min(30, Number(rule.count || 1)));
+  let elapsedSlots = 0;
+  const cutoff = nowLocal.plus({ minutes: 2 }).toMillis();
+  const startMs = startLocal.toMillis();
+  const recordSlot = (tLocal, seq) => {
+    const time = tLocal.toMillis();
+    if (time < startMs || time >= endMs) return;
+    if (time <= cutoff) elapsedSlots++;
+    else occurrences.push({ tLocal, seq });
+  };
 
   if (freq === "daily") {
     let d = nowLocal.startOf("day");
     while (d < endLocal && occurrences.length < LIMIT_UPSERTS_PER_RULE) {
       const ts = timesInWindow(d, count, winStartMin, winEndMin);
       for (let i = 0; i < ts.length && occurrences.length < LIMIT_UPSERTS_PER_RULE; i++) {
-        const tLocal = ts[i];
-        if (tLocal <= nowLocal.plus({ minutes: 2 })) continue;
-        if (tLocal.toMillis() >= endMs) continue; // 🔒 horizon clamp
-        occurrences.push({ tLocal, seq: i + 1 });
+        recordSlot(ts[i], i + 1);
       }
       d = d.plus({ days: 1 });
     }
@@ -178,10 +176,7 @@ export async function planForRule(rule, dependencies = {}) {
         const ts = timesInWindow(dayLocal, c, winStartMin, winEndMin);
 
         for (let i = 0; i < ts.length && occurrences.length < LIMIT_UPSERTS_PER_RULE; i++) {
-          const tLocal = ts[i];
-          if (tLocal <= nowLocal.plus({ minutes: 2 })) continue;
-          if (tLocal.toMillis() >= endMs) continue; // 🔒 horizon clamp
-          occurrences.push({ tLocal, seq: `${weekStart.toISODate()}_${day}_${i + 1}` });
+          recordSlot(ts[i], `${weekStart.toISODate()}_${day}_${i + 1}`);
         }
       }
 
@@ -195,9 +190,7 @@ export async function planForRule(rule, dependencies = {}) {
         const dayIndex = Math.min(daysInMonth, Math.floor((i * (daysInMonth - 1)) / Math.max(1, count - 1)) + 1);
         const dayLocal = mStart.set({ day: dayIndex }).startOf("day");
         const [tLocal] = timesInWindow(dayLocal, 1, winStartMin, winEndMin);
-        if (tLocal <= nowLocal.plus({ minutes: 2 })) continue;
-        if (tLocal.toMillis() >= endMs) continue; // 🔒 horizon clamp
-        occurrences.push({ tLocal, seq: `${mStart.toFormat("yyyy-LL")}_${i + 1}` });
+        recordSlot(tLocal, `${mStart.toFormat("yyyy-LL")}_${i + 1}`);
       }
       mStart = mStart.plus({ months: 1 });
     }
@@ -209,13 +202,13 @@ export async function planForRule(rule, dependencies = {}) {
       const day = Math.min(15, m.daysInMonth);
       const dayLocal = m.set({ day }).startOf("day");
       const [tLocal] = timesInWindow(dayLocal, 1, winStartMin, winEndMin);
-      if (tLocal <= nowLocal.plus({ minutes: 2 })) continue;
-      if (tLocal.toMillis() >= endMs) continue; // 🔒 horizon clamp
-      occurrences.push({ tLocal, seq: `${m.toFormat("yyyy-LL")}_${i + 1}` });
+      recordSlot(tLocal, `${m.toFormat("yyyy-LL")}_${i + 1}`);
     }
   }
 
-  let inserted = 0;
+  const insertedIds = [];
+  let alreadyPlanned = 0;
+  let failedSlots = 0;
 
   for (const occ of occurrences) {
     const tLocal = occ.tLocal;
@@ -231,24 +224,49 @@ export async function planForRule(rule, dependencies = {}) {
       recurrenceKey,
       legacyOrganizationId: null,
       aiProfile,
+      now,
     });
 
     try {
-      if (await insertPlannedPost(posts, doc, { enqueue: dependencies.enqueue || enqueueGenerate })) inserted++;
+      if (await insertPlannedPost(posts, doc)) insertedIds.push(doc.id);
+      else alreadyPlanned++;
     } catch (e) {
-      if (!String(e?.message || "").includes("E11000")) {
-        await rules.updateOne(
-          { id: rule.id, user_id: rule.user_id },
-          { $set: { last_error: e?.message || "plan_failed", updated_at: new Date() } }
-        );
+      if (e?.code === 11000 && (e.keyPattern?.recurrence_key === 1 || e.keyValue?.recurrence_key === recurrenceKey)) {
+        alreadyPlanned++;
+      } else {
+        failedSlots++;
+        (dependencies.logger || console).error("[recurrence] slot insert failed", { ruleId: rule.id, code: e?.code });
       }
     }
   }
 
-  await rules.updateOne(
-    { id: rule.id, user_id: rule.user_id },
-    { $set: { last_planned_at: new Date(), last_error: null, updated_at: new Date() } }
+  const planned = insertedIds.length;
+  const queued = await countConfirmedJobs(
+    insertedIds, dependencies.enqueue || enqueueGenerate,
+    dependencies.dispatchTimeoutMs ?? GENERATION_DISPATCH_TIMEOUT_MS,
   );
+  const pendingGeneration = planned - queued;
+  if (pendingGeneration) {
+    (dependencies.logger || console).warn("[recurrence] generation dispatch unconfirmed", { ruleId: rule.id, pendingGeneration });
+  }
+  let reason;
+  if (failedSlots) reason = "recurrence_planning_failed";
+  else if (pendingGeneration) reason = "recurrence_generation_pending";
+  else if (planned) reason = "recurrence_planned";
+  else if (alreadyPlanned) reason = "recurrence_slots_already_planned";
+  else if (elapsedSlots) reason = "recurrence_no_future_slots";
+  else reason = "recurrence_no_slots_in_horizon";
 
-  return { planned: inserted, error: null };
+  const update = { last_planned_at: now, updated_at: now };
+  // A no-op cannot confirm that a previous database or dispatch problem was resolved.
+  if (failedSlots || pendingGeneration) update.last_error = reason;
+  else if (planned) update.last_error = null;
+  try {
+    await rules.updateOne(scope, { $set: update });
+  } catch (e) {
+    (dependencies.logger || console).error("[recurrence] failed to record planning result", { ruleId: rule.id, code: e?.code });
+    if (!planned) throw e;
+    reason = "recurrence_planning_failed";
+  }
+  return { planned, reason, eligibleSlots: occurrences.length, alreadyPlanned, elapsedSlots, failedSlots, queued, pendingGeneration };
 }

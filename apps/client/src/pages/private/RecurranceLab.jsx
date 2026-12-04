@@ -43,6 +43,12 @@ const frequencyOptions = [
   { value: "yearly", label: "Yearly" },
 ];
 
+const PLAN_WINDOW_CODES = [
+  "recurrence_slots_already_planned",
+  "recurrence_no_future_slots",
+  "recurrence_no_slots_in_horizon",
+];
+
 function LocationRecurrence({ locationId }) {
   const { notify } = useNotify();
 
@@ -159,27 +165,43 @@ function LocationRecurrence({ locationId }) {
   };
 
   const planPosts = () => {
+    if (loading.planningPosts) return;
     setMessage("");
     return callApi(
       "planningPosts",
       () => recurrenceEndpoints.planNow(locationId),
       {
-        onSuccess: async ({ data }) => {
-          if (data.error) {
-            setMessage(
-              data.error.startsWith("location_ai_profile_")
-                ? "Save a valid location AI profile before planning."
-                : data.error,
-            );
+        onSuccess: async ({ data, message }) => {
+          const planned = data?.planned ?? 0;
+          if (planned < 1) {
+            notify.msgWarning("No posts were planned.");
             return;
           }
-          const { data: result } =
-            await recurrenceEndpoints.getPosts(locationId);
-          setPosts(result.posts || []);
-          setMessage(`Planned ${data.planned || 0} posts.`);
+          const count = `Planned ${planned} ${planned === 1 ? "post" : "posts"}.`;
+          if (
+            data.failedSlots ||
+            data.reason === "recurrence_planning_failed"
+          ) {
+            notify.msgWarning(
+              message || `${count} Planning did not complete successfully.`,
+            );
+          } else if (data.pendingGeneration) {
+            notify.msgWarning(
+              message || `${count} Some generation jobs are still pending.`,
+            );
+          } else {
+            notify.msgSuccess(count);
+          }
+          await refreshPosts();
         },
-        onError: (error) =>
-          setMessage(error.message || "Unable to plan posts."),
+        onError: (error) => {
+          const message = error?.message || "Unable to plan posts.";
+          if (PLAN_WINDOW_CODES.includes(error?.errors?.[0]?.code)) {
+            notify.msgWarning(message);
+          } else {
+            notify.msgError(message);
+          }
+        },
       },
     );
   };

@@ -353,7 +353,32 @@ router.get("/posts", authenticate, async (req, res) => {
   }
 });
 
-router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => {
+const PLAN_ERRORS = {
+  recurrence_slots_already_planned: [409, "All available posting slots are already planned.", "Wait for the next eligible posting window."],
+  recurrence_no_future_slots: [409, "No future posting slots remain in the current planning window.", "Try in the next posting window or adjust the rule."],
+  recurrence_no_slots_in_horizon: [409, "This rule has no posting slots within the current planning horizon.", "Try when the next posting window is closer."],
+  recurrence_rule_not_enabled: [404, "No enabled recurrence rule exists for this location.", "Save and enable a rule before planning."],
+  recurrence_invalid_configuration: [409, "The saved recurrence rule has an invalid schedule.", "Review its timezone, frequency, post count, and posting window."],
+  location_not_bound: [409, "This location needs a valid Google connection.", "Reconnect Google and verify the selected location."],
+  location_ai_profile_missing: [409, "Save a location AI profile before planning posts.", "Open the location AI profile and save your settings."],
+  location_ai_profile_ambiguous: [409, "More than one AI profile matches this location.", "Resolve the profile conflict before planning posts."],
+  location_ai_profile_version_unsupported: [409, "The location AI profile uses an unsupported version.", "Update the profile before planning posts."],
+  recurrence_planning_failed: [503, "Unable to save newly planned posts right now.", "Try again shortly."],
+};
+
+function planError(res, reason) {
+  const code = Object.hasOwn(PLAN_ERRORS, reason) ? reason : "recurrence_planning_failed";
+  const [statusCode, message, guidance] = PLAN_ERRORS[code];
+  return sendError(res, { statusCode, message, errors: [{ code, message: guidance }] });
+}
+
+export async function planNowHandler(req, res, {
+  requireAccess = requireAiRecurrenceLocationAccess,
+  getCollection = col,
+  plan = planForRule,
+  writeSuccessAudit = auditSuccess,
+  writeFailureAudit = auditFailure,
+} = {}) {
   let auditTarget = {};
   try {
     const userId = req.user.user_id;
@@ -362,7 +387,7 @@ router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => 
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc, membership, authorizationMode } = await requireAiRecurrenceLocationAccess({
+    const { location: loc, membership, authorizationMode } = await requireAccess({
       userId,
       locationId,
       provider: "google",
@@ -379,7 +404,7 @@ router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => 
         : { membership_role: membership?.role || null },
     };
 
-    const rules = await col("recurrence_rules");
+    const rules = await getCollection("recurrence_rules");
     const rule = await rules.findOne(
       {
         ...buildAiRecurrenceScope(loc),
@@ -389,27 +414,35 @@ router.post("/plan-now", authenticate, generationRateLimit, async (req, res) => 
     );
 
     if (!rule) {
-      return sendError(res, { statusCode: 404, message: "enabled rule not found", errors: [{ code: "not_found", message: "enabled rule not found" }] });
+      return planError(res, "recurrence_rule_not_enabled");
     }
 
-    const out = await planForRule(rule);
-    await auditSuccess(req, "recurrence.plan_now", {
+    const out = await plan(rule);
+    const writeAudit = out.planned ? writeSuccessAudit : writeFailureAudit;
+    await writeAudit(req, "recurrence.plan_now", {
       ...auditTarget,
       target_id: rule.id,
       metadata: {
         ...(auditTarget.metadata || {}),
-        planned: out?.planned ?? null,
-        skipped: out?.skipped ?? null,
+        ...out,
       },
     });
-    return sendSuccess(res, { data: { ok: true, ...out }, message: "Recurrence plan queued" });
+    if (!out.planned) return planError(res, out.reason);
+    const created = out.planned === 1 ? "Planned 1 post." : `Planned ${out.planned} posts.`;
+    const message = out.failedSlots || out.reason === "recurrence_planning_failed"
+      ? `${created} Planning did not complete successfully.`
+      : out.pendingGeneration ? `${created} Some generation jobs are still pending.` : created;
+    return sendSuccess(res, { data: { ok: true, ...out }, message });
   } catch (e) {
-    await auditFailure(req, "recurrence.plan_now", {
+    await writeFailureAudit(req, "recurrence.plan_now", {
       ...auditTarget,
-      metadata: { ...(auditTarget.metadata || {}), reason: e?.message || e?.code || "server_error" },
+      metadata: { ...(auditTarget.metadata || {}), reason: e?.code || "recurrence_planning_failed" },
     });
-    return toApiError(res, e);
+    if (e?.status && e?.code) return toApiError(res, e);
+    return planError(res, "recurrence_planning_failed");
   }
-});
+}
+
+router.post("/plan-now", authenticate, generationRateLimit, planNowHandler);
 
 export default router;
