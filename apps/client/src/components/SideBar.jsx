@@ -11,6 +11,7 @@ import {
   FileText,
   Repeat,
   Cog,
+  UserPen,
 } from "lucide-react";
 
 import { useAuth } from "../context/auth/useAuth";
@@ -45,6 +46,11 @@ const NAV_ITEMS = [
     name: "Tools",
     icon: Cog,
     children: [
+      {
+        name: "AI Profile",
+        path: "profile",
+        icon: UserPen,
+      },
       {
         name: "Recurrence Lab",
         path: "recurrence",

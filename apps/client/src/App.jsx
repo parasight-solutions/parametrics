@@ -21,6 +21,7 @@ import PostFormPage from "./pages/private/PostFormPage";
 
 import { useAuth } from "./context/auth/useAuth";
 import { LocationProvider } from "./context/location/LocationContext";
+import AIProfile from "./pages/private/AIProfile";
 
 const GuestWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();
@@ -69,6 +70,7 @@ const App = () => {
             </Route>
             <Route path="reviews" element={<Reviews />} />
             <Route path="reports" element={<Reports />} />
+            <Route path="profile" element={<AIProfile />} />
             <Route path="recurrence" element={<RecurranceLab />} />
           </Route>
         </Route>

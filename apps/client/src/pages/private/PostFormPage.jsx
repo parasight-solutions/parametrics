@@ -28,7 +28,6 @@ import { useLocation as useLocationScope } from "../../context/location/useLocat
 
 import { useNotify } from "../../context/notification/useNotify";
 
-
 const PostFormPage = () => {
   const { notify } = useNotify();
 
@@ -73,10 +72,7 @@ const PostFormPage = () => {
       onSuccess: ({ data }) => {
         const { post } = data || {};
         const postLocation = post?.location_id || post?.locationId;
-        if (
-          (!activeLocation || postLocation !== activeLocation)
-        )
-          return;
+        if (!activeLocation || postLocation !== activeLocation) return;
         setEditablePostId(postId);
         reset({
           ...post,
@@ -89,9 +85,9 @@ const PostFormPage = () => {
 
   const onSubmit = (data) => {
     if (
-      (!activeLocation ||
-        data.locationId !== activeLocation ||
-        (postId && editablePostId !== postId))
+      !activeLocation ||
+      data.locationId !== activeLocation ||
+      (postId && editablePostId !== postId)
     )
       return;
     const { scheduleAt } = data;
@@ -134,9 +130,7 @@ const PostFormPage = () => {
     fetchPost();
   }, [fetchPost]);
 
-  if (
-    (!activeLocation || (postId && editablePostId !== postId))
-  ) {
+  if (!activeLocation || (postId && editablePostId !== postId)) {
     return (
       <p role="status">
         {loading?.postLoading
@@ -155,7 +149,7 @@ const PostFormPage = () => {
 
       <form
         onSubmit={handleSubmit(onSubmit)}
-        className="grid grid-cols-2 gap-6"
+        className="p-6 grid grid-cols-2 gap-6 border border-gray-300 rounded-xl"
       >
         {/* Location */}
         <FormField

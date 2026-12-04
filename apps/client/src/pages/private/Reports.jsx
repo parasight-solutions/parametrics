@@ -122,75 +122,74 @@ const Reports = () => {
         )}
       </PageHeader>
 
+      {/* Filters */}
+      <div className="grid grid-cols-12 gap-6 rounded-xl border border-gray-300 p-6">
+        <FormField
+          id="report-status"
+          label="Status"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+        >
+          <CustomSelect
+            id="report-status"
+            value={params.status}
+            options={STATUS_OPTIONS}
+            required
+            onChange={(status) => changeParams("status", status)}
+          />
+        </FormField>
+
+        <FormField
+          id="report-date-from"
+          label="From date (UTC)"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+        >
+          <CustomDatepicker
+            id="report-date-from"
+            icon={Calendar}
+            max={formatDateToISO(params?.endDate)}
+            value={params?.dateFrom}
+            onChange={(event) => changeParams("dateFrom", event.target.value)}
+          />
+        </FormField>
+
+        <FormField
+          id="report-date-to"
+          label="To date (UTC)"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+        >
+          <CustomDatepicker
+            id="report-date-to"
+            min={formatDateToISO(params?.startDate)}
+            max={formatDateToISO(today)}
+            icon={Calendar}
+            value={params?.dateTo}
+            onChange={(event) => changeParams("dateTo", event.target.value)}
+          />
+        </FormField>
+
+        <FormField
+          id="report-page-size"
+          label="Reports per page"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+        >
+          <CustomSelect
+            id="report-page-size"
+            value={params.perPage}
+            options={PAGE_SIZE_OPTIONS}
+            required
+            onChange={(perPage) => changeParams("perPage", Number(perPage))}
+          />
+        </FormField>
+
+        {invalidDates && (
+          <p role="alert" className="col-span-12 text-red-700">
+            From date must be on or before To date.
+          </p>
+        )}
+      </div>
+
       {activeLocation ? (
         <>
-          <div className="grid grid-cols-12 gap-6 rounded-xl border border-gray-300 p-6">
-            <FormField
-              id="report-status"
-              label="Status"
-              colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
-            >
-              <CustomSelect
-                id="report-status"
-                value={params.status}
-                options={STATUS_OPTIONS}
-                required
-                onChange={(status) => changeParams("status", status)}
-              />
-            </FormField>
-
-            <FormField
-              id="report-date-from"
-              label="From date (UTC)"
-              colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
-            >
-              <CustomDatepicker
-                id="report-date-from"
-                icon={Calendar}
-                max={formatDateToISO(params?.endDate)}
-                value={params?.dateFrom}
-                onChange={(event) =>
-                  changeParams("dateFrom", event.target.value)
-                }
-              />
-            </FormField>
-
-            <FormField
-              id="report-date-to"
-              label="To date (UTC)"
-              colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
-            >
-              <CustomDatepicker
-                id="report-date-to"
-                min={formatDateToISO(params?.startDate)}
-                max={formatDateToISO(today)}
-                icon={Calendar}
-                value={params?.dateTo}
-                onChange={(event) => changeParams("dateTo", event.target.value)}
-              />
-            </FormField>
-
-            <FormField
-              id="report-page-size"
-              label="Reports per page"
-              colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
-            >
-              <CustomSelect
-                id="report-page-size"
-                value={params.perPage}
-                options={PAGE_SIZE_OPTIONS}
-                required
-                onChange={(perPage) => changeParams("perPage", Number(perPage))}
-              />
-            </FormField>
-
-            {invalidDates && (
-              <p role="alert" className="col-span-12 text-red-700">
-                From date must be on or before To date.
-              </p>
-            )}
-          </div>
-
           {current?.error && <p role="alert">{current.error}</p>}
 
           {!current && (

@@ -18,6 +18,7 @@ import {
 
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
+import { TIMEZONE_OPTIONS } from "../../constant";
 
 const defaultRule = {
   enabled: false,
@@ -58,19 +59,12 @@ function LocationRecurrence({ locationId }) {
   const [message, setMessage] = useState("");
 
   const {
-    register: registerProfile,
-    reset: resetProfile,
-    handleSubmit: handleProfileSubmit,
-    formState: { errors: profileErrors },
-  } = useForm();
-
-  const {
     register,
-    reset: resetRule,
-    handleSubmit: handleRuleSubmit,
+    reset,
+    handleSubmit,
     control,
     getValues,
-    formState: { errors: ruleErrors },
+    formState: { errors },
   } = useForm({ defaultValues: defaultRule });
 
   useEffect(() => {
@@ -82,17 +76,16 @@ function LocationRecurrence({ locationId }) {
       () =>
         Promise.all([
           recurrenceEndpoints.getRule(locationId, signal),
-          recurrenceEndpoints.getProfile(locationId, signal),
           recurrenceEndpoints.getPosts(locationId, signal),
         ]),
       {
         loading: false,
-        onSuccess: ([ruleResult, profileResult, postsResult]) => {
+        onSuccess: ([ruleResult, postsResult]) => {
           if (signal.aborted) return;
 
           const rule = ruleResult.data.rule || {};
-          const profile = profileResult.data.profile || {};
-          resetRule({
+
+          reset({
             enabled: rule.enabled ?? defaultRule.enabled,
             ai_image_enabled:
               rule.ai_image_enabled ?? defaultRule.ai_image_enabled,
@@ -104,16 +97,7 @@ function LocationRecurrence({ locationId }) {
             windowEnd: rule.window_end || defaultRule.windowEnd,
             summary: rule.template_summary || "",
           });
-          resetProfile({
-            name: profile.name || "",
-            website: profile.website || "",
-            industry: profile.industry || "",
-            description: profile.description || "",
-            timezone: profile.timezone || defaultRule.timezone,
-            language_code: profile.language_code || "",
-            tone: profile.onboarding?.tone || "",
-            keywords: (profile.keywords || []).join(", "),
-          });
+
           setPosts(postsResult.data.posts || []);
           setSavedRule(rule);
         },
@@ -125,23 +109,7 @@ function LocationRecurrence({ locationId }) {
     );
 
     return () => controller.abort();
-  }, [callApi, locationId, resetProfile, resetRule]);
-
-  const saveProfile = (profile) => {
-    setMessage("");
-    return callApi(
-      "savingProfile",
-      () => recurrenceEndpoints.saveProfile(locationId, profile),
-      {
-        onSuccess: ({ data }) => {
-          notify.msgSuccess(data?.message || "Location AI profile saved.");
-        },
-        onError: (error) => {
-          notify.msgError(error?.message || "Unable to save the AI profile.");
-        },
-      },
-    );
-  };
+  }, [callApi, locationId, reset]);
 
   const saveRule = (rule) => {
     setMessage("");
@@ -234,81 +202,7 @@ function LocationRecurrence({ locationId }) {
     <div className="space-y-5 text-sm">
       <form
         className="space-y-4 rounded-xl border border-gray-300 p-5"
-        onSubmit={handleProfileSubmit(saveProfile)}
-      >
-        <h2 className="font-semibold">Location AI profile</h2>
-
-        <fieldset disabled={locked} className="grid gap-6 md:grid-cols-2">
-          <FormField
-            id="profile-name"
-            label="Business name"
-            required
-            error={profileErrors.name?.message}
-          >
-            <CustomInput
-              id="profile-name"
-              {...registerProfile("name", {
-                validate: (value) =>
-                  Boolean(value.trim()) || "Enter the business name.",
-              })}
-            />
-          </FormField>
-
-          <FormField id="profile-website" label="Website">
-            <CustomInput id="profile-website" {...registerProfile("website")} />
-          </FormField>
-
-          <FormField id="profile-industry" label="Industry">
-            <CustomInput
-              id="profile-industry"
-              {...registerProfile("industry")}
-            />
-          </FormField>
-
-          <FormField id="profile-description" label="Description">
-            <CustomInput
-              id="profile-description"
-              {...registerProfile("description")}
-            />
-          </FormField>
-
-          <FormField id="profile-timezone" label="Timezone">
-            <CustomInput
-              id="profile-timezone"
-              {...registerProfile("timezone")}
-            />
-          </FormField>
-
-          <FormField id="profile-language" label="Language">
-            <CustomInput
-              id="profile-language"
-              {...registerProfile("language_code")}
-            />
-          </FormField>
-
-          <FormField id="profile-tone" label="Writing tone">
-            <CustomInput id="profile-tone" {...registerProfile("tone")} />
-          </FormField>
-
-          <FormField id="profile-keywords" label="Keywords (comma separated)">
-            <CustomInput
-              id="profile-keywords"
-              {...registerProfile("keywords")}
-            />
-          </FormField>
-        </fieldset>
-
-        <CustomButton
-          type="submit"
-          name="Save AI profile"
-          loading={loading.savingProfile}
-          disabled={locked}
-        />
-      </form>
-
-      <form
-        className="space-y-4 rounded-xl border border-gray-300 p-5"
-        onSubmit={handleRuleSubmit(saveRule)}
+        onSubmit={handleSubmit(saveRule)}
       >
         <h2 className="font-semibold">Recurrence rule</h2>
 
@@ -367,7 +261,7 @@ function LocationRecurrence({ locationId }) {
           <FormField
             id="rule-count"
             label="Posts per period"
-            error={ruleErrors.count?.message}
+            error={errors.count?.message}
           >
             <CustomInput
               id="rule-count"
@@ -384,13 +278,27 @@ function LocationRecurrence({ locationId }) {
           </FormField>
 
           <FormField id="rule-timezone" label="Schedule timezone">
-            <CustomInput id="rule-timezone" {...register("timezone")} />
+            <Controller
+              name="timezone"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="rule-timezone"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={TIMEZONE_OPTIONS}
+                  required
+                  disabled={locked}
+                />
+              )}
+            />
           </FormField>
 
           <FormField
             id="rule-window-start"
             label="Window start"
-            error={ruleErrors.windowStart?.message}
+            error={errors.windowStart?.message}
           >
             <CustomInput
               id="rule-window-start"
@@ -404,7 +312,7 @@ function LocationRecurrence({ locationId }) {
           <FormField
             id="rule-window-end"
             label="Window end"
-            error={ruleErrors.windowEnd?.message}
+            error={errors.windowEnd?.message}
           >
             <CustomInput
               id="rule-window-end"
@@ -420,7 +328,7 @@ function LocationRecurrence({ locationId }) {
           <FormField
             id="rule-summary"
             label="Post instructions"
-            error={ruleErrors.summary?.message}
+            error={errors.summary?.message}
           >
             <CustomTextarea
               id="rule-summary"
