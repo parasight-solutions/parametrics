@@ -1,6 +1,76 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { locationAiProfileHandler, parseLocationAiProfilePatch, planNowHandler } from "./recurrence.js";
+import { locationAiProfileHandler, parseLocationAiProfilePatch, planNowHandler, recurringPostsHandler } from "./recurrence.js";
+
+test("recurring posts count and sort only the authorized location's recurrence records", async () => {
+  const docs = [
+    { id: "a", planned_for: "2026-12-05", user_id: "owner", location_id: "loc", recurrence_rule_id: "rule" },
+    { id: "b", planned_for: "2026-12-05", user_id: "owner", location_id: "loc", recurrence_rule_id: "rule" },
+    { id: "newest", planned_for: "2026-12-06", user_id: "owner", location_id: "loc", recurrence_rule_id: "rule" },
+    { id: "foreign-location", user_id: "owner", location_id: "other", recurrence_rule_id: "rule" },
+    { id: "foreign-user", user_id: "other", location_id: "loc", recurrence_rule_id: "rule" },
+    { id: "ordinary", user_id: "owner", location_id: "loc" },
+  ];
+  let authorized = false;
+  const matched = (filter) => {
+    assert.equal(authorized, true);
+    assert.deepEqual(filter, { user_id: "owner", location_id: "loc", recurrence_rule_id: { $ne: null } });
+    return docs.filter((doc) => doc.user_id === filter.user_id && doc.location_id === filter.location_id && doc.recurrence_rule_id != null);
+  };
+  const deps = {
+    requireAccess: async ({ userId, locationId }) => {
+      assert.deepEqual([userId, locationId], ["owner", "loc"]);
+      authorized = true;
+      return { location: { id: "loc", user_id: "owner" } };
+    },
+    getCollection: async (name) => {
+      assert.equal(name, "posts");
+      return {
+        countDocuments: async (filter) => matched(filter).length,
+        find: (filter, options) => {
+          assert.deepEqual(options, { projection: { _id: 0 } });
+          const rows = matched(filter).sort((a, b) => b.planned_for.localeCompare(a.planned_for) || b.id.localeCompare(a.id));
+          return {
+            sort: (sort) => {
+              assert.deepEqual(sort, { planned_for: -1, id: -1 });
+              return { skip: (skip) => ({ limit: (limit) => ({ toArray: async () => rows.slice(skip, skip + limit) }) }) };
+            },
+          };
+        },
+      };
+    },
+  };
+  const request = async (params) => {
+    authorized = false;
+    const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await recurringPostsHandler({ user: { user_id: "owner" }, query: { locationId: "loc", ...params } }, res, deps);
+    assert.equal(res.code, 200);
+    return res.body.data;
+  };
+  const defaults = await request({});
+  assert.deepEqual(defaults, { posts: [docs[2], docs[1], docs[0]], page: 1, perPage: 5, total: 3, totalPages: 1 });
+  const second = await request({ page: "2", perPage: "2" });
+  assert.deepEqual(second, { posts: [docs[0]], page: 2, perPage: 2, total: 3, totalPages: 2 });
+  assert.deepEqual((await request({ page: "3", perPage: "2" })).posts, []);
+  assert.equal((await request({ perPage: "1000" })).perPage, 100);
+});
+
+test("recurring posts reject invalid pagination and deny foreign locations before reading posts", async () => {
+  for (const query of [{ page: "0" }, { perPage: ["5"] }, { page: "9007199254740991", perPage: "100" }]) {
+    const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await recurringPostsHandler({ user: { user_id: "owner" }, query: { locationId: "loc", ...query } }, res, {
+      requireAccess: async () => assert.fail("invalid pagination must be rejected"),
+      getCollection: async () => assert.fail("invalid pagination must not reach posts"),
+    });
+    assert.equal(res.code, 400);
+  }
+  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  await recurringPostsHandler({ user: { user_id: "owner" }, query: { locationId: "foreign" } }, res, {
+    requireAccess: async () => { throw Object.assign(new Error("location not found"), { status: 404, code: "not_found" }); },
+    getCollection: async () => assert.fail("must deny before reading or counting posts"),
+  });
+  assert.equal(res.code, 404);
+});
 
 test("profile edits accept business fields and reject invalid schedule timezone", () => {
   assert.deepEqual(parseLocationAiProfilePatch({ user_id: "foreign", location_id: "foreign", tone: " warm ", keywords: [" coffee "] }),

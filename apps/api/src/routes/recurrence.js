@@ -319,39 +319,58 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
   }
 });
 
-router.get("/posts", authenticate, async (req, res) => {
+function positiveListInteger(value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+export async function recurringPostsHandler(req, res, {
+  requireAccess = requireAiRecurrenceLocationAccess,
+  getCollection = col,
+} = {}) {
   try {
     const userId = req.user.user_id;
-    const locationId = String(req.query.locationId || "").trim();
+    const locationId = typeof req.query.locationId === "string" ? req.query.locationId.trim() : "";
     if (!locationId) {
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc } = await requireAiRecurrenceLocationAccess({
+    const page = positiveListInteger(req.query.page, 1);
+    const requestedPerPage = positiveListInteger(req.query.perPage, 5);
+    if (!page || !requestedPerPage) return badRequest(res, "page and perPage must be positive integers");
+    const perPage = Math.min(requestedPerPage, 100);
+    const skip = (page - 1) * perPage;
+    if (!Number.isSafeInteger(skip)) return badRequest(res, "Requested page is too large");
+
+    const { location: loc } = await requireAccess({
       userId,
       locationId,
       provider: "google",
       allowedRoles: LOCATION_READ_ROLES,
     });
 
-    const posts = await col("posts");
-    const rows = await posts
-      .find(
-        {
-          ...buildAiRecurrenceScope(loc),
-          recurrence_rule_id: { $ne: null },
-        },
-        { projection: { _id: 0 } }
-      )
-      .sort({ planned_for: -1 })
-      .limit(200)
-      .toArray();
+    const posts = await getCollection("posts");
+    const filter = { ...buildAiRecurrenceScope(loc), recurrence_rule_id: { $ne: null } };
+    const total = await posts.countDocuments(filter);
+    const rows = skip < total ? await posts
+      .find(filter, { projection: { _id: 0 } })
+      .sort({ planned_for: -1, id: -1 })
+      .skip(skip)
+      .limit(perPage)
+      .toArray() : [];
 
-    return sendSuccess(res, { data: { posts: rows }, message: "Recurring posts loaded" });
+    return sendSuccess(res, {
+      data: { posts: rows, page, perPage, total, totalPages: Math.ceil(total / perPage) },
+      message: "Recurring posts loaded",
+    });
   } catch (e) {
     return toApiError(res, e);
   }
-});
+}
+
+router.get("/posts", authenticate, recurringPostsHandler);
 
 const PLAN_ERRORS = {
   recurrence_slots_already_planned: [409, "All available posting slots are already planned.", "Wait for the next eligible posting window."],

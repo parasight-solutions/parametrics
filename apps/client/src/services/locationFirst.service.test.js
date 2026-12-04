@@ -41,8 +41,8 @@ test("Google configuration previews an unsaved account and saves only the select
 
 test("recurrence reads, profile edits, and planning use the selected location", () => {
   const { signal } = new AbortController();
-  recurrenceEndpoints.getPosts("loc", signal);
-  expect(api.get).toHaveBeenLastCalledWith("/recurrence/posts", { params: { locationId: "loc" }, signal });
+  recurrenceEndpoints.getPosts({ locationId: "loc", page: 2, perPage: 5 }, signal);
+  expect(api.get).toHaveBeenLastCalledWith("/recurrence/posts", { params: { locationId: "loc", page: 2, perPage: 5 }, signal });
   recurrenceEndpoints.saveProfile("loc", { name: "Cafe", keywords: "coffee, , breakfast" });
   expect(api.put).toHaveBeenLastCalledWith("/recurrence/profile",
     { name: "Cafe", keywords: ["coffee", "breakfast"] }, { params: { locationId: "loc" } });

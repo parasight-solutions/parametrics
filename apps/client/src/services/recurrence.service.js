@@ -58,8 +58,8 @@ export const recurrenceEndpoints = {
       { params: { locationId } },
     ),
 
-  getPosts: (locationId, signal) =>
-    api.get("/recurrence/posts", { params: { locationId }, signal }),
+  getPosts: ({ locationId, page, perPage }, signal) =>
+    api.get("/recurrence/posts", { params: { locationId, page, perPage }, signal }),
 
   planNow: (locationId) =>
     api.post("/recurrence/plan-now", undefined, { params: { locationId } }),

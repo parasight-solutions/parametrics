@@ -24,9 +24,9 @@ import {
 import { postsEndpoints } from "../../services/posts.service";
 
 import useApi from "../../hooks/useApi";
-import { useLocation as useLocationScope } from "../../context/location/useLocation";
 
 import { useNotify } from "../../context/notification/useNotify";
+import { useLocation as useLocationScope } from "../../context/location/useLocation";
 
 const PostFormPage = () => {
   const { notify } = useNotify();

@@ -30,6 +30,16 @@ function fmtDate(v) {
   return d.toLocaleString();
 }
 
+async function loadRecurringPosts(api, locationId) {
+  const path = `/api/v1/recurrence/posts?locationId=${encodeURIComponent(locationId)}&perPage=100`;
+  const first = await api(`${path}&page=1`);
+  if (!(first.totalPages > 1)) return first.posts || [];
+
+  // Preserve the legacy view's previous 200-record limit.
+  const second = await api(`${path}&page=2`);
+  return [...(first.posts || []), ...(second.posts || [])];
+}
+
 const INDUSTRIES = [
   "Digital Marketing Agency",
   "Video Production",
@@ -141,7 +151,7 @@ export default function RecurrenceLab({
       locationFirst ? {} : api("/api/v1/orgs"),
       locationFirst ? {} : api(`/api/v1/location-org?locationId=${encodeURIComponent(locationId)}`),
       api(`/api/v1/recurrence?locationId=${encodeURIComponent(locationId)}`),
-      api(`/api/v1/recurrence/posts?locationId=${encodeURIComponent(locationId)}`),
+      loadRecurringPosts(api, locationId),
     ]);
 
     setOrgs(o.orgs || []);
@@ -168,7 +178,7 @@ export default function RecurrenceLab({
       });
     }
 
-    setPosts(p.posts || []);
+    setPosts(p);
 
     // If there is a bound org, auto-select it in dropdown
     if (b?.org?.id) setSelectedOrgId(b.org.id);
@@ -332,8 +342,7 @@ export default function RecurrenceLab({
     setBusy(true);
     setErr("");
     try {
-      const p = await api(`/api/v1/recurrence/posts?locationId=${encodeURIComponent(locationId)}`);
-      setPosts(p.posts || []);
+      setPosts(await loadRecurringPosts(api, locationId));
     } catch (e) {
       setErr(e.message);
     } finally {

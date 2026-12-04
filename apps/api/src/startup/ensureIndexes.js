@@ -159,6 +159,9 @@ export async function ensureLocationFirstIndexes({ preferences, locations, posts
   await ensureIndex(posts, { user_id: 1, location_id: 1, created_at: -1 }, {
     name: "idx_posts_user_location_created_at",
   });
+  await ensureIndex(posts, { user_id: 1, location_id: 1, planned_for: -1, id: -1 }, {
+    name: "idx_posts_user_location_planned_for_id",
+  });
   await ensureIndex(reportRuns, { user_id: 1, location_id: 1, created_at: -1 }, {
     name: "idx_report_runs_user_location_created_at",
   });

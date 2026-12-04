@@ -51,9 +51,12 @@ const AIProfile = () => {
     formState: { errors },
   } = useForm({ mode: "onChange" });
 
-  const locked = loading?.loadingProfile || loading?.savingProfile;
+  const locked =
+    loading?.loadingProfile || loading?.savingProfile || !activeLocation;
 
   const saveProfile = (profile) => {
+    if (!activeLocation) return;
+
     return callApi(
       "savingProfile",
       () => recurrenceEndpoints.saveProfile(activeLocation, profile),
@@ -129,6 +132,7 @@ const AIProfile = () => {
               validate: (value) =>
                 Boolean(value.trim()) || "Enter the business name.",
             })}
+            disabled={!activeLocation}
           />
         </FormField>
 
@@ -143,6 +147,7 @@ const AIProfile = () => {
             id="website"
             placeholder="https://"
             {...register("website", { ...validateWebsite })}
+            disabled={!activeLocation}
           />
         </FormField>
 
@@ -163,6 +168,7 @@ const AIProfile = () => {
                 value={field.value}
                 options={INDUSTRIES?.map((i) => ({ value: i, label: i }))}
                 onChange={field.onChange}
+                disabled={!activeLocation}
               />
             )}
           />
@@ -185,6 +191,7 @@ const AIProfile = () => {
                 value={field.value}
                 options={TIMEZONE_OPTIONS}
                 onChange={field.onChange}
+                disabled={!activeLocation}
               />
             )}
           />
@@ -196,6 +203,7 @@ const AIProfile = () => {
             id="description"
             rows={4}
             {...register("description")}
+            disabled={!activeLocation}
           />
         </FormField>
 
@@ -205,7 +213,11 @@ const AIProfile = () => {
           label="Language"
           colSpan="col-span-2 lg:col-span-1"
         >
-          <CustomInput id="language" {...register("language_code")} />
+          <CustomInput
+            id="language"
+            {...register("language_code")}
+            disabled={!activeLocation}
+          />
         </FormField>
 
         {/* Writing tone */}
@@ -214,7 +226,11 @@ const AIProfile = () => {
           label="Writing tone"
           colSpan="col-span-2 lg:col-span-1"
         >
-          <CustomInput id="tone" {...register("tone")} />
+          <CustomInput
+            id="tone"
+            {...register("tone")}
+            disabled={!activeLocation}
+          />
         </FormField>
 
         {/* Keywords */}
@@ -223,7 +239,11 @@ const AIProfile = () => {
           label="Keywords (comma separated)"
           colSpan="col-span-2 lg:col-span-1"
         >
-          <CustomInput id="keywords" {...register("keywords")} />
+          <CustomInput
+            id="keywords"
+            {...register("keywords")}
+            disabled={!activeLocation}
+          />
         </FormField>
 
         <CustomButton

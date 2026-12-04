@@ -37,6 +37,7 @@ test("location-first indexes are additive and preference ownership is unique", a
     { collectionName: "google_user_preferences", key: { user_id: 1 }, options: { unique: true, name: "uniq_google_user_preferences_user" } },
     { collectionName: "locations", key: { user_id: 1, id: 1 }, options: { name: "idx_locations_user_id" } },
     { collectionName: "posts", key: { user_id: 1, location_id: 1, created_at: -1 }, options: { name: "idx_posts_user_location_created_at" } },
+    { collectionName: "posts", key: { user_id: 1, location_id: 1, planned_for: -1, id: -1 }, options: { name: "idx_posts_user_location_planned_for_id" } },
     { collectionName: "report_runs", key: { user_id: 1, location_id: 1, created_at: -1 }, options: { name: "idx_report_runs_user_location_created_at" } },
   ]);
 });
