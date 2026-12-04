@@ -1,5 +1,15 @@
-export const canSuggestReply = (review = {}) =>
-  !["missing", "unavailable"].includes(review?.provider_sync_status);
+export function isCompleteSuggestedReply(value) {
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  const ending = text.replace(/[\p{Pe}\p{Pf}"']+$/u, "");
+  return (
+    text.length <= 4096 &&
+    /\p{L}/u.test(text) &&
+    !/[`\ufffd]|^(?:[[{"#*>-]|\d+[.)]\s|(?:suggested )?reply:)/iu.test(text) &&
+    !/(?:\.{2,}|…)[!?]*$/u.test(ending) &&
+    /\p{Sentence_Terminal}$/u.test(ending)
+  );
+}
 
 export function applySuggestedReply({
   originalReply = "",

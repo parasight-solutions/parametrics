@@ -113,14 +113,6 @@ const Reviews = () => {
     params?.page,
   ]);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchReviews();
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [fetchReviews]);
-
   return (
     <div className="flex flex-col gap-6 text-sm">
       <PageHeader

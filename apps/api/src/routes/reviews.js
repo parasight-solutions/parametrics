@@ -21,6 +21,7 @@ import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   generateReviewReplySuggestion,
   normalizeReviewReplyTone,
+  ReviewAiError,
 } from "../services/reviewAi.js";
 import { validateGoogleReviewIdentity } from "../services/googleReviewIdentity.js";
 import {
@@ -361,6 +362,17 @@ export async function suggestReviewReply(req, res, {
   env = process.env,
 } = {}) {
   let auditTarget = {};
+  let generating = false;
+  const writeSuggestionAudit = async (write, metadata) => {
+    try {
+      await write(req, "review.reply.suggest", {
+        ...auditTarget,
+        metadata: { ...auditTarget.metadata, ...metadata },
+      });
+    } catch {
+      logger.warn?.({ code: "review_ai_audit_failed" }, "[review.ai] audit write failed");
+    }
+  };
   try {
     const userId = req.user.user_id;
     const id = String(req.params.id || "").trim();
@@ -400,34 +412,28 @@ export async function suggestReviewReply(req, res, {
     const organization = await requireLocationAiProfile(userId, loc.id, {
       profilesCollection: await getCollection("location_ai_profiles"),
     });
-    const generated = await generateSuggestion({ review, organization, location: loc, tone });
+    generating = true;
+    const generated = await generateSuggestion({ review, organization, location: loc, tone }, { env, logger });
 
-    await writeSuccessAudit(req, "review.reply.suggest", {
-      ...auditTarget,
-      metadata: { ...auditTarget.metadata, model: generated.modelUsed || null },
-    });
+    await writeSuggestionAudit(writeSuccessAudit, { model: generated.modelUsed || null });
     return sendSuccess(res, {
       data: { suggestedReply: generated.suggestedReply },
       message: "Reply suggestion generated",
     });
   } catch (error) {
-    await writeFailureAudit(req, "review.reply.suggest", {
-      ...auditTarget,
-      metadata: {
-        ...(auditTarget.metadata || {}),
-        reason: error?.code === "review_ai_invalid_output" ? error.code : "review_ai_failed",
-      },
-    });
-    if (error?.status && error?.code) return toApiError(res, error);
+    const failure = error instanceof ReviewAiError ? error : new ReviewAiError("review_ai_unavailable");
+    await writeSuggestionAudit(writeFailureAudit, { reason: failure.code });
+    if (!generating && error?.status && error?.code) return toApiError(res, error);
     logger.warn?.({
       reviewId: auditTarget.target_id || String(req.params?.id || "") || null,
       locationId: auditTarget.location_id || null,
-      code: error?.code === "review_ai_invalid_output" ? error.code : "review_ai_failed",
+      ...failure.diagnostics,
+      code: failure.code,
     });
     return sendError(res, {
-      statusCode: 503,
-      message: "Unable to generate a reply suggestion right now.",
-      errors: [{ code: "review_ai_unavailable", message: "Please try again or write a reply manually." }],
+      statusCode: failure.status,
+      message: failure.message,
+      errors: [{ code: failure.code, message: failure.guidance }],
     });
   }
 }

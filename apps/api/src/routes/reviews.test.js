@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { getReviews, queueReviewSync, replyToReview, suggestReviewReply } from "./reviews.js";
+import { ReviewAiError } from "../services/reviewAi.js";
 import { connection } from "../lib/queues.js";
 
 after(() => connection.disconnect());
@@ -334,20 +335,43 @@ test("viewer denial is preserved and invalid tones are rejected", async () => {
 
 test("OpenAI failures return a safe review_ai_unavailable response", async () => {
   const logged = [];
-  const res = response();
-  await suggestReviewReply({ user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {} }, res, {
+  const req = { user: { user_id: "user-1" }, params: { id: "review-1" }, body: {}, headers: {} };
+  const dependencies = {
     getCollection: async (name) => name === "reviews" ? { findOne: async () => ({
       id: "review-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1",
       location_id: "location-1", provider: "google", comment: "Hello", starRating: 4,
     }) } : { findOne: async () => ({ schema_version: 1, name: "Example" }) },
     requireAccess: async () => ({ location: { id: "location-1", user_id: "user-1", organization_id: "org-1", client_id: "client-1" }, membership: { role: "manager" } }),
-    generateSuggestion: async () => { throw new Error("secret provider body"); },
-    auditFailure: async () => {}, logger: { warn: (entry) => logged.push(entry) },
+    auditFailure: async () => { throw new Error("secret audit failure"); },
+    auditSuccess: async () => { throw new Error("secret audit failure"); },
+    logger: { warn: (entry) => logged.push(entry) },
+  };
+  const res = response();
+  await suggestReviewReply(req, res, {
+    ...dependencies,
+    generateSuggestion: async () => { throw Object.assign(new Error("secret provider body"), { status: 401, code: "invalid_api_key" }); },
   });
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.errors[0].code, "review_ai_unavailable");
   assert.equal(JSON.stringify(res.body).includes("secret provider body"), false);
-  assert.deepEqual(Object.keys(logged[0]).sort(), ["code", "locationId", "reviewId"]);
+  assert.deepEqual(Object.keys(logged[1]).sort(), ["code", "locationId", "reviewId"]);
+  assert.doesNotMatch(JSON.stringify(logged), /secret provider body|secret audit failure/);
+
+  const timeout = response();
+  await suggestReviewReply(req, timeout, {
+    ...dependencies,
+    generateSuggestion: async () => { throw new ReviewAiError("review_ai_timeout"); },
+  });
+  assert.equal(timeout.statusCode, 504);
+  assert.equal(timeout.body.errors[0].code, "review_ai_timeout");
+
+  const success = response();
+  await suggestReviewReply(req, success, {
+    ...dependencies,
+    generateSuggestion: async () => ({ suggestedReply: "Thank you!", modelUsed: "test-model" }),
+  });
+  assert.equal(success.statusCode, 200);
+  assert.equal(success.body.data.suggestedReply, "Thank you!");
 });
 
 test("successful provider reply persists a reply that classifies as replied", async () => {

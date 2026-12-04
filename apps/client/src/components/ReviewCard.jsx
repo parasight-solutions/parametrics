@@ -14,7 +14,10 @@ import useApi from "../hooks/useApi";
 import { reviewsEndpoints } from "../services/reviews.service";
 
 import { useNotify } from "../context/notification/useNotify";
-import { applySuggestedReply } from "../utils/reviewReplyDraft";
+import {
+  applySuggestedReply,
+  isCompleteSuggestedReply,
+} from "../utils/reviewReplyDraft";
 
 const ReviewCard = ({ review, onReply }) => {
   const { notify } = useNotify();
@@ -84,6 +87,13 @@ const ReviewCard = ({ review, onReply }) => {
     suggestionInFlight.current = true;
     callApi("suggestingReply", () => reviewsEndpoints.suggestReply(id), {
       onSuccess: ({ data }) => {
+        if (!isCompleteSuggestedReply(data?.suggestedReply)) {
+          notify.msgError(
+            "The suggestion was incomplete. Try generating another suggestion.",
+          );
+          return;
+        }
+
         const next = applySuggestedReply({
           originalReply: ogReply,
           draftReply: currentDraft,
@@ -107,7 +117,8 @@ const ReviewCard = ({ review, onReply }) => {
   };
 
   const saveReply = () => {
-    if (isUnavailable || !id || isUnEdited) return;
+    if (isUnavailable || !id || isUnEdited || suggestionInFlight.current)
+      return;
 
     callApi(
       "replying",
@@ -234,7 +245,7 @@ const ReviewCard = ({ review, onReply }) => {
           className="self-end"
           name="Send Reply"
           loading={isReplying}
-          disabled={!isEditable || isUnEdited}
+          disabled={!isEditable || isUnEdited || isSuggesting}
         />
       )}
     </div>
