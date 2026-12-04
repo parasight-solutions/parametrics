@@ -48,6 +48,7 @@ import { buildPostDeletionTombstone, upsertPostDeletionTombstone } from "../serv
 import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSync.js";
 import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
+import { checkRecurringPublication } from "../services/scheduledRecurrence.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   assertDomainResourceScope,
@@ -219,18 +220,16 @@ export async function publishPostNow(
     { posts },
   );
   if (existing.status === "published") return { name: existing.provider_post_name || null };
+  const notClaimed = () => Object.assign(new Error("post_publish_not_claimed"), { code: "post_publish_not_claimed", status: 409 });
+  if (!["queued", "retrying"].includes(existing.status)) throw notClaimed();
+  if (!await checkRecurringPublication(posts, existing, new Date())) throw notClaimed();
 
   const post = await claimPostForPublishing(posts, {
     postId,
     userId: existing.user_id,
     attemptId,
   });
-  if (!post) {
-    const error = new Error("post_publish_not_claimed");
-    error.code = "post_publish_not_claimed";
-    error.status = 409;
-    throw error;
-  }
+  if (!post) throw notClaimed();
   assertPostScope(post, loc, env);
 
   const integrationId = loc.integration_id || post.integration_id;
@@ -252,6 +251,8 @@ export async function publishPostNow(
 
   try {
     const payload = buildGoogleLocalPostPayload(post);
+    // Recheck after token/network preparation and immediately before the Google request.
+    if (!await checkRecurringPublication(posts, post, new Date())) throw notClaimed();
 
     const created = await createLocalPost(
       access_token,
@@ -735,8 +736,8 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
     const authorizationMetadata = domainAuthorizationAuditMetadata(access);
     assertPostScope(post, loc);
 
-    if (post.status === "publishing") {
-      return postError(res, 409, "conflict", "post is publishing; cannot edit now");
+    if (post.status === "publishing" || (post.recurrence_rule_id && post.status === "deleting")) {
+      return postError(res, 409, "conflict", `post is ${post.status}; cannot edit now`);
     }
 
     if (post.status === "published") {
@@ -785,7 +786,25 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
 
     const postLifecycleScope = postScope(loc, { id });
 
-    await posts.updateOne(postLifecycleScope, { $set });
+    if (post.recurrence_rule_id) {
+      const content = $set.summary ?? post.summary;
+      if (!content?.trim() || content.trim() === "(Generating content...)") {
+        return postError(res, 409, "recurrence_content_not_ready", "Generate or enter post content before editing its schedule.");
+      }
+      Object.assign($set, {
+        recurrence_user_edited_at: $set.updated_at, recurrence_superseded_at: null,
+        auto_publish_at: null, ai_status: "done", ai_generation_attempt_id: null,
+      });
+      if (publishNow !== true && scheduleAtRaw === undefined && !post.recurrence_user_edited_at) {
+        Object.assign($set, { status: "draft", scheduled_at: null });
+      }
+    }
+
+    const editScope = post.recurrence_rule_id ? { ...postLifecycleScope, status: post.status } : postLifecycleScope;
+    const write = await posts.updateOne(editScope, { $set });
+    if (post.recurrence_rule_id && write.matchedCount !== 1) {
+      return postError(res, 409, "conflict", "The post changed while editing. Reload the post and try again.");
+    }
 
     const updated = await posts.findOne(postLifecycleScope, { projection: { _id: 0 } });
 

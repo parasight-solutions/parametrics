@@ -6,6 +6,8 @@ import { col } from "../lib/mongo.js";
 import { authenticate } from "../middleware/auth.js";
 import { generationRateLimit, mutationRateLimit } from "../middleware/rateLimit.js";
 import { planForRule } from "../services/recurrencePlanner.js";
+import { calculateRecurrenceSchedule, recurrenceDay, recurrenceSlots, recurrenceStatus } from "../services/recurrenceSchedule.js";
+import { materializeRecurrenceSlots, previewRecurrence, supersedeOldRecurrencePosts } from "../services/scheduledRecurrence.js";
 import {
   toApiError,
 } from "../services/ownership.js";
@@ -47,10 +49,8 @@ function normHHMM(s) {
 
 function clampInt(n, lo, hi) {
   const x = Number(n);
-  if (!Number.isFinite(x)) return null;
-  const v = Math.floor(x);
-  if (v < lo || v > hi) return null;
-  return v;
+  if (!Number.isInteger(x) || x < lo || x > hi) return null;
+  return x;
 }
 
 const FREQ = new Set(["daily", "weekly", "monthly", "yearly"]);
@@ -141,7 +141,10 @@ router.get("/", authenticate, async (req, res) => {
   }
 });
 
-router.put("/", authenticate, mutationRateLimit, async (req, res) => {
+export async function saveRecurrenceRule(req, res, {
+  requireAccess = requireAiRecurrenceLocationAccess, getCollection = col,
+  writeSuccessAudit = auditSuccess, writeFailureAudit = auditFailure, now = new Date(),
+} = {}) {
   let auditTarget = {};
   try {
     const userId = req.user.user_id;
@@ -150,7 +153,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       return badRequest(res, "locationId required");
     }
 
-    const { location: loc, membership, authorizationMode } = await requireAiRecurrenceLocationAccess({
+    const { location: loc, membership, authorizationMode } = await requireAccess({
       userId,
       locationId,
       provider: "google",
@@ -169,7 +172,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
 
     const body = req.body || {};
 
-    const enabled = !!body.enabled;
+    const enabled = BOOL(body.enabled);
     const mode = String(body.mode || "manual").trim().toLowerCase();
     const frequency = String(body.frequency || "weekly").trim().toLowerCase();
     const count = clampInt(body.count ?? body.postsPerPeriod ?? 1, 1, 30);
@@ -214,13 +217,15 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       return badRequest(res, `daily count too high (max ${MAX_PER_DAY})`);
     }
 
-    const rules = await col("recurrence_rules");
-    const now = new Date();
+    const rules = await getCollection("recurrence_rules");
+    const scope = buildAiRecurrenceScope(loc);
 
     const existing = await rules.findOne(
-      buildAiRecurrenceScope(loc),
-      { projection: { id: 1, enabled: 1, mode: 1 } }
+      scope,
+      { projection: { id: 1, enabled: 1, start_date: 1, end_date: 1, schedule_revision: 1 } }
     );
+    const startDate = Object.hasOwn(body, "startDate") ? body.startDate : body.start_date ?? existing?.start_date ?? null;
+    const endDate = Object.hasOwn(body, "endDate") ? body.endDate : body.end_date ?? existing?.end_date ?? null;
 
     const doc = {
       id: existing?.id || crypto.randomUUID(),
@@ -236,6 +241,10 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       timezone,
       window_start: windowStart,
       window_end: windowEnd,
+      start_date: startDate || null,
+      end_date: endDate || null,
+      schedule_revision: (existing?.schedule_revision || 0) + 1,
+      next_slot_at: null,
 
       template_summary: templateSummary,
       template_image_url: templateImageUrl ? String(templateImageUrl) : null,
@@ -251,49 +260,35 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       updated_at: now,
       ai_image_enabled: aiImageEnabled,
     };
+    if (enabled || startDate || endDate) {
+      const slots = calculateRecurrenceSchedule(doc);
+      if (enabled) {
+        doc.next_slot_at = slots.find(({ plannedFor }) => plannedFor > now)?.plannedFor ?? null;
+        if (!doc.next_slot_at) return badRequest(res, "This schedule has no remaining posting slots. Choose a future date or time window.");
+      }
+    }
 
     const setDoc = { ...doc };
     delete setDoc.created_at;
 
-    await rules.updateOne(
-      buildAiRecurrenceScope(loc),
-      {
-        $set: setDoc,
-        $setOnInsert: { created_at: now },
-      },
-      { upsert: true }
-    );
+    let written;
+    try {
+      written = await rules.updateOne(
+        existing ? { ...scope, id: existing.id, schedule_revision: existing.schedule_revision ?? null }
+          : { ...scope, id: { $exists: false } },
+        { $set: setDoc, $setOnInsert: { created_at: now } },
+        { upsert: !existing },
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+    }
+    if (!written || (existing ? written.matchedCount !== 1 : written.upsertedCount !== 1)) {
+      return sendError(res, { statusCode: 409, message: "The recurrence rule changed. Reload it and try again.",
+        errors: [{ code: "recurrence_revision_conflict", message: "Reload the saved recurrence rule." }] });
+    }
 
     try {
-      const posts = await col("posts");
-      const now2 = new Date();
-      const ruleId = doc.id;
-
-      const disabling = !!existing?.enabled && !enabled;
-      const autoToManual =
-        String(existing?.mode || "").toLowerCase() === "auto" &&
-        mode === "manual";
-
-      if (disabling || autoToManual) {
-        await posts.updateMany(
-          {
-            ...buildAiRecurrenceScope(loc),
-            recurrence_rule_id: ruleId,
-            provider_post_name: null,
-            status: { $in: ["scheduled", "queued"] },
-            scheduled_at: { $gte: now2 },
-          },
-          {
-            $set: {
-              status: "draft",
-              scheduled_at: null,
-              auto_publish_at: null,
-              recurrence_mode: "manual",
-              updated_at: now2,
-            },
-          }
-        );
-      }
+      if (existing) await supersedeOldRecurrencePosts(await getCollection("posts"), doc, now);
     } catch (e) {
       console.error("[recurrence] cancel future scheduled posts failed", e?.message || e);
     }
@@ -303,7 +298,7 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
       { projection: { _id: 0 } }
     );
 
-    await auditSuccess(req, "recurrence.rule.upsert", {
+    await writeSuccessAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,
       target_id: saved?.id || doc.id,
       metadata: { ...(auditTarget.metadata || {}), enabled, mode, frequency, count },
@@ -311,13 +306,15 @@ router.put("/", authenticate, mutationRateLimit, async (req, res) => {
 
     return sendSuccess(res, { data: { rule: saved }, message: "Recurrence rule saved" });
   } catch (e) {
-    await auditFailure(req, "recurrence.rule.upsert", {
+    await writeFailureAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,
       metadata: { ...(auditTarget.metadata || {}), reason: e?.message || e?.code || "server_error" },
     });
     return toApiError(res, e);
   }
-});
+}
+
+router.put("/", authenticate, mutationRateLimit, saveRecurrenceRule);
 
 function positiveListInteger(value, fallback) {
   if (value === undefined) return fallback;
@@ -371,6 +368,53 @@ export async function recurringPostsHandler(req, res, {
 }
 
 router.get("/posts", authenticate, recurringPostsHandler);
+
+export async function scheduleAction(req, res, {
+  requireAccess = requireAiRecurrenceLocationAccess, getCollection = col,
+  now = new Date(), enqueue,
+} = {}) {
+  try {
+    const locationId = typeof req.query.locationId === "string" ? req.query.locationId.trim() : "";
+    if (!locationId) return badRequest(res, "locationId required");
+    const { location } = await requireAccess({ userId: req.user.user_id, locationId, provider: "google" });
+    const rules = await getCollection("recurrence_rules");
+    const rule = await rules.findOne(buildAiRecurrenceScope(location));
+    const posts = await getCollection("posts");
+    if (req.method === "GET") {
+      return sendSuccess(res, { data: await previewRecurrence(rule, posts, now), message: "Schedule loaded" });
+    }
+    const status = recurrenceStatus(rule, now);
+    if (status !== "active") {
+      const message = status === "expired" ? "This schedule has expired. Save a new date range to resume generation."
+        : "Save and enable a date-bounded schedule before generating posts.";
+      return sendError(res, { statusCode: 409, message,
+        errors: [{ code: "recurrence_schedule_inactive", message: "Check the saved schedule settings." }] });
+    }
+    const today = recurrenceDay(now, rule);
+    const slots = [];
+    for (const slot of recurrenceSlots(rule, { from: now })) {
+      if (slot.date !== today) break;
+      if (slot.plannedFor > now) slots.push(slot);
+    }
+    if (!slots.length) {
+      return sendError(res, { statusCode: 409, message: "No upcoming posting slots remain today in the schedule timezone.",
+        errors: [{ code: "recurrence_no_future_slots", message: "Check the upcoming schedule." }] });
+    }
+    const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue });
+    const message = counts.pending ? `${counts.queued} queued. ${counts.pending} awaiting queue recovery.`
+      : counts.queued ? `${counts.queued} ${counts.queued === 1 ? "post" : "posts"} queued for generation.`
+        : counts.failed ? "Some slots need attention. Check the schedule or Posts."
+          : counts.alreadyQueued ? "Today's remaining posts are already being processed."
+            : counts.alreadyGenerated ? "Today's remaining posts have already been generated."
+              : "The schedule changed. Refresh it and try again.";
+    return sendSuccess(res, { data: counts, message });
+  } catch (error) {
+    return toApiError(res, error);
+  }
+}
+
+router.get("/preview", authenticate, scheduleAction);
+router.post("/generate-today", authenticate, generationRateLimit, scheduleAction);
 
 const PLAN_ERRORS = {
   recurrence_slots_already_planned: [409, "All available posting slots are already planned.", "Wait for the next eligible posting window."],
@@ -434,6 +478,10 @@ export async function planNowHandler(req, res, {
 
     if (!rule) {
       return planError(res, "recurrence_rule_not_enabled");
+    }
+    if (rule.schedule_revision && rule.start_date && rule.end_date) {
+      return sendError(res, { statusCode: 409, message: "This schedule runs automatically. Use Generate Today's Posts for early generation.",
+        errors: [{ code: "recurrence_uses_automatic_schedule", message: "Open Recurrence Lab to view the schedule." }] });
     }
 
     const out = await plan(rule);

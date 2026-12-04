@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import dayjs from "dayjs";
 import { Empty, Skeleton } from "antd";
-import { Calendar, RefreshCcw } from "lucide-react";
+import { RefreshCcw } from "lucide-react";
 
 import ReportCard from "../../components/ReportCard";
 import FormField from "../../components/ui/FormField";
@@ -12,7 +12,7 @@ import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
 
-import { formatDateToISO } from "../../utils/dateAndTime";
+import { formatDateToISO, parseCalendarDate } from "../../utils/dateAndTime";
 
 import { reportsEndpoints } from "../../services/reports.service";
 
@@ -49,7 +49,7 @@ const Reports = () => {
 
   const today = dayjs();
 
-  const { params, draftParams, changeParams } = useListParams(DEFAULT_PARAMS);
+  const { params, changeParams } = useListParams(DEFAULT_PARAMS);
 
   const [result, setResult] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -59,11 +59,17 @@ const Reports = () => {
   const runs = current?.data?.report_runs;
   const pagination = current?.data?.pagination;
 
-  const { dateFrom, dateTo } = draftParams;
-
-  const invalidDates = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  const { dateFrom, dateTo } = params;
+  const start = parseCalendarDate(dateFrom);
+  const end = parseCalendarDate(dateTo);
+  const invalidDates = Boolean(
+    (dateFrom && !start) ||
+      (dateTo && !end) ||
+      (start && end && end.isBefore(start, "day")),
+  );
 
   useEffect(() => {
+    if (!activeLocation || invalidDates) return;
     const controller = new AbortController();
 
     callApi(
@@ -109,7 +115,7 @@ const Reports = () => {
     );
 
     return () => controller.abort();
-  }, [callApi, changeParams, activeLocation, params, revision]);
+  }, [callApi, changeParams, activeLocation, invalidDates, params, revision]);
 
   const refreshReports = () => {
     setRevision((current) => current + 1);
@@ -155,8 +161,7 @@ const Reports = () => {
         >
           <CustomDatepicker
             id="report-date-from"
-            icon={Calendar}
-            max={formatDateToISO(params?.endDate)}
+            max={dateTo || undefined}
             value={params?.dateFrom}
             onChange={(event) => changeParams("dateFrom", event.target.value)}
           />
@@ -169,9 +174,8 @@ const Reports = () => {
         >
           <CustomDatepicker
             id="report-date-to"
-            min={formatDateToISO(params?.startDate)}
+            min={dateFrom || undefined}
             max={formatDateToISO(today)}
-            icon={Calendar}
             value={params?.dateTo}
             onChange={(event) => changeParams("dateTo", event.target.value)}
           />
@@ -193,7 +197,9 @@ const Reports = () => {
 
         {invalidDates && (
           <p role="alert" className="col-span-12 text-red-700">
-            From date must be on or before To date.
+            {start && end
+              ? "From date must be on or before To date."
+              : "Choose valid report dates."}
           </p>
         )}
       </div>
@@ -202,7 +208,7 @@ const Reports = () => {
         <>
           {current?.error && <p role="alert">{current.error}</p>}
 
-          {!current && (
+          {!current && !invalidDates && (
             <div role="status" aria-label="Loading report history">
               <Skeleton active />
             </div>

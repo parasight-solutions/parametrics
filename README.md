@@ -78,6 +78,8 @@ npm run dev:scheduler
 
 For production-style process management, use `npm start`, `npm run start:workers`, and `npm run start:scheduler` as separate processes.
 
+Date-bounded recurrence uses these same processes. The scheduler discovers slots and the workers generate or publish posts, so running the HTTP API alone serves the schedule preview but does not process it. Run matching API, scheduler, and worker versions before enabling dated recurrence rules.
+
 ## Run the new frontend
 
 Open another terminal:

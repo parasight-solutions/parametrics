@@ -1,6 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { locationAiProfileHandler, parseLocationAiProfilePatch, planNowHandler, recurringPostsHandler } from "./recurrence.js";
+import { locationAiProfileHandler, parseLocationAiProfilePatch, planNowHandler, recurringPostsHandler, saveRecurrenceRule, scheduleAction } from "./recurrence.js";
+
+test("saving activates the first future slot without creating posts; preview and early generation share the slot", async () => {
+  const now = new Date("2026-12-04T06:00Z");
+  const location = { id: "loc", user_id: "owner" };
+  const request = { user: { user_id: "owner" }, query: { locationId: "loc" }, body: {
+    enabled: true, mode: "manual", startDate: "2026-12-04", endDate: "2026-12-05", frequency: "daily",
+    count: 1, timezone: "UTC", windowStart: "10:00", windowEnd: "18:00", template: { summary: "Instructions" },
+  } };
+  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  let rule;
+  const posts = [];
+  const jobs = new Set();
+  const rules = {
+    findOne: async () => rule,
+    updateOne: async (scope, { $set }) => {
+      assert.deepEqual(scope, { user_id: "owner", location_id: "loc", id: { $exists: false } });
+      rule = $set;
+      return { upsertedCount: 1 };
+    },
+  };
+  const deps = { now, requireAccess: async () => ({ location }),
+    writeSuccessAudit: async () => {}, writeFailureAudit: async () => {},
+    getCollection: async (name) => name === "recurrence_rules" ? rules : {
+      find: () => ({ toArray: async () => posts }),
+      updateOne: async (_query, { $setOnInsert }) => { posts.push($setOnInsert); return { upsertedCount: 1 }; },
+    },
+    enqueue: async (id) => jobs.add(id),
+  };
+  await saveRecurrenceRule(request, res, deps);
+  assert.equal(res.code, 200);
+  assert.equal(rule.schedule_revision, 1);
+  assert.equal(rule.next_slot_at.toISOString(), "2026-12-04T14:00:00.000Z");
+  assert.equal(posts.length, 0);
+  await scheduleAction({ ...request, method: "GET" }, res, deps);
+  assert.equal(res.body.data.today.scheduledCount, 1);
+  assert.equal(res.body.data.nextSlot.plannedFor, "2026-12-04T14:00:00.000Z");
+  assert.equal(posts.length, 0);
+  await scheduleAction({ ...request, method: "POST" }, res, deps);
+  assert.equal(res.body.data.queued, 1);
+  assert.equal(posts.length, 1);
+  assert.equal(jobs.size, 1);
+  assert.equal(posts[0].status, "draft");
+  assert.equal(posts[0].auto_publish_at, null);
+  await scheduleAction({ ...request, method: "POST" }, res, { ...deps, now: new Date("2026-12-04T19:00Z") });
+  assert.equal(res.body.errors[0].code, "recurrence_no_future_slots");
+  assert.equal(posts.length, 1);
+});
 
 test("recurring posts count and sort only the authorized location's recurrence records", async () => {
   const docs = [

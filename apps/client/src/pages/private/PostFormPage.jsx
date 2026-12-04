@@ -187,6 +187,7 @@ const PostFormPage = () => {
         >
           <CustomTimepicker
             id="scheduleAt"
+            type="datetime-local"
             placeholder="Select Data & Time"
             {...register("scheduleAt", { validate: validateLocalSchedule })}
           />

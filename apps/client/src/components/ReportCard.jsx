@@ -2,6 +2,7 @@ import Badge from "./ui/Badge";
 import CustomButton from "./ui/CustomButton";
 
 import { downloadReport } from "../services/reports.service";
+import { formatDateInAlphaNumericWithTime } from "../utils/dateAndTime";
 
 import useApi from "../hooks/useApi";
 
@@ -29,7 +30,7 @@ export default function ReportCard({ run }) {
       <div className="self-center col-span-12 md:col-span-6">
         <h2 className="font-medium">{run.report_name}</h2>
         <p className="text-gray-600">
-          {run.created_at ? new Date(run.created_at).toLocaleString() : ""}
+          {formatDateInAlphaNumericWithTime(run.created_at)}
         </p>
       </div>
 

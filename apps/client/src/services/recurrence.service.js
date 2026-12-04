@@ -1,5 +1,7 @@
 import api from "./api.service";
 
+import { parseCalendarDate } from "../utils/dateAndTime";
+
 export function buildRecurrenceRulePayload(rule, existing) {
   const count = Number(rule.count);
   if (
@@ -16,12 +18,21 @@ export function buildRecurrenceRulePayload(rule, existing) {
     throw new Error("Select a valid time window.");
   if (rule.enabled && !rule.summary.trim())
     throw new Error("Enter post instructions before enabling recurrence.");
+  if (rule.enabled || rule.startDate || rule.endDate) {
+    const start = parseCalendarDate(rule.startDate);
+    const end = parseCalendarDate(rule.endDate);
+    if (!start || !end || end.isBefore(start, "day")) {
+      throw new Error("Choose a start and end date in order.");
+    }
+  }
   return {
     enabled: rule.enabled,
     mode: rule.mode,
     frequency: rule.frequency,
     count,
     timezone: rule.timezone,
+    startDate: rule.startDate || null,
+    endDate: rule.endDate || null,
     windowStart: rule.windowStart,
     windowEnd: rule.windowEnd,
     ai_image_enabled: rule.ai_image_enabled,
@@ -60,4 +71,10 @@ export const recurrenceEndpoints = {
     api.get("/recurrence/posts", { params, signal }),
 
   planNow: (params) => api.post("/recurrence/plan-now", undefined, { params }),
+
+  getSchedule: (params, signal) =>
+    api.get("/recurrence/preview", { params, signal }),
+
+  generateToday: (params) =>
+    api.post("/recurrence/generate-today", undefined, { params }),
 };

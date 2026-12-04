@@ -19,7 +19,7 @@ async function resetStaleWorking() {
   const posts = await col("posts");
   const cutoff = new Date(Date.now() - staleWorkingMs);
   const result = await posts.updateMany(
-    { status: "draft", ai_status: "working", updated_at: { $lte: cutoff } },
+    { status: "draft", ai_status: "working", recurrence_superseded_at: null, updated_at: { $lte: cutoff } },
     { $set: {
       ai_status: "pending",
       ai_error: "reset_stale_working",
@@ -57,7 +57,7 @@ async function requeuePendingFromDb({ limit = 500 } = {}) {
   const windowHours = Number(process.env.POST_GEN_WINDOW_HOURS || 24);
   const until = new Date(Date.now() + windowHours * 60 * 60 * 1000);
   const cursor = posts.find(
-    { status: "draft", ai_status: "pending", planned_for: { $lte: until } },
+    { status: "draft", ai_status: "pending", recurrence_superseded_at: null, planned_for: { $lte: until } },
     { projection: { id: 1, _id: 0 } },
   ).limit(limit);
   let count = 0;

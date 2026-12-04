@@ -108,3 +108,31 @@ test("an existing scheduled post is never claimed for generation", async () => {
   assert.equal(result.status, "not_claimed");
   assert.equal(posts.post.scheduled_at, scheduledAt);
 });
+
+test("dated automatic and manual slots preserve their intended time and reject invalidated work", async () => {
+  const planned = new Date("2026-12-04T12:00Z");
+  const now = () => new Date("2026-12-04T11:40Z");
+  for (const mode of ["manual", "auto"]) {
+    for (const invalidate of [false, true]) {
+      const post = postsCollection({ id: "dated", user_id: "owner", location_id: "loc",
+        recurrence_rule_id: "rule", recurrence_revision: 2, recurrence_mode: mode, recurrence_instructions: "Instructions",
+        ai_status: "pending", planned_for: planned, auto_publish_at: mode === "auto" ? planned : null });
+      let active = true;
+      const result = await processPostGenerationJob({ postId: "dated" }, {
+        posts: post, now, rules: { findOne: async () => active ? {
+          enabled: true, schedule_revision: 2, start_date: "2026-12-04", end_date: "2026-12-04", timezone: "UTC", mode,
+        } : null },
+        requireLocation: async () => ({}), profiles: { findOne: async () => ({ schema_version: 1 }) },
+        generate: async ({ seedPrompt }) => {
+          assert.equal(seedPrompt, "Instructions");
+          active = !invalidate;
+          return { summary: "Generated content" };
+        },
+      });
+      assert.equal(result.status, invalidate ? "stale" : "generated");
+      assert.equal(post.post.status, mode === "auto" && !invalidate ? "scheduled" : "draft");
+      assert.deepEqual(post.post.scheduled_at, mode === "auto" && !invalidate ? planned : null);
+      if (invalidate) assert.equal(post.post.ai_error, "recurrence_slot_inactive");
+    }
+  }
+});

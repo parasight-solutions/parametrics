@@ -10,13 +10,13 @@ import {
 } from "../utils/postSchedule";
 
 const moduleUrl = pathToFileURL(
-  fileURLToPath(new URL("./postSchedule.js", import.meta.url)),
+  fileURLToPath(new URL("../utils/postSchedule.js", import.meta.url)),
 ).href;
 
 function runInTimezone(timeZone, localValue, utcValue) {
   const script = `
     import { localScheduleToUtc, utcScheduleToLocalInput } from ${JSON.stringify(moduleUrl)};
-    import { formatDateInAlphaNumericWithTime } from ${JSON.stringify(new URL("./dateAndTime.js", import.meta.url).href)};
+    import { formatDateInAlphaNumericWithTime } from ${JSON.stringify(new URL("../utils/dateAndTime.js", import.meta.url).href)};
     console.log(JSON.stringify({
       utc: localScheduleToUtc(${JSON.stringify(localValue)}, { now: 0 }),
       local: utcScheduleToLocalInput(${JSON.stringify(utcValue)}),

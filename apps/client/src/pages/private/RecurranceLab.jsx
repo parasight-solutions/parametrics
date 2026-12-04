@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { Controller, useForm } from "react-hook-form";
+import dayjs from "dayjs";
+import { Controller, useForm, useWatch } from "react-hook-form";
 
 import RecurringPosts from "../../components/RecurringPosts";
+import UpcomingSchedule from "../../components/UpcomingSchedule";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
@@ -11,6 +13,8 @@ import CustomSelect from "../../components/ui/CustomSelect";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomCheckbox from "../../components/ui/CustomCheckbox";
 import CustomTextarea from "../../components/ui/CustomTextarea";
+import CustomDatepicker from "../../components/ui/CustomDatepicker";
+import CustomTimepicker from "../../components/ui/CustomTimepicker";
 
 import {
   buildRecurrenceRulePayload,
@@ -23,6 +27,7 @@ import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
 
 import { TIMEZONE_OPTIONS } from "../../constant";
+import { parseCalendarDate } from "../../utils/dateAndTime";
 
 const defaultRule = {
   enabled: false,
@@ -32,6 +37,8 @@ const defaultRule = {
   timezone: "Asia/Kolkata",
   windowStart: "10:00",
   windowEnd: "18:00",
+  startDate: "",
+  endDate: "",
   summary: "",
   ai_image_enabled: false,
 };
@@ -48,20 +55,24 @@ const frequencyOptions = [
   { value: "yearly", label: "Yearly" },
 ];
 
-const PLAN_WINDOW_CODES = [
-  "recurrence_slots_already_planned",
-  "recurrence_no_future_slots",
-  "recurrence_no_slots_in_horizon",
-];
+const periodNames = {
+  daily: "day",
+  weekly: "week",
+  monthly: "month",
+  yearly: "year",
+};
+
+function showTime(value) {
+  return dayjs.utc(value, "HH:mm", true).format("h:mm A");
+}
 
 const RecurranceLab = () => {
-  const { activeLocation } = useLocation();
-
   const { notify } = useNotify();
+  const { activeLocation } = useLocation();
 
   const { loading, callApi } = useApi();
   const [savedRule, setSavedRule] = useState(null);
-  const [postsRefreshKey, setPostsRefreshKey] = useState(0);
+  const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
   const [message, setMessage] = useState("");
 
   const {
@@ -70,10 +81,16 @@ const RecurranceLab = () => {
     handleSubmit,
     control,
     getValues,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm({ defaultValues: defaultRule });
 
+  const draft = useWatch({ control, defaultValue: defaultRule });
+  const period = periodNames[draft.frequency];
+  const start = parseCalendarDate(draft.startDate);
+  const end = parseCalendarDate(draft.endDate);
+
   useEffect(() => {
+    if (!activeLocation) return;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -97,6 +114,8 @@ const RecurranceLab = () => {
             timezone: rule.timezone || defaultRule.timezone,
             windowStart: rule.window_start || defaultRule.windowStart,
             windowEnd: rule.window_end || defaultRule.windowEnd,
+            startDate: rule.start_date || "",
+            endDate: rule.end_date || "",
             summary: rule.template_summary || "",
           });
 
@@ -124,6 +143,8 @@ const RecurranceLab = () => {
       {
         onSuccess: ({ data }) => {
           setSavedRule(data.rule);
+          reset(rule);
+          setScheduleRefreshKey((current) => current + 1);
           notify.msgSuccess(data?.message || "Recurrence rule saved.");
         },
         onError: (error) => {
@@ -133,39 +154,28 @@ const RecurranceLab = () => {
     );
   };
 
-  const planPosts = () => {
-    if (loading.planningPosts) return;
+  const generateToday = () => {
+    if (loading.generatingToday) return;
     setMessage("");
     return callApi(
-      "planningPosts",
-      () => recurrenceEndpoints.planNow({ locationId: activeLocation }),
+      "generatingToday",
+      () => recurrenceEndpoints.generateToday({ locationId: activeLocation }),
       {
         onSuccess: ({ data, message }) => {
-          const planned = data?.planned ?? 0;
-          if (planned < 1) {
-            notify.msgWarning("No posts were planned.");
-            return;
-          }
-          const count = `Planned ${planned} ${planned === 1 ? "post" : "posts"}.`;
-          if (
-            data.failedSlots ||
-            data.reason === "recurrence_planning_failed"
-          ) {
-            notify.msgWarning(
-              message || `${count} Planning did not complete successfully.`,
-            );
-          } else if (data.pendingGeneration) {
-            notify.msgWarning(
-              message || `${count} Some generation jobs are still pending.`,
-            );
+          if (data?.pending || data?.failed) {
+            notify.msgWarning(message || "Some posts need attention.");
+          } else if (data?.queued) {
+            notify.msgSuccess(message || "Posts queued for generation.");
           } else {
-            notify.msgSuccess(count);
+            notify.msgInfo(message || "No additional posts were queued.");
           }
-          setPostsRefreshKey((current) => current + 1);
+
+          setScheduleRefreshKey((current) => current + 1);
         },
         onError: (error) => {
-          const message = error?.message || "Unable to plan posts.";
-          if (PLAN_WINDOW_CODES.includes(error?.errors?.[0]?.code)) {
+          const message = error?.message || "Unable to queue today's posts.";
+
+          if (error?.errors?.[0]?.code === "recurrence_no_future_slots") {
             notify.msgWarning(message);
           } else {
             notify.msgError(message);
@@ -175,7 +185,7 @@ const RecurranceLab = () => {
     );
   };
 
-  const locked = loading.savingRule || loading.planningPosts;
+  const locked = loading.savingRule || loading.generatingToday;
 
   return (
     <div className="flex flex-col gap-6">
@@ -194,10 +204,11 @@ const RecurranceLab = () => {
           >
             <h2 className="font-semibold">Recurrence rule</h2>
 
-            <div className="grid gap-6 md:grid-cols-2">
+            <div className="grid grid-cols-2 gap-6">
               <FormField
                 id="rule-enabled"
                 label="Enable recurrence"
+                colSpan="col-span-2 lg:col-span-1"
                 type="checkbox"
               >
                 <CustomCheckbox id="rule-enabled" {...register("enabled")} />
@@ -206,6 +217,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-images"
                 label="Enable AI images"
+                colSpan="col-span-2 lg:col-span-1"
                 type="checkbox"
               >
                 <CustomCheckbox
@@ -214,7 +226,12 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
-              <FormField id="rule-mode" label="Mode">
+              {/* Posting Mode */}
+              <FormField
+                id="rule-mode"
+                label="Posting Mode"
+                colSpan="col-span-2 lg:col-span-1"
+              >
                 <Controller
                   name="mode"
                   control={control}
@@ -232,45 +249,12 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
-              <FormField id="rule-frequency" label="Frequency">
-                <Controller
-                  name="frequency"
-                  control={control}
-                  render={({ field }) => (
-                    <CustomSelect
-                      id="rule-frequency"
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      options={frequencyOptions}
-                      required
-                      disabled={locked}
-                    />
-                  )}
-                />
-              </FormField>
-
+              {/* Timezone */}
               <FormField
-                id="rule-count"
-                label="Posts per period"
-                error={errors.count?.message}
+                id="rule-timezone"
+                label="Schedule timezone"
+                colSpan="col-span-2 lg:col-span-1"
               >
-                <CustomInput
-                  id="rule-count"
-                  type="number"
-                  {...register("count", {
-                    valueAsNumber: true,
-                    validate: (count) =>
-                      (Number.isInteger(count) &&
-                        count >= 1 &&
-                        count <=
-                          (getValues("frequency") === "daily" ? 10 : 30)) ||
-                      "Enter a valid post count.",
-                  })}
-                />
-              </FormField>
-
-              <FormField id="rule-timezone" label="Schedule timezone">
                 <Controller
                   name="timezone"
                   control={control}
@@ -288,28 +272,82 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
+              {/* Start Date */}
+              <FormField
+                id="rule-start-date"
+                label="Start date"
+                colSpan="col-span-2 lg:col-span-1"
+                error={errors.startDate?.message}
+              >
+                <CustomDatepicker
+                  id="rule-start-date"
+                  {...register("startDate", {
+                    validate: (value) =>
+                      (!value &&
+                        !getValues("enabled") &&
+                        !getValues("endDate")) ||
+                      Boolean(parseCalendarDate(value)) ||
+                      "Enter a valid start date.",
+                  })}
+                />
+              </FormField>
+
+              {/* End Date */}
+              <FormField
+                id="rule-end-date"
+                label="End date"
+                colSpan="col-span-2 lg:col-span-1"
+                error={errors.endDate?.message}
+              >
+                <CustomDatepicker
+                  id="rule-end-date"
+                  {...register("endDate", {
+                    validate: (value) => {
+                      if (
+                        !value &&
+                        !getValues("enabled") &&
+                        !getValues("startDate")
+                      )
+                        return true;
+                      const finish = parseCalendarDate(value);
+                      const begin = parseCalendarDate(getValues("startDate"));
+                      if (!finish) return "Enter a valid end date.";
+                      if (!begin) return "Enter a valid start date.";
+                      if (finish.isBefore(begin, "day"))
+                        return "End date must be on or after start date.";
+                      return (
+                        finish.diff(begin, "day") <= 365 ||
+                        "Choose an inclusive range of up to 366 days."
+                      );
+                    },
+                  })}
+                />
+              </FormField>
+
+              {/* Window Start Time */}
               <FormField
                 id="rule-window-start"
                 label="Window start"
+                colSpan="col-span-2 lg:col-span-1"
                 error={errors.windowStart?.message}
               >
-                <CustomInput
+                <CustomTimepicker
                   id="rule-window-start"
-                  type="time"
                   {...register("windowStart", {
                     required: "Select a start time.",
                   })}
                 />
               </FormField>
 
+              {/* Window End Time */}
               <FormField
                 id="rule-window-end"
                 label="Window end"
+                colSpan="col-span-2 lg:col-span-1"
                 error={errors.windowEnd?.message}
               >
-                <CustomInput
+                <CustomTimepicker
                   id="rule-window-end"
-                  type="time"
                   {...register("windowEnd", {
                     validate: (end) =>
                       (end && getValues("windowStart") < end) ||
@@ -318,14 +356,61 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
+              {/* Frequency */}
+              <FormField
+                id="rule-frequency"
+                label="Frequency"
+                colSpan="col-span-2 lg:col-span-1"
+              >
+                <Controller
+                  name="frequency"
+                  control={control}
+                  render={({ field }) => (
+                    <CustomSelect
+                      id="rule-frequency"
+                      value={field.value}
+                      onChange={field.onChange}
+                      onBlur={field.onBlur}
+                      options={frequencyOptions}
+                      required
+                      disabled={locked}
+                    />
+                  )}
+                />
+              </FormField>
+
+              {/* Count */}
+              <FormField
+                id="rule-count"
+                label={`Posts per ${period || "period"}`}
+                colSpan="col-span-2 lg:col-span-1"
+                error={errors.count?.message}
+              >
+                <CustomInput
+                  id="rule-count"
+                  type="number"
+                  {...register("count", {
+                    valueAsNumber: true,
+                    validate: (count) =>
+                      (Number.isInteger(count) &&
+                        count >= 1 &&
+                        count <=
+                          (getValues("frequency") === "daily" ? 10 : 30)) ||
+                      "Enter a valid post count.",
+                  })}
+                />
+              </FormField>
+
+              {/* Post Instruction */}
               <FormField
                 id="rule-summary"
                 label="Post instructions"
+                colSpan="col-span-2 "
                 error={errors.summary?.message}
               >
                 <CustomTextarea
                   id="rule-summary"
-                  rows={3}
+                  rows={4}
                   {...register("summary", {
                     validate: (summary) =>
                       !getValues("enabled") ||
@@ -334,6 +419,33 @@ const RecurranceLab = () => {
                   })}
                 />
               </FormField>
+            </div>
+
+            <div className="space-y-1 rounded-lg bg-gray-100 p-3 text-gray-700">
+              {start &&
+                end &&
+                !end.isBefore(start, "day") &&
+                draft.windowStart &&
+                draft.windowStart < draft.windowEnd &&
+                Number(draft.count) > 0 && (
+                  <p>
+                    <span className="font-medium">
+                      {isDirty ? "Unsaved schedule:" : "Saved configuration:"}
+                    </span>{" "}
+                    Schedule {draft.count}{" "}
+                    {Number(draft.count) === 1 ? "post" : "posts"} per {period},
+                    between {showTime(draft.windowStart)} and{" "}
+                    {showTime(draft.windowEnd)}, from{" "}
+                    {start.format("D MMMM YYYY")} to {end.format("D MMMM YYYY")}{" "}
+                    ({draft.timezone}).
+                  </p>
+                )}
+
+              <p>
+                {draft.mode === "auto"
+                  ? "Posts will be generated automatically before their scheduled time and published on Google when due."
+                  : "Posts will be generated automatically before their planned time and saved as drafts for your approval."}
+              </p>
             </div>
 
             <div className="flex flex-wrap gap-3">
@@ -346,19 +458,28 @@ const RecurranceLab = () => {
 
               <CustomButton
                 type="button"
-                name="Plan now"
+                name="Generate Today's Posts"
                 variant="purple_white"
-                loading={loading.planningPosts}
-                disabled={locked || !savedRule?.enabled}
-                onClick={planPosts}
+                loading={loading.generatingToday}
+                disabled={
+                  locked ||
+                  !savedRule?.enabled ||
+                  !savedRule.start_date ||
+                  !savedRule.end_date
+                }
+                onClick={generateToday}
               />
             </div>
           </form>
 
-          <RecurringPosts
-            key={activeLocation}
+          <UpcomingSchedule
             locationId={activeLocation}
-            refreshKey={postsRefreshKey}
+            refreshKey={scheduleRefreshKey}
+          />
+
+          <RecurringPosts
+            locationId={activeLocation}
+            refreshKey={scheduleRefreshKey}
           />
         </div>
       ) : (

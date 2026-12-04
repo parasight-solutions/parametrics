@@ -431,6 +431,16 @@ export async function ensureIndexes() {
   // ---------------------------------------------------------------------------
   const recurrenceRules = await col("recurrence_rules");
 
+  await ensureIndex(recurrenceRules, { user_id: 1, location_id: 1 }, {
+    unique: true, name: "uniq_recurrence_rules_user_location",
+  });
+  await ensureIndex(recurrenceRules, { enabled: 1, next_slot_at: 1, _id: 1 }, {
+    name: "idx_recurrence_rules_due_slots",
+  });
+  await ensureIndex(posts, { recurrence_key: 1 }, {
+    unique: true, sparse: true, name: "uniq_posts_recurrence_key",
+  });
+
   await ensureIndex(recurrenceRules, { user_id: 1, updated_at: -1 }, {
     name: "idx_recurrence_rules_user_updated_at",
   });

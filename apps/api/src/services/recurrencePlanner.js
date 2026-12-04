@@ -41,7 +41,7 @@ function timesInWindow(dayLocal, count, winStartMin, winEndMin) {
   return out;
 }
 
-async function enqueueGenerate(postId) {
+export async function enqueueGenerate(postId) {
   genQ ||= (await import("../lib/queues.js")).makeQueue("post-generate");
   // Use the same job ID as pending-draft recovery, including when a queue write completes late.
   await genQ.add("generate", { postId }, {
@@ -53,7 +53,7 @@ async function enqueueGenerate(postId) {
   });
 }
 
-async function countConfirmedJobs(ids, enqueue, timeoutMs) {
+export async function countConfirmedJobs(ids, enqueue, timeoutMs = GENERATION_DISPATCH_TIMEOUT_MS) {
   if (!ids.length) return 0;
   let queued = 0;
   let timer;
@@ -76,14 +76,10 @@ let _indexesReady = false;
 export async function ensurePlannerIndexesOnce() {
   if (_indexesReady) return;
   const posts = await col("posts");
-  const rules = await col("recurrence_rules");
-
-  await posts.createIndex({ recurrence_key: 1 }, { unique: true, sparse: true });
   await posts.createIndex({ recurrence_rule_id: 1, created_at: -1 });
   await posts.createIndex({ location_id: 1, scheduled_at: 1 });
   await posts.createIndex({ ai_status: 1, updated_at: -1 });
 
-  await rules.createIndex({ user_id: 1, location_id: 1 }, { unique: true });
 
 
   _indexesReady = true;

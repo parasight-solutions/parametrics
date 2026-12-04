@@ -1,10 +1,22 @@
 import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat.js";
+import utc from "dayjs/plugin/utc.js";
+import timezone from "dayjs/plugin/timezone.js";
+
+dayjs.extend(customParseFormat);
+dayjs.extend(utc);
+dayjs.extend(timezone);
+
+function parseCalendarDate(value) {
+  if (typeof value !== "string") return null;
+  const date = dayjs.utc(value, "YYYY-MM-DD", true);
+  return date.isValid() ? date : null;
+}
 
 const getTimeDiff = (dateString) => {
-  const now = new Date();
-  const past = new Date(dateString);
-
-  const diffInSeconds = Math.floor((now.getTime() - past.getTime()) / 1000);
+  const diffInSeconds = Math.floor(
+    dayjs().diff(dayjs(dateString), "second", true),
+  );
 
   const intervals = [
     { label: "year", seconds: 31536000 },
@@ -35,8 +47,12 @@ const formatDateInAlphaNumeric = (date) => {
   return date ? dayjs(date).format("DD MMM, YYYY") : "";
 };
 
-const formatDateInAlphaNumericWithTime = (date) => {
-  return date ? dayjs(date).format("DD MMM, YYYY, hh:mm A") : "";
+const formatDateInAlphaNumericWithTime = (date, timezone) => {
+  if (!date) return "";
+  const parsed = dayjs(date);
+  return (timezone ? parsed.tz(timezone) : parsed).format(
+    "DD MMM, YYYY, hh:mm A",
+  );
 };
 
 export {
@@ -44,4 +60,5 @@ export {
   formatDateToISO,
   formatDateInAlphaNumeric,
   formatDateInAlphaNumericWithTime,
+  parseCalendarDate,
 };

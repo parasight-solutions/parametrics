@@ -3,6 +3,154 @@ import assert from "node:assert/strict";
 
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
 import { planForRule } from "./recurrencePlanner.js";
+import { calculateRecurrenceSchedule } from "./recurrenceSchedule.js";
+import { checkRecurringPublication, materializeRecurrenceSlots, previewRecurrence, supersedeOldRecurrencePosts, tickScheduledRecurrence } from "./scheduledRecurrence.js";
+
+const datedRule = {
+  id: "dated-rule", user_id: "user", location_id: "location", enabled: true, schedule_revision: 2,
+  start_date: "2026-12-04", end_date: "2026-12-04", window_start: "10:00", window_end: "18:00",
+  timezone: "Asia/Kolkata", frequency: "daily", count: 3, mode: "auto",
+};
+
+test("calendar slots are inclusive, deterministic and fit partial periods", () => {
+  const slots = calculateRecurrenceSchedule(datedRule);
+  assert.deepEqual(slots.map(({ plannedFor }) => plannedFor.toISOString()), [
+    "2026-12-04T04:30:00.000Z", "2026-12-04T08:30:00.000Z", "2026-12-04T12:30:00.000Z",
+  ]);
+  const weekly = calculateRecurrenceSchedule({
+    ...datedRule, frequency: "weekly", count: 5, start_date: "2026-11-01", end_date: "2026-12-31",
+    window_start: "12:00", window_end: "18:00",
+  });
+  assert.equal(weekly.length, 50);
+  assert.equal(weekly.filter(({ date }) => date === "2026-11-01").length, 5);
+  assert.ok(weekly.every(({ date }) => date >= "2026-11-01" && date <= "2026-12-31"));
+  const monthly = calculateRecurrenceSchedule({ ...datedRule, frequency: "monthly", start_date: "2026-11-28" });
+  assert.equal(monthly.length, 6);
+  assert.equal(calculateRecurrenceSchedule({ ...datedRule, frequency: "yearly" }).length, 3);
+});
+
+test("invalid dates, excessive ranges and impossible spacing fail validation", () => {
+  for (const patch of [
+    { start_date: "2026-02-30" }, { end_date: "2027-12-06" }, { end_date: "2026-12-01" },
+    { window_end: "10:29" }, { timezone: "Invalid/Zone" },
+  ]) assert.throws(() => calculateRecurrenceSchedule({ ...datedRule, ...patch }), { code: "invalid_recurrence_schedule" });
+});
+
+test("DST gaps are skipped and repeated wall times are used once at the earlier instant", () => {
+  const transition = { ...datedRule, timezone: "America/New_York", window_start: "01:00", window_end: "03:00" };
+  const spring = calculateRecurrenceSchedule({ ...transition, start_date: "2026-03-08", end_date: "2026-03-08" });
+  assert.deepEqual(spring.map(({ plannedFor }) => plannedFor.toISOString()), [
+    "2026-03-08T06:00:00.000Z", "2026-03-08T06:30:00.000Z", "2026-03-08T07:00:00.000Z",
+  ]);
+  const fall = calculateRecurrenceSchedule({ ...transition, start_date: "2026-11-01", end_date: "2026-11-01", count: 5 });
+  assert.equal(fall[0].plannedFor.toISOString(), "2026-11-01T05:00:00.000Z");
+  assert.equal(fall[1].plannedFor.toISOString(), "2026-11-01T05:30:00.000Z");
+  assert.ok(fall.every(({ plannedFor }) => !plannedFor.toISOString().startsWith("2026-11-01T06:")));
+});
+
+test("the backend tick materializes only nearby slots and a repeated tick cannot duplicate them", async () => {
+  const rule = { ...datedRule, next_slot_at: new Date("2026-12-04T04:30Z") };
+  const now = new Date("2026-12-04T04:05Z");
+  const stored = new Map();
+  const jobs = new Set();
+  const rules = {
+    find: ({ next_slot_at }) => ({ sort: () => ({ limit: () => ({
+      toArray: async () => rule.next_slot_at <= next_slot_at.$lte ? [{ ...rule }] : [],
+    }) }) }),
+    findOne: async ({ schedule_revision }) => schedule_revision === rule.schedule_revision && rule.enabled ? { ...rule } : null,
+    updateOne: async (_query, { $set }) => Object.assign(rule, $set),
+  };
+  const posts = {
+    find: ({ user_id, location_id, planned_for }) => ({ toArray: async () =>
+      [...stored.values()].filter((post) => post.user_id === user_id && post.location_id === location_id &&
+        planned_for.$in.some((time) => time.getTime() === post.planned_for.getTime())) }),
+    updateOne: async ({ recurrence_key }, { $setOnInsert }) => {
+      if (stored.has(recurrence_key)) return { matchedCount: 1 };
+      stored.set(recurrence_key, $setOnInsert);
+      return { upsertedCount: 1 };
+    },
+  };
+  const location = { id: "location", user_id: "user" };
+  const deps = { now, env: {}, getCollection: async (name) => name === "posts" ? posts : rules,
+    requireAccess: async () => ({ location }), enqueue: async (id) => jobs.add(id) };
+  const before = await previewRecurrence(rule, posts, now);
+  assert.equal(before.today.scheduledCount, 3);
+  assert.equal(stored.size, 0);
+  await tickScheduledRecurrence(deps);
+  await tickScheduledRecurrence(deps);
+  assert.equal(stored.size, 1);
+  assert.equal(jobs.size, 1);
+  const [post] = stored.values();
+  assert.deepEqual(post.planned_for, before.nextSlot.plannedFor);
+  assert.equal(post.ai_status, "pending");
+  assert.equal(rule.next_slot_at.toISOString(), "2026-12-04T08:30:00.000Z");
+  const slots = calculateRecurrenceSchedule(rule).slice(0, 1);
+  await Promise.all([0, 1].map(() => materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue: deps.enqueue })));
+  assert.equal(stored.size, 1);
+});
+
+test("dated posts cannot publish early, after a revision change or outside late grace", async () => {
+  const planned = calculateRecurrenceSchedule(datedRule)[0].plannedFor;
+  const post = { id: "p", user_id: "user", location_id: "location", status: "queued",
+    recurrence_rule_id: datedRule.id, recurrence_revision: 2, recurrence_mode: "auto",
+    summary: "Generated", ai_status: "done", planned_for: planned, scheduled_at: planned };
+  const updates = [];
+  const posts = { updateOne: async (filter, patch) => updates.push({ filter, patch }) };
+  const active = { findOne: async () => datedRule };
+  assert.equal(await checkRecurringPublication(posts, post, new Date(planned - 1), active), false);
+  assert.equal(await checkRecurringPublication(posts, post, new Date(planned.getTime() + 60_000), active), true);
+  assert.equal(await checkRecurringPublication(posts, post, new Date(planned.getTime() + 601_000), active), false);
+  assert.equal(await checkRecurringPublication(posts, post, planned, { findOne: async () => null }), false);
+  assert.equal(updates.length, 2);
+  assert.equal(updates[0].patch.$set.status, "draft");
+  assert.equal(await checkRecurringPublication(posts, { ...post, recurrence_user_edited_at: planned }, planned,
+    { findOne: async () => assert.fail("manual edits are governed by the Posts workflow") }), true);
+});
+
+test("queue recovery reuses a pending draft; stale materialization dispatches no generation", async () => {
+  const now = new Date("2026-12-04T04:00Z");
+  const slots = calculateRecurrenceSchedule(datedRule).slice(0, 1);
+  const location = { id: "location" };
+  let saved;
+  let active = true;
+  const rules = { findOne: async () => active ? datedRule : null };
+  const posts = {
+    find: () => ({ toArray: async () => saved ? [saved] : [] }),
+    updateOne: async (_query, { $setOnInsert }) => { saved = $setOnInsert; return { upsertedCount: 1 }; },
+    updateMany: async (_query, { $set }) => Object.assign(saved, $set),
+  };
+  const input = { rule: datedRule, location, slots, now, rules, posts };
+  const unavailable = await materializeRecurrenceSlots({ ...input, enqueue: async () => { throw new Error("Redis unavailable"); } });
+  assert.equal(unavailable.pending, 1);
+  const originalId = saved.id;
+  const recovered = await materializeRecurrenceSlots({ ...input, enqueue: async (id) => assert.equal(id, originalId) });
+  assert.equal(recovered.created, 0);
+  assert.equal(recovered.queued, 1);
+  saved = null;
+  posts.updateOne = async (_query, { $setOnInsert }) => {
+    active = false;
+    saved = $setOnInsert;
+    return { upsertedCount: 1 };
+  };
+  const stale = await materializeRecurrenceSlots({ ...input, enqueue: async () => assert.fail("stale slot must not enqueue") });
+  assert.equal(stale.queued, 0);
+  assert.equal(saved.ai_error, "recurrence_slot_inactive");
+});
+
+test("rule reconciliation scopes cleanup to older, unpublished, system-managed posts", async () => {
+  const calls = [];
+  await supersedeOldRecurrencePosts({ updateMany: async (...args) => calls.push(args) }, datedRule, new Date());
+  assert.equal(calls.length, 2);
+  for (const [filter, update] of calls) {
+    assert.equal(filter.user_id, "user");
+    assert.equal(filter.location_id, "location");
+    assert.equal(filter.recurrence_user_edited_at, null);
+    assert.equal(filter.provider_post_name, null);
+    assert.deepEqual(filter.$or, [{ recurrence_revision: { $lt: 2 } }, { recurrence_revision: null }]);
+    assert.ok(!filter.status.$in.some((status) => ["published", "publishing", "deleting"].includes(status)));
+    assert.equal(update.$set.scheduled_at, null);
+  }
+});
 
 function plannerFixture({ missingProfile = false, binding = {}, insert, enqueue, now = "2026-12-02T06:00:00Z" } = {}) {
   const rule = { id: "rule", user_id: "user", location_id: "location", timeZone: "UTC",
