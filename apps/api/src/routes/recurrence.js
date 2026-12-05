@@ -56,6 +56,32 @@ function clampInt(n, lo, hi) {
 const FREQ = new Set(["daily", "weekly", "monthly", "yearly"]);
 const MODE = new Set(["auto", "manual"]);
 
+function effectiveRuleConfiguration(rule) {
+  return {
+    enabled: BOOL(rule.enabled),
+    mode: String(rule.mode || "manual").trim().toLowerCase(),
+    frequency: String(rule.frequency || "weekly").trim().toLowerCase(),
+    count: Number(rule.count ?? 1),
+    timezone: String(rule.timezone || "Asia/Kolkata").trim(),
+    start_date: rule.start_date === "" ? null : rule.start_date ?? null,
+    end_date: rule.end_date === "" ? null : rule.end_date ?? null,
+    window_start: normHHMM(rule.window_start || "10:00"),
+    window_end: normHHMM(rule.window_end || "18:00"),
+    template_summary: String(rule.template_summary ?? "").trim(),
+    template_image_url: rule.template_image_url ? String(rule.template_image_url) : null,
+    template_cta_url: rule.template_cta_url ? String(rule.template_cta_url) : null,
+    template_cta_type: String(rule.template_cta_type || "").trim().toUpperCase() || null,
+    template_language_code: String(rule.template_language_code || "").trim() || "en-US",
+    template_topic_type: String(rule.template_topic_type || "").trim().toUpperCase() || "STANDARD",
+    ai_image_enabled: BOOL(rule.ai_image_enabled),
+  };
+}
+
+function recurrenceRevisionConflict(res) {
+  return sendError(res, { statusCode: 409, message: "The recurrence rule changed. Reload it and try again.",
+    errors: [{ code: "recurrence_revision_conflict", message: "Reload the saved recurrence rule." }] });
+}
+
 export function parseLocationAiProfilePatch(body = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw Object.assign(new Error("Invalid profile"), { status: 400, code: "bad_request" });
@@ -220,20 +246,19 @@ export async function saveRecurrenceRule(req, res, {
     const rules = await getCollection("recurrence_rules");
     const scope = buildAiRecurrenceScope(loc);
 
-    const existing = await rules.findOne(
-      scope,
-      { projection: { id: 1, enabled: 1, start_date: 1, end_date: 1, schedule_revision: 1 } }
-    );
+    const existing = await rules.findOne(scope, { projection: { _id: 0 } });
+    const revision = existing?.schedule_revision ?? null;
+    if (Object.hasOwn(body, "expectedRevision")) {
+      const expected = body.expectedRevision;
+      if (expected !== null && (!Number.isSafeInteger(expected) || expected < 1)) {
+        return badRequest(res, "expectedRevision must be a positive integer or null");
+      }
+      if (expected !== revision) return recurrenceRevisionConflict(res);
+    }
     const startDate = Object.hasOwn(body, "startDate") ? body.startDate : body.start_date ?? existing?.start_date ?? null;
     const endDate = Object.hasOwn(body, "endDate") ? body.endDate : body.end_date ?? existing?.end_date ?? null;
 
-    const doc = {
-      id: existing?.id || crypto.randomUUID(),
-      user_id: userId,
-      organization_id: loc.organization_id,
-      client_id: loc.client_id,
-      location_id: locationId,
-
+    const configuration = effectiveRuleConfiguration({
       enabled,
       mode,
       frequency,
@@ -241,51 +266,61 @@ export async function saveRecurrenceRule(req, res, {
       timezone,
       window_start: windowStart,
       window_end: windowEnd,
-      start_date: startDate || null,
-      end_date: endDate || null,
-      schedule_revision: (existing?.schedule_revision || 0) + 1,
-      next_slot_at: null,
-
+      start_date: startDate,
+      end_date: endDate,
       template_summary: templateSummary,
-      template_image_url: templateImageUrl ? String(templateImageUrl) : null,
-      template_cta_url: templateCtaUrl ? String(templateCtaUrl) : null,
-      template_cta_type: templateCtaType ? String(templateCtaType).trim().toUpperCase() : null,
-      template_language_code: String(templateLanguageCode || "en-US").trim(),
-      template_topic_type: String(templateTopicType || "STANDARD").trim().toUpperCase(),
-
-      last_planned_at: null,
-      last_error: null,
-
-      created_at: existing ? undefined : now,
-      updated_at: now,
+      template_image_url: templateImageUrl,
+      template_cta_url: templateCtaUrl,
+      template_cta_type: templateCtaType,
+      template_language_code: templateLanguageCode,
+      template_topic_type: templateTopicType,
       ai_image_enabled: aiImageEnabled,
-    };
-    if (enabled || startDate || endDate) {
-      const slots = calculateRecurrenceSchedule(doc);
-      if (enabled) {
-        doc.next_slot_at = slots.find(({ plannedFor }) => plannedFor > now)?.plannedFor ?? null;
-        if (!doc.next_slot_at) return badRequest(res, "This schedule has no remaining posting slots. Choose a future date or time window.");
+    });
+    const slots = enabled || configuration.start_date !== null || configuration.end_date !== null
+      ? calculateRecurrenceSchedule(configuration) : [];
+    const revisionScope = existing
+      ? { ...scope, id: existing.id, schedule_revision: revision }
+      : { ...scope, id: { $exists: false } };
+
+    if (existing) {
+      const savedConfiguration = effectiveRuleConfiguration(existing);
+      if (Object.keys(configuration).every((field) => configuration[field] === savedConfiguration[field])) {
+        // The scoped revision read is the no-op's concurrency check and returns current scheduler metadata.
+        const current = await rules.findOne(revisionScope, { projection: { _id: 0 } });
+        if (!current) return recurrenceRevisionConflict(res);
+        return sendSuccess(res, {
+          data: { rule: current, unchanged: true },
+          message: "Recurrence rule is already up to date.",
+        });
       }
     }
 
-    const setDoc = { ...doc };
-    delete setDoc.created_at;
+    const nextSlot = enabled ? slots.find(({ plannedFor }) => plannedFor > now)?.plannedFor : null;
+    if (enabled && !nextSlot) return badRequest(res, "This schedule has no remaining posting slots. Choose a future date or time window.");
+    const doc = {
+      ...configuration,
+      id: existing?.id || crypto.randomUUID(),
+      ...scope,
+      organization_id: loc.organization_id,
+      client_id: loc.client_id,
+      schedule_revision: (revision ?? 0) + 1,
+      next_slot_at: nextSlot,
+      last_planned_at: null,
+      last_error: null,
+      updated_at: now,
+    };
 
-    let written;
+    let saved;
     try {
-      written = await rules.updateOne(
-        existing ? { ...scope, id: existing.id, schedule_revision: existing.schedule_revision ?? null }
-          : { ...scope, id: { $exists: false } },
-        { $set: setDoc, $setOnInsert: { created_at: now } },
-        { upsert: !existing },
+      saved = await rules.findOneAndUpdate(
+        revisionScope,
+        { $set: doc, $setOnInsert: { created_at: now } },
+        { upsert: !existing, returnDocument: "after", includeResultMetadata: false, projection: { _id: 0 } },
       );
     } catch (error) {
       if (error?.code !== 11000) throw error;
     }
-    if (!written || (existing ? written.matchedCount !== 1 : written.upsertedCount !== 1)) {
-      return sendError(res, { statusCode: 409, message: "The recurrence rule changed. Reload it and try again.",
-        errors: [{ code: "recurrence_revision_conflict", message: "Reload the saved recurrence rule." }] });
-    }
+    if (!saved) return recurrenceRevisionConflict(res);
 
     try {
       if (existing) await supersedeOldRecurrencePosts(await getCollection("posts"), doc, now);
@@ -293,18 +328,13 @@ export async function saveRecurrenceRule(req, res, {
       console.error("[recurrence] cancel future scheduled posts failed", e?.message || e);
     }
 
-    const saved = await rules.findOne(
-      buildAiRecurrenceScope(loc),
-      { projection: { _id: 0 } }
-    );
-
     await writeSuccessAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,
-      target_id: saved?.id || doc.id,
+      target_id: saved.id,
       metadata: { ...(auditTarget.metadata || {}), enabled, mode, frequency, count },
     });
 
-    return sendSuccess(res, { data: { rule: saved }, message: "Recurrence rule saved" });
+    return sendSuccess(res, { data: { rule: saved, unchanged: false }, message: "Recurrence rule saved" });
   } catch (e) {
     await writeFailureAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,

@@ -2,6 +2,153 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { locationAiProfileHandler, parseLocationAiProfilePatch, planNowHandler, recurringPostsHandler, saveRecurrenceRule, scheduleAction } from "./recurrence.js";
 
+const baseRule = {
+  id: "rule", user_id: "owner", location_id: "loc", schedule_revision: 3,
+  enabled: true, mode: "auto", timezone: "UTC", frequency: "daily", count: 2,
+  start_date: "2026-12-04", end_date: "2026-12-06", window_start: "10:00", window_end: "18:00",
+  template_summary: "Instructions", ai_image_enabled: false,
+  next_slot_at: new Date("2026-12-05T10:00Z"), updated_at: new Date("2026-12-03T10:00Z"),
+  last_planned_at: new Date("2026-12-04T09:30Z"), last_error: "generation_pending",
+};
+const saveBody = {
+  expectedRevision: 3, enabled: true, mode: "auto", timezone: "UTC", frequency: "daily", count: 2,
+  startDate: baseRule.start_date, endDate: baseRule.end_date,
+  windowStart: "10:00", windowEnd: "18:00", template: { summary: "Instructions" },
+};
+
+function ruleSaveFixture(initial = baseRule, beforeNoOpRead) {
+  let stored = initial && structuredClone(initial);
+  let writes = 0;
+  let reconciliations = 0;
+  const scheduledAt = new Date("2026-12-04T10:00Z");
+  const posts = [
+    { status: "scheduled", scheduled_at: scheduledAt, summary: "Generated content", recurrence_superseded_at: null },
+    { status: "published", provider_post_name: "public-post", summary: "Published content" },
+    { status: "draft", recurrence_user_edited_at: scheduledAt, summary: "My own draft" },
+  ].map((post) => ({ ...post, user_id: "owner", location_id: "loc", recurrence_rule_id: "rule", recurrence_revision: 3, ai_status: "done" }));
+  const matchesRevision = (query) => stored && stored.user_id === query.user_id && stored.location_id === query.location_id &&
+    (!Object.hasOwn(query, "schedule_revision") || (stored.id === query.id && (stored.schedule_revision ?? null) === query.schedule_revision));
+  const rules = {
+    async findOne(query) {
+      if (Object.hasOwn(query, "schedule_revision")) beforeNoOpRead?.(stored);
+      return matchesRevision(query) ? structuredClone(stored) : null;
+    },
+    async findOneAndUpdate(query, { $set, $setOnInsert }, { upsert, returnDocument, includeResultMetadata }) {
+      assert.equal(returnDocument, "after");
+      assert.equal(includeResultMetadata, false);
+      if (!upsert && !matchesRevision(query)) return null;
+      if (upsert && stored) throw Object.assign(new Error("duplicate"), { code: 11000 });
+      stored = { ...(upsert ? $setOnInsert : stored), ...$set };
+      writes++;
+      return structuredClone(stored);
+    },
+  };
+  const postCollection = {
+    async updateMany(filter, { $set }) {
+      reconciliations++;
+      for (const post of posts) {
+        if (post.user_id === filter.user_id && post.location_id === filter.location_id &&
+            post.recurrence_rule_id === filter.recurrence_rule_id &&
+            post.recurrence_revision < filter.$or[0].recurrence_revision.$lt &&
+            !post.recurrence_user_edited_at && !post.recurrence_superseded_at && !post.provider_post_name &&
+            filter.status.$in.includes(post.status) && (!filter.ai_status || filter.ai_status.$in.includes(post.ai_status))) {
+          Object.assign(post, $set);
+        }
+      }
+    },
+  };
+  const save = async (body = saveBody, now = new Date("2026-12-04T06:00Z")) => {
+    const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+    await saveRecurrenceRule({ user: { user_id: "owner" }, query: { locationId: "loc" }, body }, res, {
+      now, requireAccess: async () => ({ location: { id: "loc", user_id: "owner" } }),
+      getCollection: async (name) => name === "recurrence_rules" ? rules : postCollection,
+      writeSuccessAudit: async () => {}, writeFailureAudit: async () => {},
+    });
+    return res;
+  };
+  return { save, posts, stats: () => ({ writes, reconciliations }) };
+}
+
+test("identical and normalized saves leave generated posts, rule metadata and the cursor untouched", async () => {
+  const { save, posts, stats } = ruleSaveFixture();
+  const originalPosts = structuredClone(posts);
+  for (const body of [
+    saveBody,
+    { ...saveBody, enabled: "1", mode: " AUTO ", count: "2", timezone: " UTC ",
+      template: { summary: " Instructions ", topicType: " standard ", languageCode: "en-US", ctaType: " " } },
+  ]) {
+    const response = await save(body, new Date("2026-12-07T06:00Z"));
+    assert.equal(response.code, 200);
+    assert.equal(response.body.data.unchanged, true);
+    assert.equal(response.body.data.rule.schedule_revision, 3);
+    for (const field of ["updated_at", "next_slot_at", "last_planned_at"]) {
+      assert.equal(response.body.data.rule[field], baseRule[field].toISOString());
+    }
+    assert.equal(response.body.data.rule.last_error, baseRule.last_error);
+  }
+  assert.deepEqual(posts, originalPosts);
+  assert.deepEqual(stats(), { writes: 0, reconciliations: 0 });
+});
+
+test("first save creates one revision and disabled rules can be saved unchanged without dates or instructions", async () => {
+  const { save, stats } = ruleSaveFixture(null);
+  const disabled = { ...saveBody, enabled: false, startDate: null, endDate: null, template: {} };
+  const first = await save({ ...disabled, expectedRevision: null });
+  assert.equal(first.body.data.rule.schedule_revision, 1);
+  assert.equal(first.body.data.unchanged, false);
+  const second = await save({ ...disabled, expectedRevision: 1 });
+  assert.equal(second.body.data.unchanged, true);
+  assert.deepEqual(stats(), { writes: 1, reconciliations: 0 });
+  assert.equal((await save({ ...disabled, expectedRevision: 1, startDate: "2026-12-04" })).code, 400);
+});
+
+test("each effective schedule, generation and publication change advances the revision once", async () => {
+  for (const change of [
+    { frequency: "weekly" }, { count: 3 }, { endDate: "2026-12-07" }, { windowEnd: "17:00" },
+    { timezone: "Asia/Kolkata" }, { mode: "manual" }, { enabled: false }, { ai_image_enabled: true },
+    { template: { summary: " Different instructions " } },
+    { template: { ...saveBody.template, imageUrl: "https://example.test/image" } },
+    { template: { ...saveBody.template, callToActionUrl: "https://example.test", callToActionType: "LEARN_MORE" } },
+    { template: { ...saveBody.template, languageCode: "fr" } },
+    { template: { ...saveBody.template, topicType: "EVENT" } },
+  ]) {
+    const { save, posts, stats } = ruleSaveFixture();
+    const preserved = structuredClone(posts.slice(1));
+    const response = await save({ ...saveBody, ...change });
+    assert.equal(response.code, 200, JSON.stringify(change));
+    assert.equal(response.body.data.rule.schedule_revision, 4, JSON.stringify(change));
+    assert.equal(response.body.data.unchanged, false);
+    assert.equal(posts[0].status, "draft");
+    assert.equal(posts[0].scheduled_at, null);
+    assert.deepEqual(posts.slice(1), preserved);
+    assert.deepEqual(stats(), { writes: 1, reconciliations: 2 });
+  }
+});
+
+test("stale revisions conflict even if submitted fields match, and only one concurrent edit wins", async () => {
+  const { save, stats } = ruleSaveFixture();
+  assert.equal((await save({ ...saveBody, expectedRevision: 2 })).body.errors[0].code, "recurrence_revision_conflict");
+  const outcomes = await Promise.all([save({ ...saveBody, count: 3 }), save({ ...saveBody, count: 4 })]);
+  assert.deepEqual(outcomes.map(({ code }) => code).sort(), [200, 409]);
+  assert.equal(outcomes.find(({ code }) => code === 409).body.errors[0].code, "recurrence_revision_conflict");
+  assert.deepEqual(stats(), { writes: 1, reconciliations: 2 });
+  const raced = ruleSaveFixture(baseRule, (stored) => { stored.schedule_revision++; });
+  assert.equal((await raced.save()).body.errors[0].code, "recurrence_revision_conflict");
+  assert.deepEqual(raced.stats(), { writes: 0, reconciliations: 0 });
+  const first = ruleSaveFixture(null);
+  const created = await Promise.all([first.save({ ...saveBody, expectedRevision: null }), first.save({ ...saveBody, expectedRevision: null })]);
+  assert.deepEqual(created.map(({ code }) => code).sort(), [200, 409]);
+  assert.deepEqual(first.stats(), { writes: 1, reconciliations: 0 });
+});
+
+test("revisionless callers remain compatible with no-op saves and request-time CAS", async () => {
+  const { save } = ruleSaveFixture();
+  const { expectedRevision, ...legacy } = saveBody;
+  assert.equal(expectedRevision, 3);
+  assert.equal((await save(legacy)).body.data.unchanged, true);
+  assert.equal((await save({ ...legacy, count: 3 })).body.data.rule.schedule_revision, 4);
+});
+
 test("saving activates the first future slot without creating posts; preview and early generation share the slot", async () => {
   const now = new Date("2026-12-04T06:00Z");
   const location = { id: "loc", user_id: "owner" };
@@ -15,10 +162,10 @@ test("saving activates the first future slot without creating posts; preview and
   const jobs = new Set();
   const rules = {
     findOne: async () => rule,
-    updateOne: async (scope, { $set }) => {
+    findOneAndUpdate: async (scope, { $set }) => {
       assert.deepEqual(scope, { user_id: "owner", location_id: "loc", id: { $exists: false } });
       rule = $set;
-      return { upsertedCount: 1 };
+      return rule;
     },
   };
   const deps = { now, requireAccess: async () => ({ location }),

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import RecurranceLab from "../pages/private/RecurranceLab";
 import { LocationContext } from "../context/location/useLocation";
@@ -16,6 +17,7 @@ vi.mock("../components/ui/CustomSelect", () => ({
 }));
 
 const rule = {
+  schedule_revision: 3,
   enabled: true, frequency: "weekly", count: 5, mode: "auto",
   timezone: "Asia/Kolkata", start_date: "2026-11-01", end_date: "2026-12-31",
   window_start: "12:00", window_end: "18:00", template_summary: "Post instructions",
@@ -33,11 +35,13 @@ const field = (id) => container.querySelector(`#${id}`);
 
 function show(locationId = "loc") {
   return act(async () => root.render(
-    <LocationContext.Provider value={{ activeLocation: locationId }}>
-      <NotificationContext.Provider value={{ notify }}>
-        <RecurranceLab />
-      </NotificationContext.Provider>
-    </LocationContext.Provider>,
+    <MemoryRouter>
+      <LocationContext.Provider value={{ activeLocation: locationId }}>
+        <NotificationContext.Provider value={{ notify }}>
+          <RecurranceLab />
+        </NotificationContext.Provider>
+      </LocationContext.Provider>
+    </MemoryRouter>,
   ));
 }
 
@@ -61,6 +65,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(recurrenceEndpoints, "getRule").mockResolvedValue({ data: { rule } });
   vi.spyOn(recurrenceEndpoints, "getSchedule").mockResolvedValue({ data: preview });
+  vi.spyOn(recurrenceEndpoints, "getPosts").mockResolvedValue({ data: { posts: [], total: 0, totalPages: 0 } });
   vi.spyOn(recurrenceEndpoints, "saveRule").mockResolvedValue({ data: { rule }, message: "Saved" });
   vi.spyOn(recurrenceEndpoints, "generateToday");
   container = document.createElement("div");
@@ -92,9 +97,23 @@ test("renders calendar fields, live unsaved summary, mode guidance, and saved pr
   expect(container.textContent).toContain("saved as drafts");
   await act(async () => button("Save rule").click());
   expect(recurrenceEndpoints.saveRule).toHaveBeenCalledWith({ locationId: "loc" }, expect.objectContaining({
-    startDate: "2026-11-01", endDate: "2026-12-31", frequency: "yearly", mode: "manual",
+    startDate: "2026-11-01", endDate: "2026-12-31", frequency: "yearly", mode: "manual", expectedRevision: 3,
   }));
   expect(recurrenceEndpoints.getSchedule).toHaveBeenCalledTimes(2);
+  expect(recurrenceEndpoints.getPosts).toHaveBeenCalledTimes(2);
+});
+
+test("unchanged saves show an informational message without refreshing schedule or posts", async () => {
+  await show();
+  recurrenceEndpoints.saveRule.mockResolvedValueOnce({
+    data: { rule, unchanged: true }, message: "Recurrence rule is already up to date.",
+  });
+  await act(async () => button("Save rule").click());
+  expect(recurrenceEndpoints.saveRule).toHaveBeenCalledWith({ locationId: "loc" }, expect.objectContaining({ expectedRevision: 3 }));
+  expect(notify.msgInfo).toHaveBeenCalledWith("Recurrence rule is already up to date.");
+  expect(notify.msgSuccess).not.toHaveBeenCalled();
+  expect(recurrenceEndpoints.getSchedule).toHaveBeenCalledTimes(1);
+  expect(recurrenceEndpoints.getPosts).toHaveBeenCalledTimes(1);
 });
 
 test("blocks reversed dates and explains legacy configuration", async () => {

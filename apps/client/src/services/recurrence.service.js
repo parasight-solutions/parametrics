@@ -26,6 +26,7 @@ export function buildRecurrenceRulePayload(rule, existing) {
     }
   }
   return {
+    expectedRevision: existing.schedule_revision ?? null,
     enabled: rule.enabled,
     mode: rule.mode,
     frequency: rule.frequency,

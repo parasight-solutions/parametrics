@@ -141,11 +141,15 @@ const RecurranceLab = () => {
           buildRecurrenceRulePayload(rule, savedRule),
         ),
       {
-        onSuccess: ({ data }) => {
+        onSuccess: ({ data, message }) => {
           setSavedRule(data.rule);
           reset(rule);
+          if (data.unchanged) {
+            notify.msgInfo(message || "Recurrence rule is already up to date.");
+            return;
+          }
           setScheduleRefreshKey((current) => current + 1);
-          notify.msgSuccess(data?.message || "Recurrence rule saved.");
+          notify.msgSuccess(message || "Recurrence rule saved.");
         },
         onError: (error) => {
           notify.msgError(error?.message || "Unable to save the rule.");
