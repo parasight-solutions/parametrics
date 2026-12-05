@@ -43,12 +43,12 @@ const defaultRule = {
   ai_image_enabled: false,
 };
 
-const modeOptions = [
+const MODE_OPTIONS = [
   { value: "manual", label: "Manual" },
   { value: "auto", label: "Automatic" },
 ];
 
-const frequencyOptions = [
+const FREQUENCY_NAMES = [
   { value: "daily", label: "Daily" },
   { value: "weekly", label: "Weekly" },
   { value: "monthly", label: "Monthly" },
@@ -230,22 +230,24 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
-              {/* Posting Mode */}
+              {/* Posting mode */}
               <FormField
                 id="rule-mode"
-                label="Posting Mode"
+                label="Posting mode"
                 colSpan="col-span-2 lg:col-span-1"
+                required
               >
                 <Controller
                   name="mode"
                   control={control}
+                  rules={{ required: "Posting mode is required!" }}
                   render={({ field }) => (
                     <CustomSelect
                       id="rule-mode"
                       value={field.value}
                       onChange={field.onChange}
                       onBlur={field.onBlur}
-                      options={modeOptions}
+                      options={MODE_OPTIONS}
                       required
                       disabled={locked}
                     />
@@ -258,10 +260,12 @@ const RecurranceLab = () => {
                 id="rule-timezone"
                 label="Schedule timezone"
                 colSpan="col-span-2 lg:col-span-1"
+                required
               >
                 <Controller
                   name="timezone"
                   control={control}
+                  rules={{ required: "Timezone is required!" }}
                   render={({ field }) => (
                     <CustomSelect
                       id="rule-timezone"
@@ -282,10 +286,12 @@ const RecurranceLab = () => {
                 label="Start date"
                 colSpan="col-span-2 lg:col-span-1"
                 error={errors.startDate?.message}
+                required
               >
                 <CustomDatepicker
                   id="rule-start-date"
                   {...register("startDate", {
+                    required: "Start date is required!",
                     validate: (value) =>
                       (!value &&
                         !getValues("enabled") &&
@@ -302,10 +308,12 @@ const RecurranceLab = () => {
                 label="End date"
                 colSpan="col-span-2 lg:col-span-1"
                 error={errors.endDate?.message}
+                required
               >
                 <CustomDatepicker
                   id="rule-end-date"
                   {...register("endDate", {
+                    required: "End date is required!",
                     validate: (value) => {
                       if (
                         !value &&
@@ -334,11 +342,12 @@ const RecurranceLab = () => {
                 label="Window start"
                 colSpan="col-span-2 lg:col-span-1"
                 error={errors.windowStart?.message}
+                required
               >
                 <CustomTimepicker
                   id="rule-window-start"
                   {...register("windowStart", {
-                    required: "Select a start time.",
+                    required: "Start time is required!",
                   })}
                 />
               </FormField>
@@ -349,10 +358,12 @@ const RecurranceLab = () => {
                 label="Window end"
                 colSpan="col-span-2 lg:col-span-1"
                 error={errors.windowEnd?.message}
+                required
               >
                 <CustomTimepicker
                   id="rule-window-end"
                   {...register("windowEnd", {
+                    required: "End time is required!",
                     validate: (end) =>
                       (end && getValues("windowStart") < end) ||
                       "Select a valid time window.",
@@ -365,17 +376,19 @@ const RecurranceLab = () => {
                 id="rule-frequency"
                 label="Frequency"
                 colSpan="col-span-2 lg:col-span-1"
+                required
               >
                 <Controller
                   name="frequency"
                   control={control}
+                  rules={{ required: "Frequency is required!" }}
                   render={({ field }) => (
                     <CustomSelect
                       id="rule-frequency"
                       value={field.value}
                       onChange={field.onChange}
                       onBlur={field.onBlur}
-                      options={frequencyOptions}
+                      options={FREQUENCY_NAMES}
                       required
                       disabled={locked}
                     />
@@ -389,11 +402,13 @@ const RecurranceLab = () => {
                 label={`Posts per ${period || "period"}`}
                 colSpan="col-span-2 lg:col-span-1"
                 error={errors.count?.message}
+                required
               >
                 <CustomInput
                   id="rule-count"
                   type="number"
                   {...register("count", {
+                    required: "Count is required!",
                     valueAsNumber: true,
                     validate: (count) =>
                       (Number.isInteger(count) &&
@@ -411,11 +426,13 @@ const RecurranceLab = () => {
                 label="Post instructions"
                 colSpan="col-span-2 "
                 error={errors.summary?.message}
+                required
               >
                 <CustomTextarea
                   id="rule-summary"
                   rows={4}
                   {...register("summary", {
+                    required: "Post instruction is required!",
                     validate: (summary) =>
                       !getValues("enabled") ||
                       Boolean(summary.trim()) ||
