@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Empty, Skeleton } from "antd";
 import { RefreshCcw, Search } from "lucide-react";
@@ -39,11 +39,12 @@ const Reviews = () => {
   const { notify } = useNotify();
   const { activeLocation, setDisbledLocationUpdate } = useLocation();
 
-  const { loading, callApi } = useApi({ reviewsLoading: true });
+  const { loading, callApi } = useApi();
 
-  const [totalPages, setTotalPages] = useState(0);
-  const [reviews, setReviews] = useState([]);
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [result, setResult] = useState(null);
+  const listRequest = useRef(null);
+  const currentResult = result?.locationId === activeLocation ? result : null;
+  const { reviews = [], pagination, lastSyncedAt } = currentResult?.data || {};
 
   const {
     params,
@@ -58,22 +59,30 @@ const Reviews = () => {
   });
 
   const fetchReviews = useCallback(() => {
+    const request = listRequest.current;
+    if (!request || request.locationId !== activeLocation) return;
+
+    request.controller?.abort();
+    const controller = new AbortController();
+    request.controller = controller;
+    const { signal } = controller;
+
     const apiParams = { locationId: activeLocation, ...getParams() };
 
     return callApi(
       "reviewsLoading",
-      () => reviewsEndpoints.getReviews(apiParams),
+      () => reviewsEndpoints.getReviews(apiParams, signal),
       {
         loading: false,
         onSuccess: ({ data }) => {
-          setReviews(data?.reviews || []);
-          setTotalPages(data?.pagination?.totalPages || 0);
-          setLastSyncedAt(data?.lastSyncedAt || null);
+          if (signal.aborted) return;
+
+          setResult({ locationId: activeLocation, data });
         },
         onError: () => {
-          setReviews(null);
-          setTotalPages(null);
-          setLastSyncedAt(null);
+          if (signal.aborted) return;
+
+          setResult({ locationId: activeLocation, data: null });
         },
       },
     );
@@ -106,14 +115,16 @@ const Reviews = () => {
   };
 
   useEffect(() => {
+    if (!activeLocation) return;
+    const request = { locationId: activeLocation };
+    listRequest.current = request;
     fetchReviews();
-  }, [
-    fetchReviews,
-    activeLocation,
-    params?.keyword,
-    params?.status,
-    params?.page,
-  ]);
+
+    return () => {
+      request.controller?.abort();
+      listRequest.current = null;
+    };
+  }, [activeLocation, fetchReviews, params]);
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -172,7 +183,7 @@ const Reviews = () => {
       </div>
 
       <div className="flex flex-col gap-3">
-        {loading?.reviewsLoading ? (
+        {activeLocation && !currentResult ? (
           <Skeleton active />
         ) : reviews?.length ? (
           reviews?.map((review) => (
@@ -189,7 +200,7 @@ const Reviews = () => {
 
       <Pagination
         currentPage={params?.page}
-        totalPages={totalPages}
+        totalPages={pagination?.totalPages ?? 0}
         onPageChange={(currentPage) => changeParams("page", currentPage)}
       />
     </div>

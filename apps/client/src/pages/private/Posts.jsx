@@ -64,11 +64,12 @@ const Posts = () => {
 
   const navigate = useNavigate();
 
-  const { loading, callApi } = useApi({ postsLoading: true });
+  const { loading, callApi } = useApi();
 
-  const [totalPages, setTotalPages] = useState(0);
-  const [posts, setPosts] = useState([]);
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [result, setResult] = useState(null);
+  const listRequest = useRef(null);
+  const currentResult = result?.locationId === activeLocation ? result : null;
+  const { posts = [], pagination, lastSyncedAt } = currentResult?.data || {};
 
   const [deletingPostIds, setDeletingPostIds] = useState(() => new Set());
   const deletingPostIdsRef = useRef(new Set());
@@ -86,27 +87,36 @@ const Posts = () => {
   });
 
   const fetchPosts = useCallback(() => {
-    if (!activeLocation) return;
-    const rest = getParams();
+    const request = listRequest.current;
+    if (!request || request.locationId !== activeLocation) return;
 
-    const apiParams = {
-      locationId: activeLocation,
-      ...rest,
-    };
+    request.controller?.abort();
+    const controller = new AbortController();
+    request.controller = controller;
+    const { signal } = controller;
 
-    return callApi("postsLoading", () => postsEndpoints.getPosts(apiParams), {
-      loading: false,
-      onSuccess: ({ data }) => {
-        setPosts(data.posts || []);
-        setTotalPages(data.pagination?.totalPages || 0);
-        setLastSyncedAt(data.lastSyncedAt || null);
+    const apiParams = { locationId: activeLocation, ...getParams() };
+
+    return callApi(
+      "postsLoading",
+      () => postsEndpoints.getPosts(apiParams, signal),
+      {
+        loading: false,
+        onSuccess: ({ data }) => {
+          if (signal.aborted) return;
+
+          setResult({ locationId: activeLocation, data });
+        },
+        onError: () => {
+          if (signal.aborted) return;
+
+          setResult({ locationId: activeLocation, data: null });
+        },
+        atLast: () => {
+          if (request.controller === controller) request.controller = null;
+        },
       },
-      onError: () => {
-        setPosts([]);
-        setTotalPages(0);
-        setLastSyncedAt(null);
-      },
-    });
+    );
   }, [callApi, activeLocation, getParams]);
 
   const deletePost = async (postId) => {
@@ -173,22 +183,21 @@ const Posts = () => {
   };
 
   useEffect(() => {
+    if (!activeLocation) return;
+    const request = { locationId: activeLocation };
+    listRequest.current = request;
     fetchPosts();
-  }, [
-    fetchPosts,
-    activeLocation,
-    params?.keyword,
-    params?.status,
-    params?.page,
-  ]);
 
-  useEffect(() => {
     const interval = setInterval(() => {
-      fetchPosts();
+      if (!request.controller) fetchPosts();
     }, 10000);
 
-    return () => clearInterval(interval);
-  }, [fetchPosts]);
+    return () => {
+      clearInterval(interval);
+      request.controller?.abort();
+      listRequest.current = null;
+    };
+  }, [activeLocation, fetchPosts, params]);
 
   const tableHeading = [
     { label: "Summary" },
@@ -355,14 +364,14 @@ const Posts = () => {
       </div>
 
       <DataTable
-        loading={loading?.postsLoading}
+        loading={Boolean(activeLocation && !currentResult)}
         tableHeading={tableHeading}
         tableBody={tableBody}
       />
 
       <Pagination
         currentPage={params?.page}
-        totalPages={totalPages}
+        totalPages={pagination?.totalPages ?? 0}
         onPageChange={(currentPage) => changeParams("page", currentPage)}
       />
     </div>
