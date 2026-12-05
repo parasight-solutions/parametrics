@@ -28,7 +28,7 @@ const ExpandableText = ({ text }) => {
     <div className="relative px-1">
       <p
         ref={textRef}
-        className={`whitespace-pre-line break-words ${expanded ? "" : "line-clamp-3"}`}
+        className={`whitespace-pre-line wrap-break-word ${expanded ? "" : "line-clamp-3"}`}
       >
         {text || "-"}
       </p>

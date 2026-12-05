@@ -325,7 +325,7 @@ const Dashboard = () => {
                 </span>
               </div>
 
-              <div className="w-full h-[250px]">
+              <div className="w-full h-62.5">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={points ?? []}

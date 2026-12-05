@@ -148,12 +148,8 @@ const Reviews = () => {
           />
         </FormField>
 
-        <div className="col-span-12 sm:col-span-6 self-center">
-          <span className="font-medium">Last synced: </span>
-          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
-        </div>
-
-        <div className="col-span-12 md:col-span-6">
+        {/* Search */}
+        <div className="col-span-12 sm:col-span-6 self-end">
           <CustomInput
             icon={Search}
             type="search"
@@ -165,6 +161,13 @@ const Reviews = () => {
               if (e.key === "Enter") applyDraftParams(["keyword"]);
             }}
           />
+        </div>
+
+        <div className="col-span-12 border-b border-gray-300"></div>
+
+        <div className="col-span-12 sm:col-span-6 self-center">
+          <span className="font-medium">Last synced: </span>
+          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
         </div>
       </div>
 
