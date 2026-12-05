@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import dayjs from "dayjs";
-import { RefreshCcw } from "lucide-react";
+import { Download, RefreshCcw } from "lucide-react";
 import { Popover, Skeleton } from "antd";
 import {
   ResponsiveContainer,
@@ -209,7 +209,7 @@ const Dashboard = () => {
         <FormField
           id="range"
           label="Quick Range"
-          colSpan="col-span-12 lg:col-span-4"
+          colSpan="col-span-12 xl:col-span-4"
         >
           <CustomRadioButtons
             id="range"
@@ -222,7 +222,7 @@ const Dashboard = () => {
         <FormField
           id="startDate"
           label="Start Date"
-          colSpan="col-span-12 lg:col-span-4"
+          colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
           <CustomDatepicker
@@ -239,7 +239,7 @@ const Dashboard = () => {
         <FormField
           id="endDate"
           label="End Date"
-          colSpan="col-span-12 lg:col-span-4"
+          colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
           <CustomDatepicker
@@ -256,13 +256,13 @@ const Dashboard = () => {
 
         <div className="col-span-12 border-b border-gray-300"></div>
 
-        <div className="col-span-12 md:col-span-6 self-center">
+        <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last updated: </span>
           <span>{formatDateInAlphaNumericWithTime(lastUpdated)}</span>
         </div>
 
         {/* Action Buttons */}
-        <div className="col-span-12 md:col-span-6 flex items-center justify-end gap-3">
+        <div className="col-span-12 sm:col-span-6 flex items-center justify-end gap-3">
           <CustomButton
             icon={RefreshCcw}
             name="Refresh"
@@ -295,6 +295,7 @@ const Dashboard = () => {
           >
             <CustomButton
               name="Export"
+              icon={Download}
               disabled={detailsLoading || !details?.metrics?.length}
             />
           </Popover>

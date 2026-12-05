@@ -41,6 +41,13 @@ import { useLocation } from "../../context/location/useLocation";
 
 import { BADGE_STATUS_COLORS } from "../../constant";
 
+const DEFAULT_PARAMS = {
+  keyword: null,
+  status: "all",
+  page: 1,
+  perPage: 5,
+};
+
 const STATUS_OPTIONS = [
   { label: "All", value: "all" },
   { label: "Draft", value: "draft" },
@@ -73,15 +80,10 @@ const Posts = () => {
     changeParams,
     changeDraftParam,
     applyDraftParams,
-  } = useListParams(
-    {
-      keyword: null,
-      status: "all",
-      page: 1,
-      perPage: 5,
-    },
-    { syncWithUrl: true, urlKeys: ["keyword", "status", "page"] },
-  );
+  } = useListParams(DEFAULT_PARAMS, {
+    syncWithUrl: true,
+    urlKeys: ["keyword", "status", "page"],
+  });
 
   const fetchPosts = useCallback(() => {
     if (!activeLocation) return;
@@ -318,7 +320,7 @@ const Posts = () => {
         <FormField
           id="status"
           label="Status"
-          colSpan="col-span-12 lg:col-span-6"
+          colSpan="col-span-12 sm:col-span-6"
         >
           <CustomSelect
             id="status"
@@ -329,13 +331,13 @@ const Posts = () => {
           />
         </FormField>
 
-        <div className="col-span-12 md:col-span-6 self-center">
+        <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
           <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
         </div>
 
         {/* Show All */}
-        <div className="col-span-12 lg:col-span-6">
+        <div className="col-span-12 md:col-span-6">
           <CustomInput
             icon={Search}
             type="search"

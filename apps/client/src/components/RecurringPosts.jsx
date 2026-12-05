@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
+
 import { Empty, Skeleton } from "antd";
 import { CalendarDays, RefreshCcw } from "lucide-react";
 
 import Badge from "./ui/Badge";
-import CustomButton from "./ui/CustomButton";
 import Pagination from "./ui/Pagination";
-import useApi from "../hooks/useApi";
-import useListParams from "../hooks/useListParams";
-import { recurrenceEndpoints } from "../services/recurrence.service";
+import CustomButton from "./ui/CustomButton";
+
 import { formatDateInAlphaNumericWithTime } from "../utils/dateAndTime";
 
-const DEFAULT_PARAMS = { page: 1 };
-const POSTS_PER_PAGE = 5;
+import useApi from "../hooks/useApi";
+import useListParams from "../hooks/useListParams";
+
+import { recurrenceEndpoints } from "../services/recurrence.service";
+
+const DEFAULT_PARAMS = { perPage: 5, page: 1 };
+
 const POST_STATUS_VARIANTS = {
   scheduled: "purple",
   queued: "blue",
@@ -50,29 +54,28 @@ export default function RecurringPosts({ locationId, refreshKey }) {
 
     callApi(
       "loadingRecurringPosts",
-      () =>
-        recurrenceEndpoints.getPosts(
-          { locationId, page: params.page, perPage: POSTS_PER_PAGE },
-          signal,
-        ),
+      () => recurrenceEndpoints.getPosts({ ...params, locationId }, signal),
       {
         loading: false,
         onSuccess: ({ data }) => {
           if (signal.aborted) return;
+
           const lastPage = Math.max(1, data.totalPages ?? params.page);
+
           if (params.page > lastPage) {
             changeParams("page", lastPage);
             return;
           }
+
           setResult({ ...request, data });
         },
         onError: (error) => {
-          if (!signal.aborted) {
-            setResult({
-              ...request,
-              error: error?.message || "Unable to load planned posts.",
-            });
-          }
+          if (signal.aborted) return;
+
+          setResult({
+            ...request,
+            error: error?.message || "Unable to load planned posts.",
+          });
         },
       },
     );

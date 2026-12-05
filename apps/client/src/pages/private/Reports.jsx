@@ -37,11 +37,6 @@ const STATUS_OPTIONS = [
   { label: "Failed", value: "failed" },
 ];
 
-const PAGE_SIZE_OPTIONS = [5, 10, 25, 50, 100].map((size) => ({
-  label: String(size),
-  value: size,
-}));
-
 const Reports = () => {
   const { activeLocation } = useLocation();
 
@@ -49,7 +44,10 @@ const Reports = () => {
 
   const today = dayjs();
 
-  const { params, changeParams } = useListParams(DEFAULT_PARAMS);
+  const { params, changeParams } = useListParams(DEFAULT_PARAMS, {
+    syncWithUrl: true,
+    urlKeys: ["status", "dateFrom", "dateTo", "page", "perPage"],
+  });
 
   const [result, setResult] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -64,8 +62,8 @@ const Reports = () => {
   const end = parseCalendarDate(dateTo);
   const invalidDates = Boolean(
     (dateFrom && !start) ||
-      (dateTo && !end) ||
-      (start && end && end.isBefore(start, "day")),
+    (dateTo && !end) ||
+    (start && end && end.isBefore(start, "day")),
   );
 
   useEffect(() => {
@@ -103,13 +101,13 @@ const Reports = () => {
           setResult({ params, revision, data });
         },
         onError: (error) => {
-          if (!controller.signal.aborted) {
-            setResult({
-              params,
-              revision,
-              error: error.message || "Unable to load report history.",
-            });
-          }
+          if (controller.signal.aborted) return;
+
+          setResult({
+            params,
+            revision,
+            error: error.message || "Unable to load report history.",
+          });
         },
       },
     );
@@ -143,7 +141,7 @@ const Reports = () => {
         <FormField
           id="report-status"
           label="Status"
-          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+          colSpan="col-span-12 lg:col-span-4"
         >
           <CustomSelect
             id="report-status"
@@ -157,7 +155,7 @@ const Reports = () => {
         <FormField
           id="report-date-from"
           label="From date (UTC)"
-          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-4"
         >
           <CustomDatepicker
             id="report-date-from"
@@ -170,7 +168,7 @@ const Reports = () => {
         <FormField
           id="report-date-to"
           label="To date (UTC)"
-          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
+          colSpan="col-span-12 sm:col-span-6 lg:col-span-4"
         >
           <CustomDatepicker
             id="report-date-to"
@@ -178,20 +176,6 @@ const Reports = () => {
             max={formatDateToISO(today)}
             value={params?.dateTo}
             onChange={(event) => changeParams("dateTo", event.target.value)}
-          />
-        </FormField>
-
-        <FormField
-          id="report-page-size"
-          label="Reports per page"
-          colSpan="col-span-12 sm:col-span-6 lg:col-span-3"
-        >
-          <CustomSelect
-            id="report-page-size"
-            value={params.perPage}
-            options={PAGE_SIZE_OPTIONS}
-            required
-            onChange={(perPage) => changeParams("perPage", Number(perPage))}
           />
         </FormField>
 

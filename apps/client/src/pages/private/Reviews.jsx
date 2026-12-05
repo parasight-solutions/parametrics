@@ -22,6 +22,13 @@ import useListParams from "../../hooks/useListParams";
 import { useNotify } from "../../context/notification/useNotify";
 import { useLocation } from "../../context/location/useLocation";
 
+const DEFAULT_PARAMS = {
+  keyword: null,
+  status: "all",
+  page: 1,
+  perPage: 5,
+};
+
 const STATUS_OPTIONS = [
   { label: "All", value: "all" },
   { label: "Replied", value: "replied" },
@@ -45,15 +52,10 @@ const Reviews = () => {
     changeParams,
     changeDraftParam,
     applyDraftParams,
-  } = useListParams(
-    {
-      keyword: null,
-      status: "all",
-      page: 1,
-      perPage: 5,
-    },
-    { syncWithUrl: true, urlKeys: ["keyword", "status", "page"] },
-  );
+  } = useListParams(DEFAULT_PARAMS, {
+    syncWithUrl: true,
+    urlKeys: ["keyword", "status", "page"],
+  });
 
   const fetchReviews = useCallback(() => {
     const apiParams = { locationId: activeLocation, ...getParams() };
@@ -135,7 +137,7 @@ const Reviews = () => {
         <FormField
           id="status"
           label="Status"
-          colSpan="col-span-12 lg:col-span-6"
+          colSpan="col-span-12 sm:col-span-6"
         >
           <CustomSelect
             id="status"
@@ -146,12 +148,12 @@ const Reviews = () => {
           />
         </FormField>
 
-        <div className="col-span-12 md:col-span-6 self-center">
+        <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
           <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
         </div>
 
-        <div className="col-span-12 lg:col-span-6">
+        <div className="col-span-12 md:col-span-6">
           <CustomInput
             icon={Search}
             type="search"
