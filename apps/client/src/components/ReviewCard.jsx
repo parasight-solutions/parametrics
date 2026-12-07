@@ -9,15 +9,16 @@ import CustomTextarea from "./ui/CustomTextarea";
 
 import ExpandableText from "./ExpandableText";
 
+import {
+  applySuggestedReply,
+  isCompleteSuggestedReply,
+} from "../utils/reviewReplyDraft";
+
 import useApi from "../hooks/useApi";
 
 import { reviewsEndpoints } from "../services/reviews.service";
 
 import { useNotify } from "../context/notification/useNotify";
-import {
-  applySuggestedReply,
-  isCompleteSuggestedReply,
-} from "../utils/reviewReplyDraft";
 
 const ReviewCard = ({ review, onReply }) => {
   const { notify } = useNotify();

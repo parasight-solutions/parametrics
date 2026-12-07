@@ -16,19 +16,18 @@ import Integrations from "./pages/private/Integrations";
 import Posts from "./pages/private/Posts";
 import Reviews from "./pages/private/Reviews";
 import Reports from "./pages/private/Reports";
+import AIProfile from "./pages/private/AIProfile";
 import RecurranceLab from "./pages/private/RecurranceLab";
 import PostFormPage from "./pages/private/PostFormPage";
 
 import { useAuth } from "./context/auth/useAuth";
-import { LocationProvider } from "./context/location/LocationContext";
-import AIProfile from "./pages/private/AIProfile";
 
 const GuestWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();
 
   if (authLoading) return null;
 
-  return isAuthenticated ? <Navigate to="/" replace /> : <Outlet />;
+  return isAuthenticated ? <Navigate to="/dashboard" replace /> : <Outlet />;
 };
 
 const PrivateWrapper = () => {
@@ -38,9 +37,7 @@ const PrivateWrapper = () => {
   if (authLoading) return null;
 
   return isAuthenticated ? (
-    <LocationProvider>
-      <Outlet />
-    </LocationProvider>
+    <Outlet />
   ) : (
     <Navigate to="/login" state={{ from: location }} replace />
   );
@@ -75,7 +72,7 @@ const App = () => {
           </Route>
         </Route>
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>
     </BrowserRouter>
   );

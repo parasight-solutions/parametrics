@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import dayjs from "dayjs";
 import { Download, RefreshCcw } from "lucide-react";
-import { Popover, Skeleton } from "antd";
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from "recharts";
+import { Popover } from "antd";
+
+import DashboardGraphSkeleton from "../../components/DashboardGraphSkeleton";
+const DashboardGraphs = lazy(() => import("../../components/DashboardGraphs"));
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
@@ -23,11 +24,6 @@ import {
   formatDateToISO,
   formatDateInAlphaNumericWithTime,
 } from "../../utils/dateAndTime";
-import {
-  exportToPDF,
-  exportToCSV,
-  exportToImage,
-} from "../../utils/exportData";
 
 import { integrationsEndpoints } from "../../services/integrations.service";
 
@@ -54,8 +50,6 @@ const EXPORT_OPTIONS = [
   { type: "PNG", icon: imageLogo },
   { type: "PDF", icon: pdfLogo },
 ];
-
-const CHART_COLORS = ["#4C9AFF", "#FF6B9A", "#9B9BFF", "#6EDC72", "#FFA940"];
 
 const formatDashboardCSV = (details) => {
   const { location, range, metrics = [] } = details;
@@ -112,8 +106,11 @@ const Dashboard = () => {
 
   const graphRef = useRef();
 
-  const [details, setDetails] = useState([]);
+  const [details, setDetails] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
+
+  const metrics = details?.metrics ?? [];
+  const skeletonCount = metrics?.length || 2;
 
   const getRangeForStartDate = (days) =>
     formatDateToISO(today.subtract(days - 1, "day"));
@@ -163,6 +160,9 @@ const Dashboard = () => {
     if (detailsLoading || !details?.metrics?.length) return;
 
     try {
+      const { exportToPDF, exportToCSV, exportToImage } =
+        await import("../../utils/exportData");
+
       switch (type) {
         case "CSV": {
           const csvData = formatDashboardCSV(details);
@@ -176,9 +176,10 @@ const Dashboard = () => {
           break;
         }
 
-        case "PDF":
+        case "PDF": {
           await exportToPDF(graphRef, graphName);
           break;
+        }
 
         default:
           throw new Error(`Unsupported export type: ${type}`);
@@ -304,85 +305,18 @@ const Dashboard = () => {
 
       {/* Graph */}
       <div ref={graphRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {detailsLoading && !details?.metrics?.length ? (
-          <>
-            <Skeleton.Node active style={{ height: "250px", width: "100%" }} />
-            <Skeleton.Node active style={{ height: "250px", width: "100%" }} />
-          </>
+        {detailsLoading && !metrics?.length ? (
+          <DashboardGraphSkeleton count={skeletonCount} />
         ) : (
-          details?.metrics?.map(({ metric, total, points }, idx) => (
-            <div
-              key={metric}
-              className="p-6 border border-gray-300 rounded-xl min-w-0"
-            >
-              <div className="flex items-center justify-between mb-6 gap-4">
-                <h3 className="text-base font-semibold text-gray-800">
-                  {metric.replaceAll("_", " ")}
-                </h3>
-
-                <span className="text-2xl font-bold text-gray-900">
-                  {total?.toLocaleString() ?? 0}
-                </span>
-              </div>
-
-              <div className="w-full h-62.5">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={points ?? []}
-                    margin={{
-                      top: 10,
-                      right: 20,
-                      left: 0,
-                      bottom: 10,
-                    }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke="#e5e7eb"
-                    />
-
-                    <XAxis
-                      dataKey="date"
-                      tickFormatter={(date) => dayjs(date).format("DD MMM")}
-                      tick={{ fill: "#64748b", fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={false}
-                      minTickGap={20}
-                    />
-
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fill: "#64748b", fontSize: 12 }}
-                      tickLine={false}
-                      axisLine={false}
-                      width={40}
-                    />
-
-                    <Tooltip
-                      labelFormatter={(date) =>
-                        dayjs(date).format("DD MMM YYYY")
-                      }
-                      formatter={(value) => [
-                        value,
-                        metric.replaceAll("_", " "),
-                      ]}
-                    />
-
-                    <Line
-                      type="monotone"
-                      dataKey="value"
-                      name={metric.replaceAll("_", " ")}
-                      stroke={CHART_COLORS[idx] || "#2563eb"}
-                      dot={false}
-                      strokeWidth={2}
-                      activeDot={{ r: 5 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          ))
+          <Suspense fallback={<DashboardGraphSkeleton count={skeletonCount} />}>
+            {details?.metrics?.map((metrics, idx) => (
+              <DashboardGraphs
+                key={metrics?.metric || idx}
+                metrics={metrics}
+                idx={idx}
+              />
+            ))}
+          </Suspense>
         )}
       </div>
     </div>

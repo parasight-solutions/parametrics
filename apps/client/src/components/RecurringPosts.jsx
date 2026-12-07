@@ -131,12 +131,15 @@ export default function RecurringPosts({ locationId, refreshKey }) {
       )}
 
       {!!data?.posts.length && (
-        <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
+        <ul className="flex flex-col gap-3">
           {data.posts.map((post) => {
             const aiStatus = AI_STATUS[post.ai_status];
 
             return (
-              <li key={post.id} className="space-y-2 px-3 py-3 sm:px-4">
+              <li
+                key={post.id}
+                className="space-y-2 px-3 py-3 sm:px-4 rounded-lg border border-gray-200"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {post.planned_for && (
                     <time
