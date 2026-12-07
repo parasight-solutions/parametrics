@@ -8,6 +8,8 @@ const tls  = (process.env.REDIS_TLS || 'false') === 'true'
 
 export const connection = new IORedis({
   host, port,
+  username: process.env.REDIS_USERNAME || undefined,
+  password: process.env.REDIS_PASSWORD || undefined,
   tls: tls ? {} : undefined,
   maxRetriesPerRequest: null,
   enableReadyCheck: true,
