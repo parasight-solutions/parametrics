@@ -12,6 +12,8 @@ import {
   Repeat,
   Cog,
   UserPen,
+  CircleUserRound,
+  ShieldCheck,
 } from "lucide-react";
 
 import { useAuth } from "../context/auth/useAuth";
@@ -48,7 +50,7 @@ const NAV_ITEMS = [
     children: [
       {
         name: "AI Profile",
-        path: "profile",
+        path: "ai-profile",
         icon: UserPen,
       },
       {
@@ -56,6 +58,14 @@ const NAV_ITEMS = [
         path: "recurrence",
         icon: Repeat,
       },
+    ],
+  },
+  {
+    name: "Account",
+    icon: CircleUserRound,
+    children: [
+      { name: "My Profile", path: "account/profile", icon: UserPen },
+      { name: "Security", path: "account/security", icon: ShieldCheck },
     ],
   },
 ];

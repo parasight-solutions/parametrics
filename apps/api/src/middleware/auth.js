@@ -24,7 +24,10 @@ export function createAuthenticate({
     const users = await col("users");
     return users.findOne(
       { id: String(userId) },
-      { projection: { id: 1, role: 1, status: 1, disabled: 1, deleted: 1 } },
+      { projection: {
+        id: 1, role: 1, status: 1, disabled: 1, deleted: 1,
+        password_session_version: 1, password_session_retained_hash: 1,
+      } },
     );
   },
 } = {}) {
@@ -38,6 +41,11 @@ export function createAuthenticate({
 
       const user = await findUser(session.user_id);
       if (!isActiveUser(user)) return sendUnauthorized(res);
+      // A password change invalidates sessions even if an old login finishes after the change.
+      if ((session.password_session_version ?? null) !== (user.password_session_version ?? null) &&
+          (!session.token_hash || session.token_hash !== user.password_session_retained_hash)) {
+        return sendUnauthorized(res);
+      }
 
       req.authSession = session;
       req.user = {

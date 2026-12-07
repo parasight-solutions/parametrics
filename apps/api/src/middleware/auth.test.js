@@ -85,3 +85,26 @@ test("authenticate returns 500 when session storage fails", async () => {
     errors: [{ code: "server_error", message: "Unable to authenticate request" }],
   });
 });
+
+test("password change rejects stale sessions but keeps the retained and newly issued sessions", async () => {
+  const user = {
+    id: "user-1", password_session_version: "new-version", password_session_retained_hash: "retained",
+  };
+  for (const [session, accepted] of [
+    [{ token_hash: "old-token" }, false],
+    [{ token_hash: "late-login", password_session_version: "old-version" }, false],
+    [{ token_hash: "retained", password_session_version: "old-version" }, true],
+    [{ token_hash: "new-token", password_session_version: "new-version" }, true],
+  ]) {
+    const authenticate = createAuthenticate({
+      readToken: () => "raw",
+      resolve: async () => ({ ...session, user_id: user.id }),
+      findUser: async () => user,
+    });
+    const res = createResponse();
+    let called = false;
+    await authenticate({}, res, () => { called = true; });
+    assert.equal(called, accepted);
+    assert.equal(res.statusCode, accepted ? 200 : 401);
+  }
+});

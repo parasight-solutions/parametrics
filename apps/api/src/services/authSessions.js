@@ -58,7 +58,7 @@ export function createAuthSessionStore({
   randomBytes = crypto.randomBytes,
 } = {}) {
   return {
-    async createSession(userId) {
+    async createSession(userId, passwordSessionVersion = null) {
       const rawToken = randomBytes(32).toString("base64url");
       const createdAt = now();
       const collection = await getCollection();
@@ -66,6 +66,7 @@ export function createAuthSessionStore({
       await collection.insertOne({
         token_hash: hashSessionToken(rawToken),
         user_id: String(userId),
+        password_session_version: passwordSessionVersion,
         created_at: createdAt,
         last_seen_at: createdAt,
         expires_at: new Date(createdAt.getTime() + SESSION_TTL_MS),

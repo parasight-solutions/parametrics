@@ -19,6 +19,10 @@ export const AuthProvider = ({ children }) => {
     setUser(userData);
   }, []);
 
+  const updateUser = useCallback((userId, changes) => {
+    setUser((current) => current?.id === userId ? { ...current, ...changes } : current);
+  }, []);
+
   const logout = useCallback(async () => {
     await callApi("loggingOut", authEndpoints.logout, {
       onSuccess: () => {
@@ -55,10 +59,11 @@ export const AuthProvider = ({ children }) => {
       user,
       isAuthenticated: Boolean(user),
       login,
+      updateUser,
       logout,
       authLoading,
     }),
-    [authLoading, login, logout, user],
+    [authLoading, login, logout, updateUser, user],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -50,6 +50,12 @@ Copy-Item apps/client/.env.example apps/client/.env
 
 Fill in the required API secrets and provider credentials in `apps/api/.env`. Never commit real `.env` files.
 
+### Account photos in production
+
+Set `USER_AVATAR_DIR` to an absolute, writable directory that survives redeployments and is shared by every HTTP API instance. Keep it separate from the GBP post upload directory. Set `USER_AVATAR_PUBLIC_BASE_URL` to a public HTTPS URL ending in `/avatars` and route it to the API. Keep the public URL stable because saved photo references use it. The API verifies directory access at startup. Local development uses `apps/api/avatars` when started from the API directory.
+
+On MilesWeb, verify persistent storage, HTTPS routing and installation of Sharp's native dependencies before deploying. Deploy matching versions to all HTTP API instances before exposing Change Password. Older API instances do not enforce password-change session invalidation.
+
 ## Run the API, workers, and scheduler
 
 Open a terminal in the API directory:

@@ -138,8 +138,8 @@ export function createPostImageStorage({ root, publicBaseUrl, maxBytes = DEFAULT
   };
 }
 
-export function createImageUploadMiddleware({ maxBytes = resolvePostUploadConfig().maxBytes, fieldName = "imageFile" } = {}) {
-  const parser = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxBytes, files: 1 } }).single(fieldName);
+export function createImageUploadMiddleware({ maxBytes = resolvePostUploadConfig().maxBytes, fieldName = "imageFile", maxFields } = {}) {
+  const parser = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxBytes, files: 1, fields: maxFields } }).single(fieldName);
   return (req, res, next) => parser(req, res, (error) => {
     if (!error) return next();
     const tooLarge = error.code === "LIMIT_FILE_SIZE";

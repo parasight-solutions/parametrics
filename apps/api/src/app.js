@@ -4,6 +4,8 @@ import helmet from "helmet";
 
 import { createCorsOptions } from "./lib/corsConfig.js";
 import { validateRequestOrigin } from "./middleware/validateRequestOrigin.js";
+import users from "./routes/users.js";
+import { serveAvatar } from "./services/avatarStorage.js";
 import auth from "./routes/auth.js";
 import googleAuthRouter from "./routes/auth.google.js";
 import debugRoutes from "./routes/debug.js";
@@ -55,6 +57,7 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
   app.use("/api", validateRequestOrigin);
 
   app.use("/uploads", express.static(resolvePostUploadConfig().root));
+  app.get("/avatars/:key", serveAvatar);
 
   app.get("/api/v1/health", (_req, res) =>
     sendSuccess(res, {
@@ -64,6 +67,7 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
   );
 
   app.use("/api/v1/auth", auth);
+  app.use("/api/v1/users", users);
   app.use("/api/v1/auth/google", googleAuthRouter);
   app.use("/api/v1/integrations/google", googleIntegration);
   app.use("/api/v1/integrations/google", googleExtras);
@@ -89,7 +93,11 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
 
   app.use((error, req, res, next) => {
     if (!req.originalUrl?.startsWith("/api/v1")) return next(error);
-    logger.error?.("[api] unhandled request error", error);
+    if (/^\/api\/v1\/users\/password\/?$/i.test(req.path)) {
+      logger.error?.("[api] unhandled password change error");
+    } else {
+      logger.error?.("[api] unhandled request error", error);
+    }
     const parserStatus = [400, 413].includes(error?.status) ? error.status : 500;
     const parserCode =
       parserStatus === 400

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Loader, SquarePen, Trash2 } from "lucide-react";
 
@@ -11,149 +11,156 @@ import { useNotify } from "../context/notification/useNotify";
 
 import defaultProfileImage from "../assets/profile.png";
 
+const acceptedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+const actionStyle =
+  "p-2 rounded-full bg-black/60 cursor-pointer focus-visible:outline-white disabled:opacity-50";
+
 const UploadUserImage = () => {
   const { notify } = useNotify();
-  const { setUser } = useAuth();
-
+  const { user, updateUser } = useAuth();
   const { loading, callApi } = useApi();
 
-  const [isClicked, setIsClicked] = useState(false);
-  const [imageUrl, setImageUrl] = useState(null);
-  const imageLoading =
-    loading.imageLoading || loading.imageUploading || loading.imageDeleting;
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [preview, setPreview] = useState(null);
 
-  const imageInputRef = useRef(null);
+  const inputRef = useRef(null);
+  const photoRef = useRef(null);
+  const previewRef = useRef(null);
 
-  const fetchUserImage = useCallback(() => {
-    callApi("imageLoading", userEndpoints.getUserImage, {
-      onSuccess: (res) => {
-        const image = res.data;
-
-        setImageUrl(image?.url);
-        setUser((prev) => ({ ...prev, image }));
-      },
-    });
-  }, [callApi, setUser]);
-
-  const updateProfileImage = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    const previewImageUrl = URL.createObjectURL(file);
-    setImageUrl(previewImageUrl);
-
-    const formData = new FormData();
-    formData.append("image", file);
-
-    callApi("imageUploading", () => userEndpoints.updateUserImage(formData), {
-      onSuccess: (res) => {
-        fetchUserImage();
-        notify.success({ title: res?.message || "Profile image updated!" });
-      },
-      onError: (error) => {
-        notify.error({
-          title: error?.message || "Failed to update profile image!",
-        });
-      },
-    });
-  };
-
-  const deleteProfileImage = () => {
-    callApi("imageDeleting", userEndpoints.deleteUserImage, {
-      onSuccess: (res) => {
-        setImageUrl(null);
-        fetchUserImage();
-        notify.success({ title: res?.message || "Profile image deleted!" });
-      },
-      onError: (error) => {
-        notify.error({
-          title: error?.message || "Failed to delete profile image!",
-        });
-      },
-    });
-  };
+  const busy = loading.uploading || loading.deleting;
 
   useEffect(() => {
-    fetchUserImage();
-  }, [fetchUserImage]);
+    const closeOutside = (event) => {
+      if (!photoRef.current?.contains(event.target)) setActionsOpen(false);
+    };
 
-  useEffect(() => {
-    const handleClickOutside = () => setIsClicked(false);
+    document.addEventListener("pointerdown", closeOutside);
 
-    if (isClicked) {
-      document.addEventListener("click", handleClickOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      previewRef.current = null;
+    },
+    [],
+  );
+
+  const savePhoto = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+
+    if (!file || busy) return;
+    if (!acceptedTypes.includes(file.type) || file.size > 2 * 1024 * 1024) {
+      notify.msgError("Choose a JPG, PNG or WebP image up to 2 MiB");
+      return;
     }
 
-    return () => {
-      document.removeEventListener("click", handleClickOutside);
-    };
-  }, [isClicked]);
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    previewRef.current = URL.createObjectURL(file);
+    setPreview(previewRef.current);
+    const data = new FormData();
+    data.append("image", file);
+
+    await callApi("uploading", () => userEndpoints.updateUserImage(data), {
+      onSuccess: (res) => {
+        updateUser(user.id, { image: res.data });
+        notify.msgSuccess(res.message || "Profile photo saved");
+      },
+      onError: (error) =>
+        notify.msgError(error?.message || "Unable to save the profile photo"),
+      atLast: () => {
+        if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+        previewRef.current = null;
+        setPreview(null);
+      },
+    });
+  };
+
+  const deletePhoto = () => {
+    if (busy || !user.image) return;
+
+    callApi("deleting", userEndpoints.deleteUserImage, {
+      onSuccess: (res) => {
+        updateUser(user.id, { image: null });
+        notify.msgSuccess(res.message || "Profile photo removed");
+      },
+      onError: (error) =>
+        notify.msgError(error?.message || "Unable to remove the profile photo"),
+    });
+  };
 
   return (
     <div
-      onClick={(e) => {
-        e.stopPropagation();
-        setIsClicked((prev) => !prev);
+      ref={photoRef}
+      className="relative group w-fit"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setActionsOpen(false);
+          photoRef.current?.querySelector("button")?.focus();
+        }
       }}
-      className="relative group"
     >
-      {/* Image */}
-      <img
-        src={imageUrl || defaultProfileImage}
-        alt="User Profile"
-        className="size-45 rounded-full object-contain border border-light-border-primary dark:border-dark-border-primary"
-      />
+      <button
+        type="button"
+        aria-label="Profile photo options"
+        aria-expanded={actionsOpen}
+        disabled={busy}
+        className="block rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-[#7851A9]"
+        onClick={() => setActionsOpen((open) => !open)}
+      >
+        <img
+          src={preview || user.image?.url || defaultProfileImage}
+          alt=""
+          className="size-36 rounded-full object-cover border border-gray-300"
+        />
+      </button>
 
-      {/* Overlay */}
-      {imageLoading ? (
-        <div className="absolute inset-0 rounded-full bg-black/40 opacity-100 backdrop-blur-xs transition flex items-center justify-center">
-          <div className="text-white text-sm bg-black/40 p-2 rounded-full">
-            <Loader
-              size={20}
-              className="text-light-text-secondary dark:text-dark-text-secondary animate-spin"
-            />
+      <div
+        className={`absolute inset-0 rounded-full flex items-center justify-center gap-2 bg-black/40 pointer-events-none transition-opacity
+          ${busy || actionsOpen ? "opacity-100" : "opacity-0 focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100"}`}
+      >
+        {busy ? (
+          <div role="status" aria-label="Updating profile photo">
+            <Loader size={20} className="text-white animate-spin" />
           </div>
-        </div>
-      ) : (
-        <div
-          className={`absolute inset-0 rounded-full bg-black/40 ${
-            isClicked
-              ? "opacity-100 backdrop-blur-xs pointer-events-auto"
-              : "opacity-0 pointer-events-none"
-          }
-          md:opacity-0 md:pointer-events-none
-          md:group-hover:opacity-100 md:group-hover:backdrop-blur-xs md:group-hover:pointer-events-auto transition-opacity`}
-        >
-          <div className="h-full flex items-center justify-center">
+        ) : (
+          <div
+            className={`flex gap-2 ${actionsOpen ? "pointer-events-auto" : "focus-within:pointer-events-auto [@media(hover:hover)]:group-hover:pointer-events-auto"}`}
+          >
             <button
               type="button"
-              className="p-2 text-sm bg-black/40 flex items-center gap-3 rounded-full"
+              aria-label="Upload profile photo"
+              className={`${actionStyle} text-green-300`}
+              onClick={() => inputRef.current?.click()}
             >
-              <div
-                onClick={deleteProfileImage}
-                className="p-2 text-red-400 dark:text-red-400 hover:text-red-500 dark:hover:text-red-300 bg-black/50 rounded-full cursor-pointer transition-colors"
-              >
-                <Trash2 size={20} />
-              </div>
-
-              <div
-                onClick={() => imageInputRef.current.click()}
-                className="p-2 text-green-400 hover:text-green-500 bg-black/50 rounded-full cursor-pointer transition-colors"
-              >
-                <SquarePen size={20} />
-              </div>
+              <SquarePen size={19} />
             </button>
-          </div>
-        </div>
-      )}
 
-      {/* Hidden File Input */}
+            {user.image && (
+              <button
+                type="button"
+                aria-label="Remove profile photo"
+                className={`${actionStyle} text-red-300`}
+                onClick={deletePhoto}
+              >
+                <Trash2 size={19} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       <input
         type="file"
-        accept="image/*"
-        ref={imageInputRef}
+        aria-label="Choose profile photo"
+        accept={acceptedTypes.join(",")}
+        ref={inputRef}
         className="hidden"
-        onChange={updateProfileImage}
+        disabled={busy}
+        onChange={savePhoto}
       />
     </div>
   );

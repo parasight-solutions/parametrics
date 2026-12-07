@@ -19,6 +19,8 @@ import Reports from "./pages/private/Reports";
 import AIProfile from "./pages/private/AIProfile";
 import RecurranceLab from "./pages/private/RecurranceLab";
 import PostFormPage from "./pages/private/PostFormPage";
+import UserProfile from "./pages/private/UserProfile";
+import ChangePassword from "./pages/private/ChangePassword";
 
 import { useAuth } from "./context/auth/useAuth";
 
@@ -67,7 +69,9 @@ const App = () => {
             </Route>
             <Route path="reviews" element={<Reviews />} />
             <Route path="reports" element={<Reports />} />
-            <Route path="profile" element={<AIProfile />} />
+            <Route path="ai-profile" element={<AIProfile />} />
+            <Route path="account/profile" element={<UserProfile />} />
+            <Route path="account/security" element={<ChangePassword />} />
             <Route path="recurrence" element={<RecurranceLab />} />
           </Route>
         </Route>

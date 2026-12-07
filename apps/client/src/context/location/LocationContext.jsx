@@ -53,7 +53,7 @@ export const LocationProvider = ({ children }) => {
           const saved = getActiveLocationId();
           const current = rows.some(({ id }) => id === saved) ? saved : "";
 
-          handleLocationChange(current);
+          handleLocationChange(saved ? current : rows[0]?.id || "");
 
           setLocations(
             rows.map((row) => ({

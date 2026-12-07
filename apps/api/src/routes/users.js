@@ -1,0 +1,194 @@
+import { randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
+import { Router } from "express";
+
+import { col } from "../lib/mongo.js";
+import { authenticate as defaultAuthenticate } from "../middleware/auth.js";
+import { createRateLimiter, mutationRateLimit, uploadRateLimit } from "../middleware/rateLimit.js";
+import { auditFailure, auditSuccess } from "../services/auditLog.js";
+import { clearSessionCookie } from "../services/authSessions.js";
+import { AVATAR_MAX_BYTES, createAvatarStorage } from "../services/avatarStorage.js";
+import { createImageUploadMiddleware } from "../services/postImageStorage.js";
+import { publicUser, validateProfile } from "../services/userProfile.js";
+import { sendError, sendSuccess } from "../utils/apiResponse.js";
+
+// The multipart parser reports a limit as soon as the limit is reached.
+const uploadAvatar = createImageUploadMiddleware({ maxBytes: AVATAR_MAX_BYTES + 1, fieldName: "image", maxFields: 0 });
+const passwordRateLimit = createRateLimiter({ action: "passwordChange", max: 8, windowSeconds: 60 });
+const updatedDocument = { returnDocument: "after", includeResultMetadata: false };
+
+function fail(res, statusCode, code, message) {
+  return sendError(res, { statusCode, message, errors: [{ code, message }] });
+}
+
+const missingUser = (res) => fail(res, 401, "unauthorized", "Authentication required");
+
+async function removeAvatar(storage, userId, key) {
+  if (!key) return;
+  try {
+    await storage.remove(userId, key);
+  } catch {
+    console.error("[users] unable to remove an unreferenced profile photo");
+  }
+}
+
+export function createUsersRouter({
+  authenticate = defaultAuthenticate,
+  getUsers = () => col("users"),
+  getStorage = createAvatarStorage,
+  comparePassword = bcrypt.compare,
+  hashPassword = bcrypt.hash,
+  recordSuccess = auditSuccess,
+  recordFailure = auditFailure,
+} = {}) {
+  const router = Router();
+  router.use(authenticate);
+
+  router.get("/", async (req, res) => {
+    const users = await getUsers();
+    const user = await users.findOne({ id: req.user.user_id });
+    return user
+      ? sendSuccess(res, { data: { user: publicUser(user) } })
+      : missingUser(res);
+  });
+
+  router.patch("/", mutationRateLimit, async (req, res) => {
+    let changes;
+    try {
+      changes = validateProfile(req.body);
+    } catch (error) {
+      return fail(res, 400, "invalid_profile", error.message);
+    }
+    const users = await getUsers();
+    const id = req.user.user_id;
+    const { address, ...fields } = changes;
+    const update = Object.fromEntries(
+      Object.entries(fields).map(([key, value]) => [key, { $literal: value }]),
+    );
+    if (address) {
+      update.address = { $mergeObjects: [
+        { $cond: [{ $eq: [{ $type: "$address" }, "object"] }, "$address", {}] },
+        { $literal: address },
+      ] };
+    }
+    const user = await users.findOneAndUpdate({ id }, [
+      { $set: { ...update, updated_at: "$$NOW" } },
+    ], updatedDocument);
+    if (!user) return missingUser(res);
+    await recordSuccess(req, "user.profile.update", { target_type: "user", target_id: id });
+    return sendSuccess(res, { data: { user: publicUser(user) }, message: "Profile saved" });
+  });
+
+  router.get("/image", async (req, res) => {
+    const users = await getUsers();
+    const user = await users.findOne({ id: req.user.user_id });
+    return user ? sendSuccess(res, { data: publicUser(user).image }) : missingUser(res);
+  });
+
+  router.patch("/image", uploadRateLimit, uploadAvatar, async (req, res) => {
+    const id = req.user.user_id;
+    const users = await getUsers();
+    const user = await users.findOne({ id });
+    if (!user) return missingUser(res);
+
+    const storage = getStorage();
+    let avatar;
+    try {
+      avatar = await storage.save(id, req.file?.buffer);
+    } catch (error) {
+      if (error.code === "invalid_image") return fail(res, 400, error.code, error.message);
+      if (error.code === "image_too_large") return fail(res, 413, error.code, error.message);
+      return fail(res, 500, "avatar_storage_error", "Unable to store the profile photo");
+    }
+
+    let result;
+    try {
+      result = await users.updateOne({ id, avatar_key: user.avatar_key ?? null }, {
+        $set: { avatar_key: avatar.key, image: avatar.photo, updated_at: new Date() },
+      });
+    } catch (error) {
+      // A transport/write-concern failure can leave a write in flight. Only unlink after a definite rejection.
+      if ([66, 11000, 121].includes(error.code) && !error.writeConcernError) {
+        await removeAvatar(storage, id, avatar.key);
+      } else {
+        console.error("[users] profile photo write outcome unknown; keeping the file");
+      }
+      return fail(res, 500, "avatar_save_failed", "Unable to confirm the profile photo was saved. Reload before retrying.");
+    }
+    if (!result.matchedCount) {
+      await removeAvatar(storage, id, avatar.key);
+      return fail(res, 409, "avatar_changed", "Profile photo changed. Reload before retrying.");
+    }
+    await removeAvatar(storage, id, user.avatar_key);
+    await recordSuccess(req, "user.photo.update", { target_type: "user", target_id: id });
+    return sendSuccess(res, { data: avatar.photo, message: "Profile photo saved" });
+  });
+
+  router.delete("/image", mutationRateLimit, async (req, res) => {
+    const id = req.user.user_id;
+    const users = await getUsers();
+    const user = await users.findOne({ id });
+    if (!user) return missingUser(res);
+    if (!user.avatar_key) return sendSuccess(res, { data: null, message: "Profile photo removed" });
+
+    const result = await users.updateOne({ id, avatar_key: user.avatar_key }, {
+      $unset: { avatar_key: "", image: "" },
+      $set: { updated_at: new Date() },
+    });
+    if (!result.matchedCount) return fail(res, 409, "avatar_changed", "Profile photo changed. Reload before retrying.");
+    await removeAvatar(getStorage(), id, user.avatar_key);
+    await recordSuccess(req, "user.photo.delete", { target_type: "user", target_id: id });
+    return sendSuccess(res, { data: null, message: "Profile photo removed" });
+  });
+
+  router.patch("/password", passwordRateLimit, async (req, res) => {
+    const id = req.user.user_id;
+    const audit = { target_type: "user", target_id: id };
+    const reject = async (status, code, message) => {
+      await recordFailure(req, "user.password.change", { ...audit, metadata: { reason: code } });
+      return fail(res, status, code, message);
+    };
+    const users = await getUsers();
+    const user = await users.findOne({ id });
+    if (!user) return missingUser(res);
+    if (!publicUser(user).authMethods.password) {
+      return reject(409, "local_password_not_configured", "This account has no ParaMetrics password");
+    }
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024) {
+      return reject(400, "invalid_current_password", "Enter your current password");
+    }
+    if (typeof newPassword !== "string" || Buffer.byteLength(newPassword) > 72 || [...newPassword].length < 12) {
+      return reject(400, "invalid_new_password", "Use at least 12 characters and at most 72 UTF-8 bytes");
+    }
+    if (!(await comparePassword(currentPassword, user.password))) {
+      return reject(400, "incorrect_current_password", "Current password is incorrect");
+    }
+    if (await comparePassword(newPassword, user.password)) {
+      return reject(400, "password_reused", "Choose a different password");
+    }
+
+    const password = await hashPassword(newPassword, 10);
+    const retainedHash = req.authSession?.user_id === id ? req.authSession.token_hash : null;
+    const result = await users.updateOne({ id, password: user.password }, {
+      $set: {
+        password,
+        password_session_version: randomUUID(),
+        password_session_retained_hash: retainedHash ?? null,
+        updated_at: new Date(),
+      },
+    });
+    if (!result.matchedCount) return reject(409, "password_changed", "Password changed in another request. Try again.");
+
+    if (!retainedHash) clearSessionCookie(res);
+    await recordSuccess(req, "user.password.change", audit);
+    return sendSuccess(res, {
+      data: { requiresLogin: !retainedHash },
+      message: "Password changed. Other sessions have been signed out.",
+    });
+  });
+
+  return router;
+}
+
+export default createUsersRouter();

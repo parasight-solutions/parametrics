@@ -3,6 +3,8 @@ import { LockKeyhole, Mail } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 
+import GoogleAuthButton from "../../components/GoogleAuthButton";
+
 import FormField from "../../components/ui/FormField";
 import FieldError from "../../components/ui/FieldError";
 import CustomInput from "../../components/ui/CustomInput";
@@ -16,7 +18,6 @@ import useApi from "../../hooks/useApi";
 import { useAuth } from "../../context/auth/useAuth";
 
 import { getLoginErrorMessage, getPostLoginPath } from "./loginHelpers";
-import GoogleAuthButton from "../../components/GoogleAuthButton";
 
 const Login = () => {
   const { login } = useAuth();
@@ -64,7 +65,7 @@ const Login = () => {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5">
           <FormField
             id="email"
             label="Email"

@@ -82,7 +82,7 @@ const RecurranceLab = () => {
     control,
     getValues,
     formState: { errors, isDirty },
-  } = useForm({ defaultValues: defaultRule });
+  } = useForm({ mode: "onChange", defaultValues: defaultRule });
 
   const draft = useWatch({ control, defaultValue: defaultRule });
   const period = periodNames[draft.frequency];
@@ -208,7 +208,7 @@ const RecurranceLab = () => {
           >
             <h2 className="font-semibold">Recurrence rule</h2>
 
-            <div className="grid grid-cols-2 gap-6">
+            <div className="grid grid-cols-2 gap-5">
               <FormField
                 id="rule-enabled"
                 label="Enable recurrence"

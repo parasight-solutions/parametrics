@@ -14,14 +14,7 @@ import {
   setSessionCookie as defaultSetSessionCookie,
 } from "../services/authSessions.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
-
-function publicUser(user) {
-  return {
-    id: String(user.id),
-    email: user.email,
-    role: user.role || "user",
-  };
-}
+import { publicUser } from "../services/userProfile.js";
 
 export function createAuthRouter({
   getUsers = () => col("users"),
@@ -79,7 +72,7 @@ export function createAuthRouter({
       if (currentToken) await revokeSession(currentToken);
 
       const userData = publicUser(user);
-      const rawSession = await createSession(userData.id);
+      const rawSession = await createSession(userData.id, user.password_session_version ?? null);
       setSessionCookie(res, rawSession);
 
       await auditSuccess(req, "auth.login", {

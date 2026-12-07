@@ -150,7 +150,7 @@ const PostFormPage = () => {
 
       <form
         onSubmit={handleSubmit(onSubmit)}
-        className="p-6 grid grid-cols-2 gap-6 border border-gray-300 rounded-xl"
+        className="p-6 grid grid-cols-2 gap-5 border border-gray-300 rounded-xl"
       >
         {/* Location */}
         <FormField

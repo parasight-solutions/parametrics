@@ -116,8 +116,8 @@ async function verifyGoogleIdToken(idToken) {
   return info;
 }
 
-async function findOrCreateGoogleUser({ email, sub, name }) {
-  const users = await col("users");
+export async function findOrCreateGoogleUser({ email, sub, name }, getUsers = () => col("users")) {
+  const users = await getUsers();
   const normalizedEmail = cleanStr(email, 320).toLowerCase();
   const now = new Date();
 
@@ -142,18 +142,24 @@ async function findOrCreateGoogleUser({ email, sub, name }) {
     };
 
     if (!user.email) patch.email = email;
-    if (!user.full_name && name) patch.full_name = name;
     if (!user.status) patch.status = "active";
 
     await users.updateOne(
       { _id: user._id },
       { $set: patch }
     );
+    if (!user.full_name && name) {
+      await users.updateOne(
+        { _id: user._id, full_name: user.full_name ?? null },
+        { $set: { full_name: cleanStr(name, 200) } },
+      );
+    }
 
     return {
       id: user.id,
       email: user.email || email,
       role: user.role || "individual",
+      password_session_version: user.password_session_version ?? null,
     };
   }
 
@@ -261,7 +267,7 @@ router.get("/callback", oauthRateLimit, async (req, res) => {
     const currentSession = readSessionToken(req);
     if (currentSession) await revokeSession(currentSession);
 
-    const rawSession = await createSession(user.id);
+    const rawSession = await createSession(user.id, user.password_session_version ?? null);
     setSessionCookie(res, rawSession);
 
     await auditSuccess(req, "auth.google.callback", {

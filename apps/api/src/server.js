@@ -5,6 +5,7 @@ import { ensureIndexes } from "./startup/ensureIndexes.js"
 import { validateReportStorageConfig } from "./services/reportStorage.js";
 import { validatePostImageStorageConfig } from "./services/postImageStorage.js";
 import { createApp } from "./app.js";
+import { validateAvatarStorage } from "./services/avatarStorage.js";
 
 const app = createApp();
 
@@ -21,6 +22,7 @@ console.log(
 const port = Number(process.env.PORT || 5050)
 
 try {
+  await validateAvatarStorage()
   const uploadStorageCfg = await validatePostImageStorageConfig()
   console.log(`[post_upload_storage] root=${uploadStorageCfg.safeRootLabel}`)
   const reportStorageCfg = validateReportStorageConfig()
@@ -31,8 +33,8 @@ try {
     `root=${reportStorageCfg.safeRootLabel}`,
   )
 } catch (error) {
-  const code = error?.code || "report_storage_config_error"
-  console.error(`[report_storage] startup validation failed: ${code}: ${error?.message || ""}`)
+  const code = error?.code || "storage_config_error"
+  console.error(`[storage] startup validation failed: ${code}: ${error?.message || ""}`)
   process.exit(1)
 }
 

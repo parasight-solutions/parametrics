@@ -10,7 +10,8 @@ import ResponsiveMenuModal from "../components/ResponsiveMenuModal";
 const PrivateLayout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const { activeLocation, scopeLoaded, scopeError } = useLocationScope();
-  const isIntegrations = useLocation().pathname === "/integrations";
+  const { pathname } = useLocation();
+  const needsLocationScope = pathname !== "/integrations" && !pathname.startsWith("/account/");
 
   return (
     <div className="flex h-screen max-w-405 mx-auto">
@@ -31,9 +32,9 @@ const PrivateLayout = () => {
         <Header onClick={() => setIsSidebarOpen(true)} />
 
         <div className="flex-1 w-full p-5 md:px-12 md:py-8 overflow-y-auto">
-          {!scopeLoaded && !isIntegrations
+          {!scopeLoaded && needsLocationScope
             ? <p role="status">{scopeError || "Loading selected account locations…"}</p>
-            : <Outlet key={!isIntegrations ? activeLocation : undefined} />}
+            : <Outlet key={needsLocationScope ? activeLocation : undefined} />}
         </div>
       </div>
     </div>

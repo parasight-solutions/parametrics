@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createAuthRouter } from "./auth.js";
-import googleAuthRouter from "./auth.google.js";
+import googleAuthRouter, { findOrCreateGoogleUser } from "./auth.google.js";
 import { verifyJwt } from "../lib/jwt.js";
 
 test("Google sign-in returns to the allowed new UI and preserves the legacy default", (t) => {
@@ -41,6 +41,26 @@ test("Google sign-in returns to the allowed new UI and preserves the legacy defa
     assert.equal(res.statusCode, 400);
     assert.equal(res.body.errors[0].code, "invalid_google_return_origin");
   }
+});
+
+test("Google login keeps profile names and the current password session version", async () => {
+  const user = {
+    _id: "db-user", id: "user-1", email: "user@example.com",
+    first_name: "Ada", last_name: "Byron", full_name: "Ada Byron",
+    password_session_version: "session-version",
+  };
+  const users = {
+    findOne: async () => ({ ...user }),
+    updateOne: async (filter, { $set }) => {
+      assert.deepEqual(filter, { _id: "db-user" });
+      Object.assign(user, $set);
+    },
+  };
+  const result = await findOrCreateGoogleUser({
+    email: user.email, sub: "google-subject", name: "Ada Lovelace",
+  }, async () => users);
+  assert.deepEqual([user.first_name, user.last_name, user.full_name], ["Ada", "Byron", "Ada Byron"]);
+  assert.equal(result.password_session_version, "session-version");
 });
 
 function routeHandler(router, path, method) {
@@ -115,7 +135,12 @@ test("login creates a cookie session and returns only the user", async () => {
   assert.deepEqual(res.cookies[0], ["pm_session", "raw-session"]);
   assert.deepEqual(res.body, {
     statusCode: 200,
-    data: { user: { id: "user-1", email: "user@example.com", role: "admin" } },
+    data: { user: {
+      id: "user-1", email: "user@example.com", role: "admin",
+      first_name: null, last_name: null, full_name: null, mobile_no: null,
+      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null },
+      image: null, authMethods: { google: false, password: true },
+    } },
     message: "Login successful",
     success: true,
   });
@@ -141,7 +166,12 @@ test("session returns the authenticated user without exposing session data", asy
 
   assert.deepEqual(res.body, {
     statusCode: 200,
-    data: { user: { id: "user-1", email: "user@example.com", role: "user" } },
+    data: { user: {
+      id: "user-1", email: "user@example.com", role: "user",
+      first_name: null, last_name: null, full_name: null, mobile_no: null,
+      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null },
+      image: null, authMethods: { google: false, password: false },
+    } },
     message: "Session restored",
     success: true,
   });
