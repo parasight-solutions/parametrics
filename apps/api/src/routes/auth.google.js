@@ -7,6 +7,7 @@ import { signJwt, verifyJwt } from "../lib/jwt.js";
 import { col } from "../lib/mongo.js";
 import { oauthRateLimit } from "../middleware/rateLimit.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
+import { isAllowedCorsOrigin } from "../lib/corsConfig.js";
 import {
   createSession,
   readSessionToken,
@@ -28,7 +29,7 @@ function cleanStr(value, max = 500) {
 }
 
 function appUrl() {
-  return cleanStr(process.env.APP_URL || "http://localhost:5000", 500);
+  return cleanStr(process.env.APP_URL || "http://localhost:5000", 500).replace(/\/+$/, "");
 }
 
 function redirectUri() {
@@ -38,9 +39,21 @@ function redirectUri() {
   );
 }
 
-function buildAuthUrl() {
+function loginReturnUrl(returnOrigin) {
+  if (returnOrigin === undefined) return `${appUrl()}/login`;
+  if (typeof returnOrigin !== "string") return null;
+  let origin;
+  try {
+    origin = new URL(returnOrigin).origin;
+  } catch {
+    return null;
+  }
+  return returnOrigin === origin && isAllowedCorsOrigin(origin) ? `${origin}/login` : null;
+}
+
+function buildAuthUrl(returnUrl) {
   const state = signJwt(
-    { r: `${appUrl()}/login` },
+    { r: returnUrl },
     { expiresIn: "10m" }
   );
 
@@ -167,7 +180,7 @@ async function findOrCreateGoogleUser({ email, sub, name }) {
 }
 
 // GET /api/v1/auth/google/start
-router.get("/start", oauthRateLimit, (_req, res) => {
+router.get("/start", oauthRateLimit, (req, res) => {
   const clientId = cleanStr(process.env.GOOGLE_OIDC_CLIENT_ID, 500);
   const clientSecret = cleanStr(process.env.GOOGLE_OIDC_CLIENT_SECRET, 500);
 
@@ -179,7 +192,15 @@ router.get("/start", oauthRateLimit, (_req, res) => {
     });
   }
 
-  return res.redirect(buildAuthUrl());
+  const returnUrl = loginReturnUrl(req.query.returnOrigin);
+  if (!returnUrl) {
+    return sendError(res, {
+      statusCode: 400,
+      message: "Google sign-in cannot return to this frontend.",
+      errors: [{ code: "invalid_google_return_origin", message: "Google sign-in cannot return to this frontend." }],
+    });
+  }
+  return res.redirect(buildAuthUrl(returnUrl));
 });
 
 // GET /api/v1/auth/google/callback

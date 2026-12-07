@@ -1,3 +1,5 @@
+const BASE_URL = import.meta.env.VITE_APP_BASE_URL;
+
 const BADGE_STATUS_COLORS = {
   scheduled: "yellow",
   queued: "purple",
@@ -22,4 +24,4 @@ const TIMEZONES = [
 
 const TIMEZONE_OPTIONS = TIMEZONES?.map((t) => ({ value: t, label: t }));
 
-export { BADGE_STATUS_COLORS, TIMEZONE_OPTIONS };
+export { BASE_URL, BADGE_STATUS_COLORS, TIMEZONE_OPTIONS };

@@ -2,6 +2,46 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createAuthRouter } from "./auth.js";
+import googleAuthRouter from "./auth.google.js";
+import { verifyJwt } from "../lib/jwt.js";
+
+test("Google sign-in returns to the allowed new UI and preserves the legacy default", (t) => {
+  const config = {
+    NODE_ENV: "test",
+    APP_URL: "http://localhost:3000/",
+    GOOGLE_OIDC_CLIENT_ID: "test-client",
+    GOOGLE_OIDC_CLIENT_SECRET: "test-secret",
+    GOOGLE_OIDC_REDIRECT_URI: "http://localhost:5050/api/v1/auth/google/callback",
+    CORS_ORIGINS: "http://localhost:5000",
+  };
+  const original = Object.fromEntries(Object.keys(config).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, config);
+  t.after(() => {
+    for (const [name, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  const start = routeHandler(googleAuthRouter, "/start", "get");
+  for (const [query, expected] of [
+    [{ returnOrigin: "http://localhost:5000" }, "http://localhost:5000/login"],
+    [{}, "http://localhost:3000/login"],
+  ]) {
+    const res = { redirect(url) { this.url = url; } };
+    start({ query }, res);
+    const authorization = new URL(res.url);
+    assert.equal(authorization.searchParams.get("redirect_uri"), config.GOOGLE_OIDC_REDIRECT_URI);
+    assert.equal(verifyJwt(authorization.searchParams.get("state")).r, expected);
+  }
+
+  for (const returnOrigin of ["https://outside.example", "http://localhost:5000/dashboard", ["http://localhost:5000"]]) {
+    const res = response();
+    start({ query: { returnOrigin } }, res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.errors[0].code, "invalid_google_return_origin");
+  }
+});
 
 function routeHandler(router, path, method) {
   const layer = router.stack.find(

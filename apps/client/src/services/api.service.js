@@ -1,8 +1,8 @@
 import axios from "axios";
 
-import { AUTH_EXPIRED_EVENT, isApplicationAuthFailure } from "./authFailure";
+import { BASE_URL } from "../constant";
 
-const BASE_URL = import.meta.env.VITE_APP_BASE_URL;
+import { AUTH_EXPIRED_EVENT, isApplicationAuthFailure } from "./authFailure";
 
 const api = axios.create({
   baseURL: BASE_URL,
