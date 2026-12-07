@@ -9,17 +9,18 @@ import CustomCheckbox from "../../components/ui/CustomCheckbox";
 
 import {
   googleConnectUrl,
-  googleSelectionEndpoints,
-} from "../../services/locationFirst.service";
-import {
-  isSelectionConflict,
-  selectionPayload,
-} from "../../services/locationSelection.js";
+  integrationsEndpoints,
+} from "../../services/integrations.service.js";
 
 import useApi from "../../hooks/useApi";
 
 import { useNotify } from "../../context/notification/useNotify.js";
 import { useLocation as useLocationScope } from "../../context/location/useLocation";
+
+import {
+  isSelectionConflict,
+  selectionPayload,
+} from "../../services/locationSelection.js";
 
 const Integrations = () => {
   const { notify } = useNotify();
@@ -59,7 +60,7 @@ const Integrations = () => {
     (signal) => {
       return callApi(
         "loadingAccount",
-        () => googleSelectionEndpoints.getSelection(signal),
+        () => integrationsEndpoints.getSelection(signal),
         {
           loading: false,
           onSuccess: ({ data }) => {
@@ -95,7 +96,7 @@ const Integrations = () => {
 
     callApi(
       "accountsLoading",
-      () => googleSelectionEndpoints.getAccounts(controller.signal),
+      () => integrationsEndpoints.getAccounts(controller.signal),
       {
         onSuccess: ({ data }) => {
           if (controller.signal.aborted) return;
@@ -122,7 +123,7 @@ const Integrations = () => {
     callApi(
       "loadingLocations",
       () =>
-        googleSelectionEndpoints.getAccountLocations(
+        integrationsEndpoints.getAccountLocations(
           { accountName: selectedAccount },
           controller.signal,
         ),
@@ -178,7 +179,7 @@ const Integrations = () => {
     return callApi(
       "savingConfiguration",
       () =>
-        googleSelectionEndpoints.saveConfiguration({
+        integrationsEndpoints.saveConfiguration({
           ...selectionPayload(connectedAccount, selectedAccount),
           locationNames: selectedLocations,
         }),

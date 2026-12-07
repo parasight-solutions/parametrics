@@ -3,9 +3,11 @@ import useApi from "../../hooks/useApi";
 
 import { LocationContext } from "./useLocation";
 
-import { getActiveLocationId, setActiveLocationId } from "../../session";
+import { integrationsEndpoints } from "../../services/integrations.service";
+
 import { useAuth } from "../auth/useAuth";
-import { locationEndpoints } from "../../services/locationFirst.service";
+
+import { getActiveLocationId, setActiveLocationId } from "../../session";
 
 export const LocationProvider = ({ children }) => {
   const { isAuthenticated } = useAuth();
@@ -36,7 +38,7 @@ export const LocationProvider = ({ children }) => {
 
     callApi(
       "locationsLoading",
-      () => locationEndpoints.getSelectedLocations(controller.signal),
+      () => integrationsEndpoints.getSelectedLocations(controller.signal),
       {
         loading: false,
         onSuccess: ({ data }) => {
