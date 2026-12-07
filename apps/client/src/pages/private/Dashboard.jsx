@@ -11,8 +11,8 @@ import dayjs from "dayjs";
 import { Download, RefreshCcw } from "lucide-react";
 import { Popover } from "antd";
 
-import DashboardGraphSkeleton from "../../components/DashboardGraphSkeleton";
-const DashboardGraphs = lazy(() => import("../../components/DashboardGraphs"));
+import DashboardGraphSkeleton from "../../components/dashboard/DashboardGraphSkeleton";
+const DashboardGraphs = lazy(() => import("../../components/dashboard/DashboardGraphs"));
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";

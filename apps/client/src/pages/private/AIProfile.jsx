@@ -38,6 +38,23 @@ const INDUSTRIES = [
   "Other",
 ];
 
+const LANGUAGE_OPTIONS = [
+  { value: "en-IN", label: "English (India)" },
+  { value: "en-US", label: "English (US)" },
+  { value: "hi-IN", label: "Hindi" },
+  { value: "mr-IN", label: "Marathi" },
+  { value: "gu-IN", label: "Gujarati" },
+];
+
+const WRITING_TONE_OPTIONS = [
+  { value: "professional", label: "Professional" },
+  { value: "friendly", label: "Friendly" },
+  { value: "conversational", label: "Conversational" },
+  { value: "informative", label: "Informative" },
+  { value: "empathetic", label: "Empathetic" },
+  { value: "persuasive", label: "Persuasive" },
+];
+
 const AIProfile = () => {
   const { notify } = useNotify();
   const { activeLocation } = useLocation();
@@ -202,26 +219,25 @@ const AIProfile = () => {
           />
         </FormField>
 
-        {/* Description */}
-        <FormField id="description" label="Description" colSpan="col-span-2">
-          <CustomTextarea
-            id="description"
-            rows={4}
-            {...register("description")}
-            disabled={!activeLocation}
-          />
-        </FormField>
-
         {/* Language */}
         <FormField
           id="language"
           label="Language"
           colSpan="col-span-2 lg:col-span-1"
         >
-          <CustomInput
-            id="language"
-            {...register("language_code")}
-            disabled={!activeLocation}
+          <Controller
+            name="language_code"
+            control={control}
+            render={({ field }) => (
+              <CustomSelect
+                id="language"
+                placeholder="Select"
+                value={field.value}
+                options={LANGUAGE_OPTIONS}
+                onChange={field.onChange}
+                disabled={!activeLocation}
+              />
+            )}
           />
         </FormField>
 
@@ -231,9 +247,28 @@ const AIProfile = () => {
           label="Writing tone"
           colSpan="col-span-2 lg:col-span-1"
         >
-          <CustomInput
-            id="tone"
-            {...register("tone")}
+          <Controller
+            name="tone"
+            control={control}
+            render={({ field }) => (
+              <CustomSelect
+                id="tone"
+                placeholder="Select"
+                value={field.value}
+                options={WRITING_TONE_OPTIONS}
+                onChange={field.onChange}
+                disabled={!activeLocation}
+              />
+            )}
+          />
+        </FormField>
+
+        {/* Description */}
+        <FormField id="description" label="Description" colSpan="col-span-2">
+          <CustomTextarea
+            id="description"
+            rows={4}
+            {...register("description")}
             disabled={!activeLocation}
           />
         </FormField>

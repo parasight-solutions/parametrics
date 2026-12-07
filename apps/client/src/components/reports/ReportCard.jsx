@@ -1,12 +1,12 @@
-import Badge from "./ui/Badge";
-import CustomButton from "./ui/CustomButton";
+import Badge from "../ui/Badge";
+import CustomButton from "../ui/CustomButton";
 
-import { downloadReport } from "../services/reports.service";
-import { formatDateInAlphaNumericWithTime } from "../utils/dateAndTime";
+import { downloadReport } from "../../services/reports.service";
+import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
 
-import useApi from "../hooks/useApi";
+import useApi from "../../hooks/useApi";
 
-import { useNotify } from "../context/notification/useNotify";
+import { useNotify } from "../../context/notification/useNotify";
 
 export default function ReportCard({ run }) {
   const { notify } = useNotify();

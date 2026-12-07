@@ -3,16 +3,16 @@ import { useEffect, useState } from "react";
 import { Empty, Skeleton } from "antd";
 import { CalendarDays, RefreshCcw } from "lucide-react";
 
-import Badge from "./ui/Badge";
-import Pagination from "./ui/Pagination";
-import CustomButton from "./ui/CustomButton";
+import Badge from "../ui/Badge";
+import Pagination from "../ui/Pagination";
+import CustomButton from "../ui/CustomButton";
 
-import { formatDateInAlphaNumericWithTime } from "../utils/dateAndTime";
+import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
 
-import useApi from "../hooks/useApi";
-import useListParams from "../hooks/useListParams";
+import useApi from "../../hooks/useApi";
+import useListParams from "../../hooks/useListParams";
 
-import { recurrenceEndpoints } from "../services/recurrence.service";
+import { recurrenceEndpoints } from "../../services/recurrence.service";
 
 const DEFAULT_PARAMS = { perPage: 5, page: 1 };
 

@@ -4,7 +4,8 @@ import dayjs from "dayjs";
 import { Empty, Skeleton } from "antd";
 import { RefreshCcw } from "lucide-react";
 
-import ReportCard from "../../components/ReportCard";
+import ReportCard from "../../components/reports/ReportCard";
+
 import FormField from "../../components/ui/FormField";
 import Pagination from "../../components/ui/Pagination";
 import PageHeader from "../../components/ui/PageHeader";

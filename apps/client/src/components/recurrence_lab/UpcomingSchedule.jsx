@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
+
 import { Skeleton } from "antd";
-import Badge from "./ui/Badge";
-import useApi from "../hooks/useApi";
-import { recurrenceEndpoints } from "../services/recurrence.service";
+
+import Badge from "../ui/Badge";
+
 import {
   formatDateInAlphaNumericWithTime,
   parseCalendarDate,
-} from "../utils/dateAndTime";
+} from "../../utils/dateAndTime";
+
+import useApi from "../../hooks/useApi";
+
+import { recurrenceEndpoints } from "../../services/recurrence.service";
 
 const STATES = {
   calculated: "Scheduled slot",
@@ -20,6 +25,7 @@ const STATES = {
   missed: "Slot passed",
   retrying: "Publication retrying",
 };
+
 const RULE_STATUS = {
   active: { text: "Active", variant: "green" },
   disabled: { text: "Disabled", variant: "gray" },
@@ -65,26 +71,32 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
     <section className="space-y-4 rounded-xl border border-gray-300 p-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-semibold">Upcoming schedule</h2>
+
         {status && <Badge {...status} />}
       </div>
+
       {!current && (
         <div role="status" aria-label="Loading schedule">
           <Skeleton active />
         </div>
       )}
+
       {current?.error && <p role="alert">{current.error}</p>}
+
       {schedule?.status === "needs_dates" && (
         <p>
           Set start and end dates and save this rule to activate automatic
           generation.
         </p>
       )}
+
       {schedule?.status === "active" && (
         <>
           <p>
             Today ({schedule.timezone}): {schedule.today.scheduledCount}{" "}
             scheduled, {schedule.today.generatedCount} generated
           </p>
+
           {schedule.nextSlot && (
             <p>
               Next post:{" "}
@@ -94,6 +106,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
               )}
             </p>
           )}
+
           {!!schedule.today.slots.length && (
             <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
               {schedule.today.slots.map(({ plannedFor, state }) => (
@@ -107,6 +120,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
                       schedule.timezone,
                     )}
                   </time>
+
                   <Badge
                     text={STATES[state] || state}
                     variant={state === "needs_attention" ? "red" : "gray"}
@@ -115,16 +129,18 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
               ))}
             </ul>
           )}
+
           {!!schedule.upcoming.length && (
             <ul className="space-y-1 text-gray-700">
               {schedule.upcoming.map(({ date, count }) => (
                 <li key={date}>
-                  {parseCalendarDate(date)?.format("DD MMM, YYYY") || date}{" "}
-                  · {count} {count === 1 ? "post" : "posts"}
+                  {parseCalendarDate(date)?.format("DD MMM, YYYY") || date} ·{" "}
+                  {count} {count === 1 ? "post" : "posts"}
                 </li>
               ))}
             </ul>
           )}
+
           {!schedule.nextSlot && <p>No upcoming posting slots.</p>}
         </>
       )}

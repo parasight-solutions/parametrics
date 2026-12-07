@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import dayjs from "dayjs";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
-import RecurringPosts from "../../components/RecurringPosts";
-import UpcomingSchedule from "../../components/UpcomingSchedule";
+import RecurringPosts from "../../components/recurrence_lab/RecurringPosts";
+import UpcomingSchedule from "../../components/recurrence_lab/UpcomingSchedule";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";

@@ -82,27 +82,35 @@ const Integrations = () => {
 
   useEffect(() => {
     const controller = new AbortController();
+
     fetchConnectedAccount(controller.signal);
+
     return () => controller.abort();
   }, [fetchConnectedAccount]);
 
   useEffect(() => {
     if (!connected || !integrationId) return;
+
     const controller = new AbortController();
+
     callApi(
       "accountsLoading",
       () => googleSelectionEndpoints.getAccounts(controller.signal),
       {
         onSuccess: ({ data }) => {
-          if (!controller.signal.aborted) setAccounts(data.accounts || []);
+          if (controller.signal.aborted) return;
+
+          setAccounts(data.accounts || []);
         },
         onError: (error) => {
           if (controller.signal.aborted) return;
+
           setMessage(error.message || "Unable to load Google accounts.");
           setNeedsReconnect(error.errors?.[0]?.code === "reauth_required");
         },
       },
     );
+
     return () => controller.abort();
   }, [callApi, connected, integrationId]);
 
@@ -122,7 +130,9 @@ const Integrations = () => {
         loading: false,
         onSuccess: ({ data }) => {
           if (controller.signal.aborted) return;
+
           const rows = data.locations || [];
+
           setPreview({
             accountName: selectedAccount,
             integrationId,
@@ -134,6 +144,7 @@ const Integrations = () => {
         },
         onError: (error) => {
           if (controller.signal.aborted) return;
+
           setNeedsReconnect(error.errors?.[0]?.code === "reauth_required");
           setPreview({
             accountName: selectedAccount,

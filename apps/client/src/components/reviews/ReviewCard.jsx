@@ -2,23 +2,23 @@ import { useRef, useState } from "react";
 
 import { Pen, Sparkles, Star } from "lucide-react";
 
-import Badge from "./ui/Badge";
-import FormField from "./ui/FormField";
-import CustomButton from "./ui/CustomButton";
-import CustomTextarea from "./ui/CustomTextarea";
+import Badge from "../ui/Badge";
+import FormField from "../ui/FormField";
+import CustomButton from "../ui/CustomButton";
+import CustomTextarea from "../ui/CustomTextarea";
 
 import ExpandableText from "./ExpandableText";
 
 import {
   applySuggestedReply,
   isCompleteSuggestedReply,
-} from "../utils/reviewReplyDraft";
+} from "../../utils/reviewReplyDraft";
 
-import useApi from "../hooks/useApi";
+import useApi from "../../hooks/useApi";
 
-import { reviewsEndpoints } from "../services/reviews.service";
+import { reviewsEndpoints } from "../../services/reviews.service";
 
-import { useNotify } from "../context/notification/useNotify";
+import { useNotify } from "../../context/notification/useNotify";
 
 const ReviewCard = ({ review, onReply }) => {
   const { notify } = useNotify();
