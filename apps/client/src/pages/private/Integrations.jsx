@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import Badge from "../../components/ui/Badge";
 import FormField from "../../components/ui/FormField";
@@ -37,8 +37,13 @@ const Integrations = () => {
   const [initialLoadPending, setInitialLoadPending] = useState(true);
   const [message, setMessage] = useState("");
   const [needsReconnect, setNeedsReconnect] = useState(false);
+  const [disconnectError, setDisconnectError] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState("");
+  const disconnectDialog = useRef(null);
+  const disconnectInFlight = useRef(false);
 
-  const busy = initialLoadPending || loading.savingConfiguration;
+  const busy =
+    initialLoadPending || loading.savingConfiguration || loading.disconnecting;
 
   const {
     connected,
@@ -46,6 +51,8 @@ const Integrations = () => {
     integrationId,
     selectionStatus,
     providerAccountName,
+    canDisconnect,
+    version,
   } = connectedAccount || {};
 
   const accountPreview =
@@ -57,7 +64,7 @@ const Integrations = () => {
   const previewPending = connected && !!selectedAccount && !accountPreview;
 
   const fetchConnectedAccount = useCallback(
-    (signal) => {
+    (signal, resetAccount = Boolean(signal)) => {
       return callApi(
         "loadingAccount",
         () => integrationsEndpoints.getSelection(signal),
@@ -66,7 +73,15 @@ const Integrations = () => {
           onSuccess: ({ data }) => {
             if (signal?.aborted) return;
             setConnectedAccount(data);
-            if (signal) setSelectedAccount(data.providerAccountName || "");
+            if (resetAccount || !data.connected)
+              setSelectedAccount(data.providerAccountName || "");
+            setRecoveryMessage(
+              data.recovery?.pending
+                ? "Verified locations are available. Background recovery is pending."
+                : data.recovery
+                  ? `Background recovery finished. ${data.recovery.resumed} eligible posts released and ${data.recovery.missed} missed or unscheduled posts need attention.`
+                  : "",
+            );
           },
           onError: (error) => {
             if (signal?.aborted) return;
@@ -196,6 +211,10 @@ const Integrations = () => {
           });
           refreshLocations();
           await fetchConnectedAccount();
+          if (data.recoveryPending)
+            setRecoveryMessage(
+              `${data.locationsRestored ?? "Previously imported"} verified locations restored. Background recovery is pending.`,
+            );
           notify.msgSuccess(successMessage || "Google configuration saved.");
         },
         onError: async (error) => {
@@ -208,6 +227,61 @@ const Integrations = () => {
             setNeedsReconnect(error.errors?.[0]?.code === "reauth_required");
             notify.msgError(error?.message || "Google request failed.");
           }
+        },
+      },
+    );
+  };
+
+  const closeDisconnect = () => {
+    if (!disconnectInFlight.current) disconnectDialog.current?.close();
+  };
+
+  const disconnect = () => {
+    if (busy || disconnectInFlight.current || !canDisconnect) return;
+    disconnectInFlight.current = true;
+    setDisconnectError("");
+    return callApi(
+      "disconnecting",
+      () =>
+        integrationsEndpoints.disconnectGoogle({
+          integrationId,
+          expectedVersion: version,
+        }),
+      {
+        onSuccess: async ({ data, message: successMessage }) => {
+          disconnectDialog.current?.close();
+          setConnectedAccount({ ...data, canDisconnect: false });
+          setSelectedAccount("");
+          setSelectedLocations([]);
+          setAccounts([]);
+          setPreview(null);
+          setNeedsReconnect(false);
+          setRecoveryMessage("");
+          setMessage("");
+          await Promise.all([refreshLocations(), fetchConnectedAccount()]);
+          notify.msgSuccess(
+            successMessage || "Google Business Profile disconnected.",
+          );
+        },
+        onError: async (error) => {
+          if (error?.statusCode === 409) {
+            disconnectDialog.current?.close();
+            await Promise.all([
+              refreshLocations(),
+              fetchConnectedAccount(undefined, true),
+            ]);
+            notify.msgWarning(
+              error.message ||
+                "The Google selection changed. Review it and try again.",
+            );
+          } else {
+            setDisconnectError(
+              error?.message || "Unable to disconnect Google.",
+            );
+          }
+        },
+        atLast: () => {
+          disconnectInFlight.current = false;
         },
       },
     );
@@ -234,6 +308,19 @@ const Integrations = () => {
               }}
             />
           )}
+
+        {canDisconnect && (
+          <CustomButton
+            type="button"
+            name="Disconnect Google"
+            variant="red_white"
+            disabled={busy}
+            onClick={() => {
+              setDisconnectError("");
+              disconnectDialog.current?.showModal();
+            }}
+          />
+        )}
       </PageHeader>
 
       <section className="rounded-xl border border-gray-300 bg-white p-4 text-sm sm:p-6">
@@ -244,15 +331,19 @@ const Integrations = () => {
                 Google Business Profile account
               </h2>
 
-              {connected && (
+              {(connected || canDisconnect) && (
                 <p className="break-all text-gray-600">
                   {identityEmail || integrationId}
                 </p>
               )}
             </div>
 
-            {connected && <Badge variant="green" text="Connected" />}
+            <div className="flex flex-wrap items-center gap-2">
+              {connected && <Badge variant="green" text="Connected" />}
+            </div>
           </div>
+
+          {recoveryMessage && <p role="status">{recoveryMessage}</p>}
 
           {selectionStatus === "migration_required" && (
             <p
@@ -422,6 +513,46 @@ const Integrations = () => {
           {message && <p role="status">{message}</p>}
         </div>
       </section>
+
+      <dialog
+        ref={disconnectDialog}
+        aria-labelledby="disconnect-google-title"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-300 p-5 backdrop:bg-black/40 sm:p-6"
+        onCancel={(event) => {
+          if (disconnectInFlight.current) event.preventDefault();
+        }}
+      >
+        <h2 id="disconnect-google-title" className="text-lg font-semibold">
+          Disconnect Google Business Profile?
+        </h2>
+        <p className="mt-2 text-sm text-gray-700">
+          The selected Google account and its locations will be disconnected.
+          Automatic posts and Google sync will stop, and your history will stay
+          in ParaMetrics. Reconnect the same account and verify its locations to
+          resume eligible work. Missed posts will need to be rescheduled.
+        </p>
+        {disconnectError && (
+          <p className="mt-3 text-sm text-red-700" role="alert">
+            {disconnectError}
+          </p>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <CustomButton
+            type="button"
+            name="Cancel"
+            variant="white"
+            disabled={loading.disconnecting}
+            onClick={closeDisconnect}
+          />
+          <CustomButton
+            type="button"
+            name="Disconnect Google"
+            variant="red"
+            loading={loading.disconnecting}
+            onClick={disconnect}
+          />
+        </div>
+      </dialog>
     </div>
   );
 };

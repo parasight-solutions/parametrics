@@ -22,7 +22,9 @@ export async function getGoogleSelection(userId, options = {}) {
 
 export function resolveCanonicalGoogleIntegration(integrations, selection = null) {
   const usable = (Array.isArray(integrations) ? integrations : []).filter((item) =>
-    item?.provider === "google" && item.active !== false && item.needs_reauth !== true && clean(item.provider_subject, 300)
+    item?.provider === "google" && item.active !== false && item.connection_status !== "disconnected" &&
+    item.needs_reauth !== true && clean(item.provider_subject, 300) &&
+    (!selection?.disconnected_at || item.oauth_selection_version === selection.version)
   );
   if (!usable.length) return { status: "disconnected", integration: null };
   const validatedAt = selection?.validated_at instanceof Date
@@ -105,7 +107,10 @@ export async function saveGoogleSelection({
         validated_at: now,
         ...(configurationHash && { configuration_hash: configurationHash }),
       },
-      ...(!configurationHash && { $unset: { configuration_hash: "" } }),
+      $unset: {
+        ...(!configurationHash && { configuration_hash: "" }),
+        disconnected_at: "", disconnect_summary: "",
+      },
       $inc: { version: 1 },
     },
     { returnDocument: "after", session },
@@ -132,6 +137,15 @@ export function toSelectionState(selection, canonical) {
     selectionStatus: canonical?.status === "migration_required" ? "migration_required" : "unselected",
     validatedAt: null,
     version: null,
+  };
+  if (selection.disconnected_at) return {
+    connected: canonical?.status === "connected",
+    integrationId: canonical?.integration?.id ?? null,
+    providerAccountName: null,
+    selectionStatus: canonical?.status === "migration_required" ? "migration_required" :
+      canonical?.integration ? "revalidation_required" : "disconnected",
+    validatedAt: null,
+    version: selection.version,
   };
   const sameIdentity = canonical?.integration && canonical.integration.id === selection.integration_id &&
     canonical.integration.provider_subject === selection.provider_subject;

@@ -7,6 +7,7 @@ import {
   requireLocationAiProfile,
 } from "./locationAiProfile.js";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
+import { GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "./googleConnection.js";
 
 let genQ;
 
@@ -41,11 +42,11 @@ function timesInWindow(dayLocal, count, winStartMin, winEndMin) {
   return out;
 }
 
-export async function enqueueGenerate(postId) {
+export async function enqueueGenerate(postId, epoch = 0) {
   genQ ||= (await import("../lib/queues.js")).makeQueue("post-generate");
   // Use the same job ID as pending-draft recovery, including when a queue write completes late.
-  await genQ.add("generate", { postId }, {
-    jobId: `gen_${postId}`,
+  await genQ.add("generate", { postId, ...(epoch && { connectionEpoch: epoch }) }, {
+    jobId: scopedJobId(`gen_${postId}`, epoch),
     attempts: 5,
     backoff: { type: "exponential", delay: 2000 },
     removeOnComplete: 2000,
@@ -202,6 +203,8 @@ export async function planForRule(rule, dependencies = {}) {
     }
   }
 
+  const createFence = dependencies.createFence ?? (getCollection === col ? googleWorkFence : null);
+  const fence = createFence?.(loc);
   const insertedIds = [];
   let alreadyPlanned = 0;
   let failedSlots = 0;
@@ -224,9 +227,12 @@ export async function planForRule(rule, dependencies = {}) {
     });
 
     try {
-      if (await insertPlannedPost(posts, doc)) insertedIds.push(doc.id);
+      const inserted = fence ? await fence.commit((session) => insertPlannedPost(posts, doc, session))
+        : await insertPlannedPost(posts, doc);
+      if (inserted) insertedIds.push(doc.id);
       else alreadyPlanned++;
     } catch (e) {
+      if (e?.code === GOOGLE_DISCONNECTED) throw e;
       if (e?.code === 11000 && (e.keyPattern?.recurrence_key === 1 || e.keyValue?.recurrence_key === recurrenceKey)) {
         alreadyPlanned++;
       } else {
@@ -237,8 +243,13 @@ export async function planForRule(rule, dependencies = {}) {
   }
 
   const planned = insertedIds.length;
+  const enqueue = dependencies.enqueue || enqueueGenerate;
   const queued = await countConfirmedJobs(
-    insertedIds, dependencies.enqueue || enqueueGenerate,
+    insertedIds, async (id) => {
+      await fence?.check();
+      if (locationEpoch(loc)) return enqueue(id, locationEpoch(loc));
+      return enqueue(id);
+    },
     dependencies.dispatchTimeoutMs ?? GENERATION_DISPATCH_TIMEOUT_MS,
   );
   const pendingGeneration = planned - queued;

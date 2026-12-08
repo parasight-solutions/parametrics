@@ -6,6 +6,7 @@ import { col } from "../lib/mongo.js";
 import { authenticate } from "../middleware/auth.js";
 import { generationRateLimit, mutationRateLimit } from "../middleware/rateLimit.js";
 import { planForRule } from "../services/recurrencePlanner.js";
+import { googleWorkFence } from "../services/googleConnection.js";
 import { calculateRecurrenceSchedule, recurrenceDay, recurrenceSlots, recurrenceStatus } from "../services/recurrenceSchedule.js";
 import { materializeRecurrenceSlots, previewRecurrence, supersedeOldRecurrencePosts } from "../services/scheduledRecurrence.js";
 import {
@@ -401,7 +402,7 @@ router.get("/posts", authenticate, recurringPostsHandler);
 
 export async function scheduleAction(req, res, {
   requireAccess = requireAiRecurrenceLocationAccess, getCollection = col,
-  now = new Date(), enqueue,
+  now = new Date(), enqueue, createFence = getCollection === col ? googleWorkFence : undefined,
 } = {}) {
   try {
     const locationId = typeof req.query.locationId === "string" ? req.query.locationId.trim() : "";
@@ -430,7 +431,7 @@ export async function scheduleAction(req, res, {
       return sendError(res, { statusCode: 409, message: "No upcoming posting slots remain today in the schedule timezone.",
         errors: [{ code: "recurrence_no_future_slots", message: "Check the upcoming schedule." }] });
     }
-    const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue });
+    const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue, createFence });
     const message = counts.pending ? `${counts.queued} queued. ${counts.pending} awaiting queue recovery.`
       : counts.queued ? `${counts.queued} ${counts.queued === 1 ? "post" : "posts"} queued for generation.`
         : counts.failed ? "Some slots need attention. Check the schedule or Posts."

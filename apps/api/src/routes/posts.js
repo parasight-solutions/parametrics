@@ -49,6 +49,7 @@ import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSy
 import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
 import { checkRecurringPublication } from "../services/scheduledRecurrence.js";
+import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   assertDomainResourceScope,
@@ -87,8 +88,8 @@ function postError(res, statusCode, code, message = code) {
   return sendError(res, { statusCode, message, errors: [{ code, message }] });
 }
 
-async function removePublishJob(postId) {
-  const jobId = PUBLISH_JOB_ID(postId);
+async function removePublishJob(postId, location) {
+  const jobId = scopedJobId(PUBLISH_JOB_ID(postId), locationEpoch(location));
   const j = await publishQueue.getJob(jobId);
   if (j) {
     try {
@@ -100,9 +101,11 @@ async function removePublishJob(postId) {
 async function enqueuePublishNow({
   postId,
   userId,
+  location,
   reason = "manual-publish",
 }) {
-  const jobId = PUBLISH_JOB_ID(postId);
+  const epoch = locationEpoch(location);
+  const jobId = scopedJobId(PUBLISH_JOB_ID(postId), epoch);
 
   const existing = await publishQueue.getJob(jobId);
   if (existing) {
@@ -111,9 +114,10 @@ async function enqueuePublishNow({
     } catch {}
   }
 
+  await googleWorkFence(location).check();
   await publishQueue.add(
     reason,
-    { postId, userId },
+    { postId, userId, ...(epoch && { connectionEpoch: epoch }) },
     {
       jobId,
       attempts: 5,
@@ -160,7 +164,7 @@ async function assertLocationAccessible(accessToken, loc) {
   const acc = String(loc?.provider_account_name || "").trim();
   if (!acc) throw new Error("location_missing_account_name");
 
-  const data = await listAccounts(accessToken);
+  const data = await listAccounts(accessToken, { beforeRequest: googleWorkFence(loc).check });
   const ok = (data?.accounts || []).some((a) => a?.name === acc);
 
   if (!ok) {
@@ -212,33 +216,42 @@ async function mapLocationsById(userId, locationIds, getCollection = col) {
 
 export async function publishPostNow(
   postId,
-  { userId = null, attemptId = crypto.randomUUID(), env = process.env } = {},
+  { userId = null, attemptId = crypto.randomUUID(), connectionEpoch, env = process.env } = {},
+  {
+    posts: suppliedPosts, authorize = authorizePostForPublishing,
+    checkRecurrence = checkRecurringPublication, createFence = googleWorkFence,
+    getIntegration = getGoogleIntegrationById, ensureToken = ensureAccessToken, createPost = createLocalPost,
+  } = {},
 ) {
-  const posts = await col("posts");
-  const { post: existing, location: loc } = await authorizePostForPublishing(
+  const posts = suppliedPosts || await col("posts");
+  const { post: existing, location: loc } = await authorize(
     { postId, userId, env },
     { posts },
   );
+  assertJobEpoch(loc, connectionEpoch);
   if (existing.status === "published") return { name: existing.provider_post_name || null };
   const notClaimed = () => Object.assign(new Error("post_publish_not_claimed"), { code: "post_publish_not_claimed", status: 409 });
   if (!["queued", "retrying"].includes(existing.status)) throw notClaimed();
-  if (!await checkRecurringPublication(posts, existing, new Date())) throw notClaimed();
-
-  const post = await claimPostForPublishing(posts, {
+  const fence = createFence(loc);
+  const fencedPosts = fenceGoogleWrites(posts, fence);
+  if (!await checkRecurrence(fencedPosts, existing, new Date())) throw notClaimed();
+  const post = await fence.commit((session) => claimPostForPublishing(posts, {
     postId,
     userId: existing.user_id,
     attemptId,
-  });
+    session,
+  }));
   if (!post) throw notClaimed();
   assertPostScope(post, loc, env);
 
   const integrationId = loc.integration_id || post.integration_id;
   if (!integrationId) throw new Error("post_location_not_bound");
 
-  const integ = await getGoogleIntegrationById(post.user_id, integrationId);
+  const integ = await getIntegration(post.user_id, integrationId);
   if (!integ) throw new Error("no_integration_for_post");
 
-  const { access_token } = await ensureAccessToken(integ);
+  await fence.check();
+  const { access_token } = await ensureToken(integ);
 
   const providerAccount =
     loc.provider_account_name || post.provider_account_name;
@@ -249,23 +262,32 @@ export async function publishPostNow(
 
   const postLifecycleScope = postScope(loc, { id: postId }, env);
 
+  let dispatchReserved = false;
+  let providerFields;
   try {
     const payload = buildGoogleLocalPostPayload(post);
     // Recheck after token/network preparation and immediately before the Google request.
-    if (!await checkRecurringPublication(posts, post, new Date())) throw notClaimed();
+    if (!await checkRecurrence(fencedPosts, post, new Date())) throw notClaimed();
 
-    const created = await createLocalPost(
+    const dispatchFilter = { ...postLifecycleScope, status: "publishing", publish_attempt_id: attemptId };
+    const reservation = await fence.commit((session) => posts.updateOne(dispatchFilter, {
+      $set: { publish_dispatch: { attempt_id: attemptId, at: new Date() } },
+    }, { session }));
+    if (reservation.matchedCount !== 1) throw notClaimed();
+    dispatchReserved = true;
+    await fence.check();
+    const created = await createPost(
       access_token,
       providerAccount,
       providerLocation,
       payload,
     );
 
-    const updated = await markPostPublished(posts, {
-      scope: postLifecycleScope,
-      attemptId,
-      providerFields: providerFieldsFromGooglePost(created),
-    });
+    providerFields = providerFieldsFromGooglePost(created);
+    if (!providerFields.provider_post_name) throw new Error("missing_provider_post_name");
+    const updated = await fence.commit((session) => markPostPublished(posts, {
+      scope: postLifecycleScope, attemptId, providerFields, session,
+    }));
     if (!updated) {
       const error = new Error("post_publish_state_changed");
       error.code = "post_publish_state_changed";
@@ -275,6 +297,20 @@ export async function publishPostNow(
 
     return created;
   } catch (e) {
+    if (dispatchReserved) {
+      const dispatchFilter = { ...postLifecycleScope, "publish_dispatch.attempt_id": attemptId };
+      const definiteRejection = !providerFields && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== GOOGLE_DISCONNECTED;
+      if (definiteRejection) {
+        await posts.updateOne({ ...dispatchFilter, status: "publishing", publish_attempt_id: attemptId }, { $unset: { publish_dispatch: "" } });
+      } else {
+        await posts.updateOne({ ...dispatchFilter, status: { $in: ["publishing", "draft"] } }, {
+          $set: { status: "draft", paused_reason: "google_publish_uncertain",
+            ...(providerFields?.provider_post_name && { "publish_dispatch.acknowledged": providerFields }) },
+          $unset: { publish_attempt_id: "" },
+        });
+        e.code = "google_publish_uncertain";
+      }
+    }
     e.postScope = postLifecycleScope;
     throw e;
   }
@@ -421,6 +457,7 @@ export async function getPosts(req, res, {
         image_url: p.image_url || null,
         call_to_action_url: p.call_to_action_url || null,
         status: p.status,
+        paused_reason: p.paused_reason || null,
         scheduled_at: p.scheduled_at || null,
         integration_id: p.integration_id || null,
         provider_post_name: p.provider_post_name || null,
@@ -474,6 +511,7 @@ router.get("/provider", authenticate, syncRateLimit, async (req, res) => {
     }
 
     const { access_token } = await ensureAccessToken(integ);
+    await googleWorkFence(loc).check();
     const data = await listLocalPosts(
       access_token,
       loc.provider_account_name,
@@ -500,6 +538,7 @@ router.post("/sync", authenticate, syncRateLimit, async (req, res) => {
         requireLocationAccess: requirePostLocationAccess,
         getIntegrationById: getGoogleIntegrationById,
         syncGooglePosts,
+        createFence: googleWorkFence,
         syncDependencies: {
           posts: await col("posts"),
           tombstones: await col("post_deletion_tombstones"),
@@ -643,10 +682,12 @@ router.post(
         updated_at: now,
       };
 
-      await (await col("posts")).insertOne(doc);
+      const posts = await col("posts");
+      await googleWorkFence(loc).commit((session) => posts.insertOne(doc, { session }));
 
       if (b.publishNow) {
         await enqueuePublishNow({
+          location: loc,
           postId: id,
           userId,
           reason: "manual-publish",
@@ -664,7 +705,7 @@ router.post(
           },
         });
       } else {
-        await removePublishJob(id);
+        await removePublishJob(id, loc);
       }
 
       await auditSuccess(req, "post.create", {
@@ -722,6 +763,7 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
     const posts = await col("posts");
 
     const post = await posts.findOne({ id, user_id: userId });
+    if (post?.publish_dispatch) return postError(res, 409, "google_publish_uncertain", "Confirm the post outcome on Google before making changes.");
     if (!post) {
       return postError(res, 404, "not_found", "post not found");
     }
@@ -800,16 +842,19 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
       }
     }
 
-    const editScope = post.recurrence_rule_id ? { ...postLifecycleScope, status: post.status } : postLifecycleScope;
-    const write = await posts.updateOne(editScope, { $set });
-    if (post.recurrence_rule_id && write.matchedCount !== 1) {
+    const editScope = { ...postLifecycleScope, status: post.status, publish_dispatch: null };
+    const write = await googleWorkFence(loc).commit((session) => posts.updateOne(editScope, {
+      $set,
+      ...($set.status && { $unset: { paused_reason: "", google_paused_epoch: "" } }),
+    }, { session }));
+    if (write.matchedCount !== 1) {
       return postError(res, 409, "conflict", "The post changed while editing. Reload the post and try again.");
     }
 
     const updated = await posts.findOne(postLifecycleScope, { projection: { _id: 0 } });
 
     if (updated.status === "queued") {
-      await enqueuePublishNow({ postId: id, userId, reason: "edit-publish" });
+      await enqueuePublishNow({ postId: id, userId, location: loc, reason: "edit-publish" });
       await auditQueued(req, "post.publish.queue", {
         target_type: "post",
         target_id: id,
@@ -820,7 +865,7 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
         metadata: { reason: "edit-publish", ...authorizationMetadata },
       });
     } else {
-      await removePublishJob(id);
+      await removePublishJob(id, loc);
     }
 
     await auditSuccess(req, "post.update", {
@@ -854,6 +899,7 @@ router.post(
       const posts = await col("posts");
 
       const post = await posts.findOne({ id, user_id: userId });
+      if (post?.publish_dispatch) return postError(res, 409, "google_publish_uncertain", "Confirm the post outcome on Google before retrying.");
       if (!post) {
         return postError(res, 404, "not_found", "post not found");
       }
@@ -883,7 +929,9 @@ router.post(
 
       const postLifecycleScope = postScope(loc, { id });
 
-      await posts.updateOne(postLifecycleScope, {
+      const queued = await googleWorkFence(loc).commit((session) => posts.updateOne({
+        ...postLifecycleScope, status: "failed", publish_dispatch: null,
+      }, {
         $set: {
           status: "queued",
           provider_error: null,
@@ -893,9 +941,10 @@ router.post(
         $unset: {
           provider_error_detail: "",
         },
-      });
+      }, { session }));
+      if (!queued.matchedCount) return postError(res, 409, "conflict", "The post changed while retrying.");
 
-      await enqueuePublishNow({ postId: id, userId, reason: "manual-retry" });
+      await enqueuePublishNow({ postId: id, userId, location: loc, reason: "manual-retry" });
 
       await auditQueued(req, "post.retry", {
         target_type: "post",
@@ -921,6 +970,7 @@ router.delete("/:id", authenticate, mutationRateLimit, async (req, res) => {
     const posts = await col("posts");
 
     const post = await posts.findOne({ id, user_id: userId });
+    if (post?.publish_dispatch) return postError(res, 409, "google_publish_uncertain", "Confirm the post outcome on Google before deleting.");
     if (!post) {
       return postError(res, 404, "not_found", "post not found");
     }
@@ -935,26 +985,28 @@ router.delete("/:id", authenticate, mutationRateLimit, async (req, res) => {
     const authorizationMetadata = domainAuthorizationAuditMetadata(access);
     assertPostScope(post, loc);
 
+    const fence = googleWorkFence(loc);
     const deletion = await deletePostWithProvider(
       { post, location: loc, userId, scope: postScope(loc, { id }) },
       {
-        posts,
-        removePublishJob,
+        posts: fenceGoogleWrites(posts, fence),
+        removePublishJob: (postId) => removePublishJob(postId, loc),
         getIntegrationById: getGoogleIntegrationById,
         ensureAccessToken,
         deleteLocalPost,
+        beforeProviderRequest: fence.check,
         persistTombstone: async ({ post: claimed, providerOutcome, deletedAt }) => {
           const document = buildPostDeletionTombstone({
             post: claimed, location: loc, userId, providerOutcome, deletedAt,
           });
-          return upsertPostDeletionTombstone(await col("post_deletion_tombstones"), document);
+          return upsertPostDeletionTombstone(fenceGoogleWrites(await col("post_deletion_tombstones"), fence), document);
         },
         removeRecoveryImport: async ({ post: claimed }) => {
           const identity = buildGoogleRecoveryIdentity({
             locationId: loc.id,
             providerPostName: claimed.provider_post_name,
           });
-          await posts.deleteOne({
+          await fenceGoogleWrites(posts, fence).deleteOne({
             _id: identity.mongoId,
             provider_post_name: claimed.provider_post_name,
             ...postScope(loc),

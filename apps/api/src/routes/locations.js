@@ -17,9 +17,12 @@ export function selectedLocationFilter(userId, selection, integration) {
     !integration || integration.id !== selection.integration_id || integration.user_id !== userId ||
     integration.active === false || integration.needs_reauth ||
     !integration.provider_subject || integration.provider_subject !== selection.provider_subject) return null;
+  const epoch = integration.connection_epoch ?? 0;
   return {
     user_id: userId, provider: "google", integration_id: selection.integration_id,
     provider_account_name: selection.provider_account_name,
+    ...(epoch && { google_connection_epoch: epoch }),
+    ...(epoch && { google_suspension: null }),
     active: { $ne: false }, status: { $nin: ["inactive", "deleted", "disabled"] },
   };
 }

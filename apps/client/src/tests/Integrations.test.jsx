@@ -6,20 +6,21 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import Integrations from "../pages/private/Integrations";
 import { useNotify } from "../context/notification/useNotify";
 import { useLocation } from "../context/location/useLocation";
-import { googleSelectionEndpoints } from "../services/locationFirst.service";
+import { integrationsEndpoints } from "../services/integrations.service";
 
-vi.mock("../../context/notification/useNotify", () => ({ useNotify: vi.fn() }));
-vi.mock("../../context/location/useLocation", () => ({ useLocation: vi.fn() }));
-vi.mock("../../services/locationFirst.service", () => ({
+vi.mock("../context/notification/useNotify", () => ({ useNotify: vi.fn() }));
+vi.mock("../context/location/useLocation", () => ({ useLocation: vi.fn() }));
+vi.mock("../services/integrations.service", () => ({
   googleConnectUrl: "/google/connect",
-  googleSelectionEndpoints: {
+  integrationsEndpoints: {
     getSelection: vi.fn(),
     getAccounts: vi.fn(),
     getAccountLocations: vi.fn(),
     saveConfiguration: vi.fn(),
+    disconnectGoogle: vi.fn(),
   },
 }));
-vi.mock("../../components/ui/CustomSelect", () => ({
+vi.mock("../components/ui/CustomSelect", () => ({
   default: ({ id, value, onChange, options, disabled }) => (
     <select id={id} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
       <option value="">Select an account</option>
@@ -35,7 +36,7 @@ const locations = [
   { name: "locations/1", title: "Cafe", address: "Pune", imported: true },
   { name: "locations/2", title: "Bakery", imported: false },
 ];
-const endpoints = googleSelectionEndpoints;
+const endpoints = integrationsEndpoints;
 const notify = { msgSuccess: vi.fn(), msgError: vi.fn(), msgWarning: vi.fn() };
 const refreshLocations = vi.fn();
 let root;
@@ -89,7 +90,7 @@ test("loads locations before the first save and sends only the checked locations
   expect(container.textContent).toContain("owner@example.test");
   expect(endpoints.getAccountLocations).not.toHaveBeenCalled();
   await changeAccount("accounts/1");
-  expect(endpoints.getAccountLocations).toHaveBeenCalledWith("accounts/1", expect.any(AbortSignal));
+  expect(endpoints.getAccountLocations).toHaveBeenCalledWith({ accountName: "accounts/1" }, expect.any(AbortSignal));
   expect(button("Save Configuration").disabled).toBe(true);
   expect(refreshLocations).not.toHaveBeenCalled();
   await click(checkboxes()[1]);
@@ -157,4 +158,57 @@ test("preserves checked locations on provider errors and refreshes the version a
   expect(checkboxes().map(({ checked }) => checked)).toEqual([true, true]);
   expect(notify.msgSuccess).not.toHaveBeenCalled();
   expect(refreshLocations).not.toHaveBeenCalled();
+});
+
+test("confirms disconnect, disables repeated submits and reloads account and location state", async () => {
+  await render({ ...savedAccount, canDisconnect: true });
+  const dialog = container.querySelector("dialog");
+  const confirm = () => [...dialog.querySelectorAll("button")].at(-1);
+  await click(button("Disconnect Google"));
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain("Missed posts will need to be rescheduled");
+  await click(button("Cancel"));
+  expect(dialog.open).toBe(false);
+  expect(endpoints.disconnectGoogle).not.toHaveBeenCalled();
+
+  const pending = Promise.withResolvers();
+  endpoints.disconnectGoogle.mockReturnValueOnce(pending.promise);
+  await click(button("Disconnect Google"));
+  await click(confirm());
+  expect(confirm().disabled).toBe(true);
+  await click(confirm());
+  expect(endpoints.disconnectGoogle).toHaveBeenCalledExactlyOnceWith({ integrationId: "canonical", expectedVersion: 1 });
+  const disconnected = { connected: false, selectionStatus: "disconnected", version: 2, canDisconnect: false };
+  endpoints.getSelection.mockResolvedValue({ data: disconnected });
+  await act(async () => pending.resolve({ data: disconnected, message: "Disconnected" }));
+  expect(dialog.open).toBe(false);
+  expect(button("Connect Google")).toBeDefined();
+  expect(checkboxes()).toHaveLength(0);
+  expect(endpoints.getSelection).toHaveBeenCalledTimes(2);
+  expect(refreshLocations).toHaveBeenCalledOnce();
+  expect(notify.msgSuccess).toHaveBeenCalledWith("Disconnected");
+});
+
+test("handles a reauth-required connection, allows retry and reloads a conflict without a success toast", async () => {
+  await render({ ...savedAccount, connected: false, selectionStatus: "revalidation_required", canDisconnect: true });
+  endpoints.disconnectGoogle
+    .mockRejectedValueOnce({ statusCode: 503, message: "Temporarily unavailable" })
+    .mockRejectedValueOnce({ statusCode: 409, message: "Selection changed" });
+  await click(button("Disconnect Google"));
+  const dialog = container.querySelector("dialog");
+  await click([...dialog.querySelectorAll("button")].at(-1));
+  expect(dialog.querySelector("[role=alert]").textContent).toBe("Temporarily unavailable");
+  expect(dialog.open).toBe(true);
+  endpoints.getSelection.mockResolvedValue({ data: { ...savedAccount, canDisconnect: true, version: 2 } });
+  await click([...dialog.querySelectorAll("button")].at(-1));
+  expect(dialog.open).toBe(false);
+  expect(notify.msgWarning).toHaveBeenCalledWith("Selection changed");
+  expect(notify.msgSuccess).not.toHaveBeenCalled();
+  expect(refreshLocations).toHaveBeenCalledOnce();
+});
+
+test("does not offer disconnect for ambiguous identities or claim recovery before completion", async () => {
+  await render({ connected: false, canDisconnect: false, selectionStatus: "migration_required" });
+  expect(container.querySelector("section").textContent).not.toContain("Disconnect Google");
+  expect(button("Connect Google")).toBeUndefined();
 });

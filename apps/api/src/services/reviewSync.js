@@ -4,6 +4,7 @@ import { col } from "../lib/mongo.js";
 import { listReviews } from "../integrations/google.js";
 import { ensureAccessToken, getGoogleIntegrationById } from "../integrations/google.store.js";
 import { buildReviewSyncDocument } from "./reviewSyncDocument.js";
+import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence } from "./googleConnection.js";
 import { canonicalReviewFilter, validateGoogleReviewIdentity } from "./googleReviewIdentity.js";
 import {
   buildDomainLocationScope,
@@ -109,6 +110,7 @@ export async function runReviewSyncJob(job, {
   now = () => new Date(),
   logger = console,
   env = process.env,
+  createFence = getCollection === col ? googleWorkFence : undefined,
 } = {}) {
   const userId = String(job?.data?.userId || "");
   const locationId = String(job?.data?.locationId || "");
@@ -117,48 +119,58 @@ export async function runReviewSyncJob(job, {
   if (!locationId) throw new Error("missing_locationId");
 
   const locations = await getCollection("locations");
-  const access = await requireDomainLocationAccess({
-    domain: "reviews", userId, locationId, provider: "google",
-  }, {
-    env,
-    userAccessOptions: {
-      locationsCollection: locations,
-      integrationsCollection: await getCollection("integrations"),
-      preferencesCollection: await getCollection("google_user_preferences"),
-    },
-  });
+  let access;
+  try {
+    access = await requireDomainLocationAccess({
+      domain: "reviews", userId, locationId, provider: "google",
+    }, {
+      env,
+      userAccessOptions: {
+        locationsCollection: locations,
+        integrationsCollection: await getCollection("integrations"),
+        preferencesCollection: await getCollection("google_user_preferences"),
+      },
+    });
+    assertJobEpoch(access.location, job.data.connectionEpoch);
+  } catch (error) {
+    if (error.code === GOOGLE_DISCONNECTED) return { skipped: true, reason: GOOGLE_DISCONNECTED };
+    throw error;
+  }
   const location = access.location;
+  const fence = createFence?.(location);
   const reviewScope = (extra = {}) => buildDomainLocationScope("reviews", location, extra, env);
 
-  const syncState = await getCollection("review_sync_state");
+  const syncState = fenceGoogleWrites(await getCollection("review_sync_state"), fence);
   const stateFilter = { user_id: location.user_id, location_id: location.id };
   const startedAt = now();
-  await updateSyncState(syncState, stateFilter, {
-    status: "running",
-    last_job_id: String(job.id),
-    last_run_id: runId,
-    organization_id: location.organization_id,
-    client_id: location.client_id,
-    last_error: null,
-    started_at: startedAt,
-  }, startedAt, randomUUID);
-
-  const counters = {
-    fetched: 0,
-    processed: 0,
-    inserted: 0,
-    matched: 0,
-    modified: 0,
-    unchanged: 0,
-    pagesFetched: 0,
-  };
-
   try {
+    await updateSyncState(syncState, stateFilter, {
+      status: "running",
+      paused_reason: null,
+      last_job_id: String(job.id),
+      last_run_id: runId,
+      organization_id: location.organization_id,
+      client_id: location.client_id,
+      last_error: null,
+      started_at: startedAt,
+    }, startedAt, randomUUID);
+
+    const counters = {
+      fetched: 0,
+      processed: 0,
+      inserted: 0,
+      matched: 0,
+      modified: 0,
+      unchanged: 0,
+      pagesFetched: 0,
+    };
+
     if (!location.integration_id) throw new Error("location_not_bound");
     const integration = await getIntegration(userId, location.integration_id);
     if (!integration) throw new Error("no_integration_for_location");
+    await fence?.check();
     const { access_token: accessToken } = await ensureToken(integration);
-    const reviews = await getCollection("reviews");
+    const reviews = fenceGoogleWrites(await getCollection("reviews"), fence);
     const operations = [];
     const replyOperations = [];
     const observedReviewIds = new Set();
@@ -204,6 +216,7 @@ export async function runReviewSyncJob(job, {
       };
       let data;
       try {
+        await fence?.check();
         data = await fetchReviews(
           location.provider_account_name,
           location.provider_location_name,
@@ -386,12 +399,18 @@ export async function runReviewSyncJob(job, {
     logger.info?.({ userId, locationId, jobId: job.id, ...counters }, "Review sync done");
     return result;
   } catch (error) {
+    if (error.code === GOOGLE_DISCONNECTED) return { skipped: true, reason: GOOGLE_DISCONNECTED };
     const failedAt = now();
-    await updateSyncState(syncState, stateFilter, {
-      status: "failed",
-      finished_at: failedAt,
-      last_error: safeError(error),
-    }, failedAt, randomUUID);
+    try {
+      await updateSyncState(syncState, stateFilter, {
+        status: "failed",
+        finished_at: failedAt,
+        last_error: safeError(error),
+      }, failedAt, randomUUID);
+    } catch (stateError) {
+      if (stateError.code === GOOGLE_DISCONNECTED) return { skipped: true, reason: GOOGLE_DISCONNECTED };
+      throw stateError;
+    }
     logger.error?.({ userId, locationId, jobId: job.id, err: safeError(error) }, "Review sync failed");
     throw error;
   }

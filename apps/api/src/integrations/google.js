@@ -100,7 +100,7 @@ function normalizeV4Parent(accountName, locationName) {
  * List GBP accounts for the connected user.
  * IMPORTANT: This expects an ACCESS TOKEN (string), not userId.
  */
-export async function listAccounts(accessToken) {
+export async function listAccounts(accessToken, { beforeRequest } = {}) {
   const token = resolveAccessToken(accessToken);
   if (!token) {
     const e = new Error("missing_access_token");
@@ -116,6 +116,7 @@ export async function listAccounts(accessToken) {
     if (pageToken) qs.set("pageToken", pageToken);
 
     const url = `${ACCOUNT_MGMT_BASE}/accounts?${qs.toString()}`;
+    if (beforeRequest) await beforeRequest();
     const data = await callGoogleJson(url, token);
 
     out.accounts.push(...(data.accounts || []));
@@ -127,7 +128,7 @@ export async function listAccounts(accessToken) {
 }
 
 // ---------- locations ----------
-export async function listLocations(access, accountName) {
+export async function listLocations(access, accountName, { beforeRequest } = {}) {
   const token = resolveAccessToken(access);
   if (!token) {
     const e = new Error("missing_access_token");
@@ -161,6 +162,7 @@ export async function listLocations(access, accountName) {
     if (pageToken) qs.set("pageToken", pageToken);
 
     const url = `${BUSINESS_INFO_BASE}/${accountName}/locations?${qs.toString()}`;
+    if (beforeRequest) await beforeRequest();
     const data = await callGoogleJson(url, token);
 
     out.locations.push(...(data.locations || []));

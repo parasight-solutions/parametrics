@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { listGoogleIntegrations } from "../integrations/google.store.js";
 import { col, withMongoTransaction } from "../lib/mongo.js";
 import { getGoogleSelection, resolveCanonicalGoogleIntegration, saveGoogleSelection, toSelectionState } from "./googleSelection.js";
+import { connectionEpoch, GOOGLE_DISCONNECTED } from "./googleConnection.js";
 
 export const googleConfigurationError = (status, code, message) =>
   Object.assign(new Error(message), { status, code });
@@ -50,7 +51,8 @@ export async function saveGoogleConfiguration({
     const canonical = resolveCanonicalGoogleIntegration(await listIntegrations(userId, { session }), existing);
     if (canonical.integration?.id !== integration.id ||
         canonical.integration?.provider_subject !== integration.provider_subject ||
-        canonical.integration?.user_id !== userId) {
+        canonical.integration?.user_id !== userId ||
+        connectionEpoch(canonical.integration) !== connectionEpoch(integration)) {
       throw googleConfigurationError(409, "google_identity_selection_mismatch", "The canonical Google connection changed. Reload Integrations and try again.");
     }
 
@@ -86,6 +88,7 @@ export async function saveGoogleConfiguration({
       return {
         selection: toSelectionState(existing, canonical),
         imports: { inserted: 0, updated: 0, unchanged: names.length },
+        ...(Array.from(byName.values()).some((row) => row.google_resume) && { recoveryPending: true }),
       };
     }
 
@@ -95,16 +98,35 @@ export async function saveGoogleConfiguration({
       expectedVersion, collection: preferences, session, configurationHash, now,
     });
     const imports = { inserted: 0, updated: 0, unchanged: 0 };
+    let locationsRestored = 0;
+    const epoch = connectionEpoch(canonical.integration);
     for (const { name, title, storeCode, websiteUri, primaryPhone, address, mapsUri, placeId } of locations) {
       const metadata = { title, storeCode, websiteUri, primaryPhone, address, mapsUri, placeId, updated_at: now };
       const row = byName.get(name);
       if (row) {
+        const suspension = row.google_suspension;
+        const matchingSuspension = suspension?.reason === GOOGLE_DISCONNECTED &&
+          suspension.subject === canonical.integration.provider_subject && suspension.epoch === epoch;
+        if (suspension && !matchingSuspension) throw bindingConflict();
+        const restore = matchingSuspension && row.active !== false &&
+          !["disabled", "deleted", "inactive"].includes(row.status);
         const result = await importedLocations.updateOne(
           { _id: row._id, ...binding, provider_location_name: name },
-          { $set: metadata },
+          restore ? {
+            $set: { ...metadata, google_connection_epoch: epoch, google_resume: { epoch, verified_at: now },
+              google_recovery: { pending: true, resumed: 0, missed: 0 } },
+            $unset: { google_suspension: "" },
+          } : { $set: { ...metadata, ...(epoch && { google_connection_epoch: epoch }) } },
           { session },
         );
         if (result.matchedCount !== 1) throw bindingConflict();
+        if (restore) {
+          locationsRestored++;
+          const rules = await collection("recurrence_rules");
+          await rules.updateMany({ user_id: userId, location_id: row.id, enabled: true }, {
+            $set: { next_slot_at: now },
+          }, { session });
+        }
         imports.updated++;
       } else {
         // Configuration saves racing to import the same Google resource share the same insert key.
@@ -112,6 +134,7 @@ export async function saveGoogleConfiguration({
           await importedLocations.insertOne({
             _id: `google:${name}`, id: randomUUID(), ...binding,
             provider_location_name: name, status: "active", created_at: now, ...metadata,
+            ...(epoch && { google_connection_epoch: epoch }),
           }, { session });
         } catch (error) {
           if (error?.code === 11000) throw bindingConflict();
@@ -120,6 +143,9 @@ export async function saveGoogleConfiguration({
         imports.inserted++;
       }
     }
-    return { selection: toSelectionState(selection, canonical), imports };
+    return {
+      selection: toSelectionState(selection, canonical), imports,
+      ...(locationsRestored > 0 && { locationsRestored, recoveryPending: true }),
+    };
   });
 }

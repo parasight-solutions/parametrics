@@ -11,13 +11,15 @@ function matched(result) {
 
 export async function claimPostForPublishing(
   posts,
-  { postId, userId, attemptId, now = new Date() },
+  { postId, userId, attemptId, now = new Date(), session },
 ) {
   const result = await posts.findOneAndUpdate(
     {
       id: postId,
       user_id: userId,
       status: { $in: ["queued", "retrying"] },
+      paused_reason: null,
+      publish_dispatch: null,
     },
     {
       $set: {
@@ -31,7 +33,7 @@ export async function claimPostForPublishing(
         provider_error_detail: "",
       },
     },
-    { returnDocument: "after" },
+    { returnDocument: "after", ...(session && { session }) },
   );
 
   return unwrapFindOneAndUpdate(result);
@@ -39,7 +41,7 @@ export async function claimPostForPublishing(
 
 export async function markPostPublished(
   posts,
-  { scope, attemptId, providerFields, now = new Date() },
+  { scope, attemptId, providerFields, now = new Date(), session },
 ) {
   const result = await posts.updateOne(
     { ...scope, status: "publishing", publish_attempt_id: attemptId },
@@ -53,8 +55,10 @@ export async function markPostPublished(
       $unset: {
         provider_error_detail: "",
         publish_attempt_id: "",
+        publish_dispatch: "",
+        paused_reason: "",
       },
-    },
+    }, { session },
   );
   return matched(result);
 }
@@ -76,7 +80,7 @@ export async function markPostPublishFailure(
   }
 
   const result = await posts.updateOne(
-    { ...scope, status: "publishing", publish_attempt_id: attemptId },
+    { ...scope, status: "publishing", publish_attempt_id: attemptId, publish_dispatch: null },
     {
       $set: {
         status,

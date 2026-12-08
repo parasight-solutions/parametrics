@@ -7,6 +7,7 @@ import { authenticate } from "../middleware/auth.js";
 import { makeQueue } from "../lib/queues.js";
 import { generationRateLimit, mutationRateLimit, syncRateLimit } from "../middleware/rateLimit.js";
 import { getGoogleIntegrationById, ensureAccessToken } from "../integrations/google.store.js";
+import { fenceGoogleWrites, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { updateReviewReply } from "../integrations/google.js";
 import {
   toApiError,
@@ -139,6 +140,7 @@ async function setSyncQueuedForLocation(loc, patch = {}, getCollection = col, ru
   if (runId) filter.last_run_id = { $ne: runId };
   const queued = {
     status: "queued",
+    paused_reason: null,
     last_error: null,
     queued_at: now,
     updated_at: now,
@@ -223,6 +225,7 @@ export async function queueReviewSync(req, res, {
   auditQueued: writeQueuedAudit = auditQueued,
   auditFailure: writeFailureAudit = auditFailure,
   env = process.env,
+  createFence = getCollection === col ? googleWorkFence : undefined,
 } = {}) {
   let auditTarget = {};
   try {
@@ -255,7 +258,9 @@ export async function queueReviewSync(req, res, {
       return reviewError(res, 409, "location_not_bound", "Location is not bound to Google");
     }
 
-    const jobId = `reviewSync_${userId}_${locationId}`;
+    const fence = createFence?.(loc);
+    const epoch = locationEpoch(loc);
+    const jobId = scopedJobId(`reviewSync_${userId}_${locationId}`, epoch);
     const runId = randomUUID();
     const existingJob = await inspectExistingSyncJob(queue, jobId);
     if (existingJob) {
@@ -278,6 +283,7 @@ export async function queueReviewSync(req, res, {
     }
 
     const queuedAt = new Date();
+    await fence?.check();
     const job = await queue.add(
       "sync-location-reviews",
       {
@@ -286,6 +292,7 @@ export async function queueReviewSync(req, res, {
         organizationId: loc.organization_id,
         clientId: loc.client_id,
         runId,
+        ...(epoch && { connectionEpoch: epoch }),
         mode: "full",
         since: null,
       },
@@ -331,7 +338,7 @@ export async function queueReviewSync(req, res, {
         since: null,
         organization_id: loc.organization_id,
         client_id: loc.client_id,
-      }, getCollection, acceptedRunId, queuedAt);
+      }, async (name) => fenceGoogleWrites(await getCollection(name), fence), acceptedRunId, queuedAt);
     }
 
     await writeQueuedAudit(req, "review.sync.queue", {
@@ -450,6 +457,7 @@ export async function replyToReview(req, res, {
   auditFailure: writeFailureAudit = auditFailure,
   logger = console,
   env = process.env,
+  createFence = getCollection === col ? googleWorkFence : undefined,
 } = {}) {
   let auditTarget = {};
   try {
@@ -519,10 +527,12 @@ export async function replyToReview(req, res, {
       },
     });
 
+    const fence = createFence?.(loc);
+    await fence?.check();
     await updateProviderReply(review.provider_review_name, comment, access_token);
 
     const repliedAt = new Date();
-    await c.updateOne(
+    await fenceGoogleWrites(c, fence).updateOne(
       {
         id,
         ...reviewScope(loc, {}, env),

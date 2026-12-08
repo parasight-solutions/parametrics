@@ -4,6 +4,7 @@ import { getGoogleIntegrationById, ensureAccessToken } from "../integrations/goo
 import { listAccounts, listLocations, listLocalPosts } from "../integrations/google.js";
 import { recoverGooglePosts } from "../services/postSync.js";
 import { parsePostRecoveryArgs, runPostRecoveryCli } from "../services/postRecoveryCli.js";
+import { googleWorkFence } from "../services/googleConnection.js";
 
 async function main() {
   const options = parsePostRecoveryArgs(process.argv.slice(2));
@@ -13,6 +14,7 @@ async function main() {
     preferences: await col("google_user_preferences"),
     getIntegrationById: getGoogleIntegrationById,
     recoverGooglePosts,
+    createFence: googleWorkFence,
     recoveryDependencies: {
       posts: await col("posts"), tombstones: await col("post_deletion_tombstones"), ensureAccessToken, listAccounts, listLocations, listLocalPosts,
     },

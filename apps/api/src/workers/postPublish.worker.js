@@ -48,7 +48,7 @@ async function markFailure(postId, userId, attemptId, e, final, meta = {}) {
 export const postPublishWorker = new Worker(
   "post-publish",
   async (job) => {
-    const { postId, userId } = job.data || {};
+    const { postId, userId, connectionEpoch } = job.data || {};
     if (!postId) throw new Error("missing_postId");
     if (!String(userId || "").trim()) throw new UnrecoverableError("missing_userId");
 
@@ -62,11 +62,11 @@ export const postPublishWorker = new Worker(
     );
 
     try {
-      const res = await publishPostNow(postId, { userId, attemptId });
+      const res = await publishPostNow(postId, { userId, attemptId, connectionEpoch });
       log.info({ postId, userId, name: res?.name }, "Published");
       return { name: res?.name || null };
     } catch (e) {
-      if (e?.code === "post_publish_not_claimed") {
+      if (["post_publish_not_claimed", "google_disconnected", "google_publish_uncertain"].includes(e?.code)) {
         log.info(
           { postId, userId, jobId: job.id },
           "Publish skipped because post is not claimable",

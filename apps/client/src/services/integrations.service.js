@@ -21,6 +21,7 @@ export const integrationsEndpoints = {
     api.get(`${google}/locations/preview`, { params, signal }),
 
   saveConfiguration: (payload) => api.post(`${google}/configure`, payload),
+  disconnectGoogle: (payload) => api.post(`${google}/disconnect`, payload),
 
   getSelectedLocations: (signal) =>
     api.get("/locations", { params: { scope: "selected" }, signal }),

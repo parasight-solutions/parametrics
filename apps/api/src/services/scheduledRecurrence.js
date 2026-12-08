@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
+import { fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch } from "./googleConnection.js";
 import { requireAiRecurrenceLocationAccess } from "./locationAiProfile.js";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
 import { countConfirmedJobs, enqueueGenerate } from "./recurrencePlanner.js";
@@ -117,10 +118,11 @@ export async function previewRecurrence(rule, posts, now) {
 }
 
 export async function materializeRecurrenceSlots({
-  rule, location, slots, now, rules, posts, enqueue = enqueueGenerate,
+  rule, location, slots, now, rules, posts, enqueue = enqueueGenerate, createFence,
 }) {
   const counts = { created: 0, queued: 0, alreadyGenerated: 0, alreadyQueued: 0, failed: 0, pending: 0 };
   const jobs = [];
+  const fence = createFence?.(location);
   const scope = { ...ruleScope(rule), recurrence_rule_id: rule.id };
   const activeScope = { ...ruleScope(rule), id: rule.id, schedule_revision: rule.schedule_revision, enabled: true };
   if (!slots.length) return counts;
@@ -137,7 +139,7 @@ export async function materializeRecurrenceSlots({
     if (prior) {
       if (prior.ai_status === "error" || prior.status === "failed") counts.failed++;
       else if (prior.ai_status === "done" || prior.recurrence_user_edited_at || ["published", "publishing"].includes(prior.status)) counts.alreadyGenerated++;
-      else if (prior.ai_status === "pending") jobs.push(prior.id);
+      else if (prior.ai_status === "pending" && !prior.paused_reason) jobs.push(prior.id);
       else counts.alreadyQueued++;
       continue;
     }
@@ -149,11 +151,14 @@ export async function materializeRecurrenceSlots({
       recurrence_instructions: rule.template_summary,
     };
     try {
-      if (await insertPlannedPost(posts, post)) {
+      const inserted = fence ? await fence.commit((session) => insertPlannedPost(posts, post, session))
+        : await insertPlannedPost(posts, post);
+      if (inserted) {
         counts.created++;
         jobs.push(post.id);
       } else counts.alreadyQueued++;
     } catch (error) {
+      if (error?.code === GOOGLE_DISCONNECTED) throw error;
       if (error?.code === 11000 && (error.keyPattern?.recurrence_key || error.keyValue?.recurrence_key === key)) counts.alreadyQueued++;
       else {
         counts.failed++;
@@ -163,19 +168,23 @@ export async function materializeRecurrenceSlots({
     }
   }
   if (!await rules.findOne(activeScope)) {
-    await posts.updateMany({ ...scope, recurrence_revision: rule.schedule_revision, id: { $in: jobs },
+    await fenceGoogleWrites(posts, fence).updateMany({ ...scope, recurrence_revision: rule.schedule_revision, id: { $in: jobs },
       status: "draft", recurrence_user_edited_at: null },
     { $set: { ...supersededRecurrencePatch(now), ai_status: "error", ai_error: "recurrence_slot_inactive" } });
     return { ...counts, failed: counts.failed + jobs.length };
   }
-  counts.queued = await countConfirmedJobs(jobs, enqueue);
+  counts.queued = await countConfirmedJobs(jobs, async (id) => {
+    await fence?.check();
+    if (locationEpoch(location)) return enqueue(id, locationEpoch(location));
+    return enqueue(id);
+  });
   counts.pending = jobs.length - counts.queued;
   return counts;
 }
 
 export async function tickScheduledRecurrence({
   now = new Date(), getCollection = col, requireAccess = requireAiRecurrenceLocationAccess,
-  enqueue, env = process.env, logger = console,
+  enqueue, env = process.env, logger = console, createFence = getCollection === col ? googleWorkFence : undefined,
 } = {}) {
   const value = Number(env.RECURRENCE_GENERATION_LEAD_MINUTES || 30);
   const lead = Number.isFinite(value) ? Math.max(5, Math.min(180, value)) : 30;
@@ -200,7 +209,7 @@ export async function tickScheduledRecurrence({
       }
       if (slots.length) {
         const { location } = await requireAccess({ userId: rule.user_id, locationId: rule.location_id, provider: "google" });
-        const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue });
+        const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue, createFence });
         if (counts.writeFailures) throw Object.assign(new Error("Some recurrence slots could not be saved"), { code: "recurrence_slot_write_failed" });
         if (counts.pending) lastError = "recurrence_generation_pending";
       }

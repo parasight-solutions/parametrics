@@ -42,11 +42,11 @@ export function buildRecurrencePostDocument({
   };
 }
 
-export async function insertPlannedPost(posts, document) {
+export async function insertPlannedPost(posts, document, session) {
   const result = await posts.updateOne(
     { recurrence_key: document.recurrence_key },
     { $setOnInsert: document },
-    { upsert: true },
+    { upsert: true, ...(session && { session }) },
   );
   if (result.upsertedCount === 1) return true;
   if (result.matchedCount === 1) return false;

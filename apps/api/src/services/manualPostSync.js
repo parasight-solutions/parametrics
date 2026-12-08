@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { fenceGoogleWrites } from "./googleConnection.js";
 
 const LEASE_MS = 120_000;
 
@@ -66,7 +67,7 @@ export async function completePostSyncLease(locations, { locationId, operationId
 
 export async function runManualPostSync(
   { userId, locationId, now = new Date() },
-  { locations, requireLocationAccess, getIntegrationById, syncGooglePosts, syncDependencies, operationId = randomUUID },
+  { locations, requireLocationAccess, getIntegrationById, syncGooglePosts, syncDependencies, createFence, operationId = randomUUID },
 ) {
   const normalized = String(locationId || "").trim();
   if (!normalized) throw syncError(400, "bad_request", "locationId is required.");
@@ -74,14 +75,19 @@ export async function runManualPostSync(
     userId, locationId: normalized, provider: "google", allowedRoles: ["owner", "admin", "manager"],
   });
   const id = operationId();
-  await claimPostSyncLease(locations, { location, operationId: id, now });
+  const fence = createFence?.(location);
+  const scopedLocations = fenceGoogleWrites(locations, fence);
+  await claimPostSyncLease(scopedLocations, { location, operationId: id, now });
   try {
     const integration = await getIntegrationById(userId, location.integration_id);
     if (!integration || integration.id !== location.integration_id || integration.active === false || integration.needs_reauth === true) {
       throw syncError(409, "google_integration_unavailable", "The bound Google integration is unavailable.");
     }
-    const { summary } = await syncGooglePosts({ location, integration, now, operationId: id }, syncDependencies);
-    await completePostSyncLease(locations, { locationId: location.id, operationId: id, summary, now });
+    await fence?.check();
+    const { summary } = await syncGooglePosts({ location, integration, now, operationId: id }, fence ? {
+      ...syncDependencies, posts: fenceGoogleWrites(syncDependencies.posts, fence), beforeRequest: fence.check,
+    } : syncDependencies);
+    await completePostSyncLease(scopedLocations, { locationId: location.id, operationId: id, summary, now });
     return { success: true, locationId: location.id, summary, lastSyncedAt: now.toISOString() };
   } catch (error) {
     await releasePostSyncLease(locations, { locationId: location.id, operationId: id });

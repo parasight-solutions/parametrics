@@ -1,6 +1,7 @@
 // apps/api/src/services/ownership.js
 import { col } from "../lib/mongo.js";
 import { normalizeApiError, sendError } from "../utils/apiResponse.js";
+import { connectionEpoch, disconnectedError } from "./googleConnection.js";
 
 function cleanStr(value, max = 500) {
     const v = String(value ?? "").trim();
@@ -50,6 +51,7 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
     }
 
     if (options.requireProviderBinding) {
+        if (location.google_suspension) throw disconnectedError();
         const integrationId = cleanStr(location.integration_id, 200);
         const accountName = cleanStr(location.provider_account_name, 300);
         const providerLocationName = cleanStr(location.provider_location_name, 500);
@@ -62,6 +64,10 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
             user_id: uid,
             provider: provider || cleanStr(location.provider, 100),
         });
+        if (integration?.connection_status === "disconnected" ||
+            (integration && connectionEpoch(integration) !== (location.google_connection_epoch ?? 0))) {
+            throw disconnectedError();
+        }
         if (!integration || integration.active === false || integration.needs_reauth === true) {
             throw makeError(409, "invalid_provider_binding", "location provider binding is invalid");
         }
@@ -73,6 +79,7 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
                 ? preference.validated_at
                 : new Date(preference?.validated_at || Number.NaN);
             const validSelection = preference &&
+                !preference.disconnected_at &&
                 preference.integration_id === integrationId &&
                 preference.provider_account_name === accountName &&
                 preference.provider_subject === integration.provider_subject &&

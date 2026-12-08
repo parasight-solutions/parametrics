@@ -8,6 +8,7 @@ import {
 
 function matches(doc, filter) {
   return Object.entries(filter).every(([key, expected]) => {
+    if (expected === null) return doc[key] == null;
     if (expected && typeof expected === "object" && "$in" in expected) {
       return expected.$in.includes(doc[key]);
     }
@@ -67,6 +68,8 @@ test("claimPostForPublishing atomically claims only queued or retrying posts", a
     assert.equal(claimed.status, "publishing");
     assert.equal(claimed.publish_attempt_id, "attempt-1");
   }
+  const paused = makePosts({ ...basePost, paused_reason: "google_disconnected" });
+  assert.equal(await claimPostForPublishing(paused, { postId: "post-1", userId: "user-1", attemptId: "paused" }), null);
 
   for (const status of [
     "scheduled",

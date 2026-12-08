@@ -1,7 +1,8 @@
 // apps/api/src/integrations/google.store.js
 import { randomUUID } from "crypto";
-import { col } from "../lib/mongo.js";
+import { col, withMongoTransaction } from "../lib/mongo.js";
 import { encJson, decJson } from "../lib/crypto.js";
+import { connectionEpoch, disconnectedError, epochFilter, isStandaloneTransactionError } from "../services/googleConnection.js";
 
 const COLLECTION = "integrations";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -103,8 +104,33 @@ export async function setActiveGoogleIntegration(userId, integrationId) {
   return value;
 }
 
-export async function upsertGoogleIntegration(userId, payload) {
+export async function upsertGoogleIntegration(userId, payload, { selectionVersion } = {}) {
   const integrations = await col(COLLECTION);
+  if (selectionVersion !== undefined) {
+    const preferences = await col("google_user_preferences");
+    const save = async (session) => {
+      const current = await preferences.findOne({ user_id: userId }, { session });
+      if ((current?.version ?? null) !== selectionVersion) throw disconnectedError();
+      if (current && session) await preferences.updateOne({ user_id: userId, version: selectionVersion },
+        { $inc: { google_work_fence: 1 } }, { session });
+      if (!session && (current?.disconnected_at || await integrations.findOne({
+        user_id: userId, provider: "google", connection_epoch: { $gt: 0 },
+      }))) throw disconnectedError();
+      return writeGoogleIntegration(integrations, userId, {
+        ...payload, oauth_selection_version: selectionVersion,
+      }, session);
+    };
+    try {
+      return await withMongoTransaction(save);
+    } catch (error) {
+      if (!isStandaloneTransactionError(error)) throw error;
+      return save();
+    }
+  }
+  return writeGoogleIntegration(integrations, userId, payload);
+}
+
+async function writeGoogleIntegration(integrations, userId, payload, session) {
   const now = new Date();
 
   const provider = payload.provider || "google";
@@ -127,7 +153,7 @@ export async function upsertGoogleIntegration(userId, payload) {
       active: { $ne: false },
       needs_reauth: { $ne: true },
     },
-    { projection: { _id: 0, id: 1 } }
+    { projection: { _id: 0, id: 1 }, session }
   );
 
   const shouldActivate = !existingActive;
@@ -136,7 +162,7 @@ export async function upsertGoogleIntegration(userId, payload) {
     // Only flip default flags; DO NOT touch `active`
     await integrations.updateMany(
       { user_id: userId, provider, active: { $ne: false } },
-      { $set: { is_active: false, updated_at: now } }
+      { $set: { is_active: false, updated_at: now } }, { session }
     );
   }
 
@@ -148,6 +174,7 @@ export async function upsertGoogleIntegration(userId, payload) {
     provider_subject,
     provider_email,
     active: true,          // <— always true on connect
+    connection_status: "connected",
     updated_at: now,
   };
 
@@ -162,10 +189,10 @@ export async function upsertGoogleIntegration(userId, payload) {
       // IMPORTANT: do NOT include `active` here (avoid conflict with $set)
       $setOnInsert: { id: randomUUID(), created_at: now },
     },
-    { upsert: true }
+    { upsert: true, session }
   );
 
-  return integrations.findOne(filter, { projection: { _id: 0 } });
+  return integrations.findOne(filter, { projection: { _id: 0 }, session });
 }
 
 export async function updateGoogleIntegration(id, patch) {
@@ -180,6 +207,22 @@ export async function updateGoogleIntegration(id, patch) {
 }
 
 export const saveGoogleIntegration = upsertGoogleIntegration;
+
+function integrationEpochScope(integration) {
+  return {
+    id: integration.id, user_id: integration.user_id, provider: "google",
+    provider_subject: integration.provider_subject, active: { $ne: false },
+    connection_status: { $ne: "disconnected" }, needs_reauth: { $ne: true },
+    connection_epoch: epochFilter(connectionEpoch(integration)),
+  };
+}
+
+export async function assertCurrentGoogleIntegration(integration) {
+  const integrations = await col(COLLECTION);
+  if (!await integrations.findOne(integrationEpochScope(integration), { projection: { _id: 1 } })) {
+    throw disconnectedError();
+  }
+}
 
 // Back-compat: accepts integration doc OR userId string
 export async function ensureAccessToken(integOrUserId) {
@@ -196,6 +239,23 @@ export async function ensureAccessToken(integOrUserId) {
     e.code = "no_integration";
     throw e;
   }
+  const integrations = await col(COLLECTION);
+  const tokenScope = integrationEpochScope(integ);
+  integ = await integrations.findOne(tokenScope);
+  if (!integ) throw disconnectedError();
+  const updateToken = async (patch) => {
+    const result = await integrations.updateOne({ ...tokenScope, secrets_json: integ.secrets_json ?? null },
+      { $set: { ...patch, updated_at: new Date() } });
+    if (result.matchedCount === 1) return null;
+    const current = await integrations.findOne(tokenScope);
+    if (!current) throw disconnectedError();
+    const latest = decJson(current.secrets_json || "{}");
+    const expires = Number(latest.expiry_date || 0);
+    if (latest.access_token && (expires > 10_000_000_000 ? expires / 1000 : expires) > nowSec() + 60) {
+      return { access_token: latest.access_token };
+    }
+    throw Object.assign(new Error("Google credentials changed. Try again."), { code: "google_credentials_changed", status: 409 });
+  };
 
   const client_id = process.env.GOOGLE_CLIENT_ID;
   const client_secret = process.env.GOOGLE_CLIENT_SECRET;
@@ -223,7 +283,7 @@ export async function ensureAccessToken(integOrUserId) {
       ...(clearRefreshToken ? { refresh_token: null } : {}),
     };
 
-    await updateGoogleIntegration(integ.id, {
+    return updateToken({
       needs_reauth: true,
       reauth_reason: reason,
       revoked_at: new Date(),
@@ -239,10 +299,6 @@ export async function ensureAccessToken(integOrUserId) {
   if (exp > 10_000_000_000) {
     exp = Math.floor(exp / 1000);
 
-    const normalized = { ...secrets, expiry_date: exp };
-    await updateGoogleIntegration(integ.id, {
-      secrets_json: encJson(normalized),
-    });
   }
 
   if (secrets.access_token && exp > nowSec() + 60) {
@@ -250,7 +306,8 @@ export async function ensureAccessToken(integOrUserId) {
   }
 
   if (!secrets.refresh_token) {
-    await markNeedsReauth("missing_refresh_token", { hint: "Reconnect with prompt=consent" }, true);
+    const current = await markNeedsReauth("missing_refresh_token", { hint: "Reconnect with prompt=consent" }, true);
+    if (current) return current;
     const e = new Error("reauth_required");
     e.code = "reauth_required";
     e.status = 409;
@@ -281,7 +338,7 @@ export async function ensureAccessToken(integOrUserId) {
     };
 
     const merged = { ...secrets, ...updated };
-    await updateGoogleIntegration(integ.id, {
+    const current = await updateToken({
       needs_reauth: false,
       reauth_reason: null,
       revoked_at: null,
@@ -289,7 +346,7 @@ export async function ensureAccessToken(integOrUserId) {
       secrets_json: encJson(merged),
     });
 
-    return { access_token: merged.access_token };
+    return current || { access_token: merged.access_token };
   } catch (err) {
     const isInvalidGrant =
       (err?.status === 400 || err?.status === 401) &&
@@ -298,7 +355,8 @@ export async function ensureAccessToken(integOrUserId) {
         String(err?.body?.error_description || "").toLowerCase().includes("revoked"));
 
     if (isInvalidGrant) {
-      await markNeedsReauth("invalid_grant", err?.body || null, true);
+      const current = await markNeedsReauth("invalid_grant", err?.body || null, true);
+      if (current) return current;
 
       const e = new Error("reauth_required");
       e.code = "reauth_required";

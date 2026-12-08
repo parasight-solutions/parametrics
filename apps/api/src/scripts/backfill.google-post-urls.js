@@ -6,6 +6,7 @@ import {
 } from "../integrations/google.store.js";
 import { getLocalPost, listLocalPosts } from "../integrations/google.js";
 import { backfillGooglePostUrls } from "../services/googlePostUrlBackfill.js";
+import { googleWorkFence } from "../services/googleConnection.js";
 
 const apply = new Set(process.argv.slice(2)).has("--apply");
 
@@ -17,6 +18,7 @@ async function main() {
     ensureAccessToken,
     listLocalPosts,
     getLocalPost,
+    createFence: googleWorkFence,
     apply,
   });
 

@@ -219,11 +219,19 @@ const Posts = () => {
       provider_post_name,
       provider_post_url,
       provider_error,
+      paused_reason,
     } = post || {};
     const { title } = location || {};
 
     const isPublished = status === "published";
     const isFailed = status === "failed";
+    const publishUncertain = paused_reason === "google_publish_uncertain";
+    const pauseMessage = {
+      google_disconnected: "Waiting for Google reconnection.",
+      google_schedule_missed: "Reschedule this post or publish it manually.",
+      google_publish_uncertain:
+        "Google may have received this post. Check Google before retrying.",
+    }[paused_reason];
     const isDeleting = deletingPostIds.has(id);
     const hasProviderPostUrl = isProviderPostUrl(provider_post_url);
 
@@ -257,7 +265,7 @@ const Posts = () => {
           "-"
         ),
         <div className="max-w-120 text-wrap line-clamp-6 truncate">
-          {provider_error || "-"}
+          {pauseMessage || provider_error || "-"}
         </div>,
         <div className="flex flex-col gap-1">
           <ActionButton
@@ -265,7 +273,7 @@ const Posts = () => {
             variant="green"
             icon={FilePenLine}
             onClick={() => navigate(`${id}/edit`)}
-            disabled={isPublished}
+            disabled={isPublished || publishUncertain}
           />
 
           <ActionButton
@@ -280,11 +288,14 @@ const Posts = () => {
             icon={isDeleting ? LoaderCircle : Trash2}
             iconClass={isDeleting ? "animate-spin" : ""}
             onClick={() => deletePost(id)}
-            disabled={isPostDeleteDisabled({
-              status,
-              postId: id,
-              deletingPostIds,
-            })}
+            disabled={
+              publishUncertain ||
+              isPostDeleteDisabled({
+                status,
+                postId: id,
+                deletingPostIds,
+              })
+            }
           />
 
           <ActionButton

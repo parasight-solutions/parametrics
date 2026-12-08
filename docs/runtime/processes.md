@@ -4,6 +4,12 @@ ParaMetrics is currently a Google Business Profile first operations app with thr
 
 ## Current Runtime Model
 
+### GBP lifecycle rollout
+
+From `apps/api`, supervise `npm start`, `npm run start:workers`, and `npm run start:scheduler` as separate processes. Verify that all three use the same transaction-capable MongoDB deployment and Redis service. Retire any older scheduler or standalone recurrence process before enabling the new UI. Check API health, worker startup messages, scheduler ticks, Redis queue progress and recovery logs. Confirm in staging that one account's disconnect leaves a second account's work running and that reconnect only releases verified future slots. Repeat that check with workers or the scheduler temporarily offline, then verify recovery after restarting them.
+
+Deploy matching API, scheduler and worker code together. Earlier workers do not enforce connection epochs. If rollback is required after any account has disconnected, stop background processing and retain the MongoDB lifecycle fields and Redis jobs. Restore compatible API and worker versions before resuming processing. Inspect any `google_publish_uncertain` record against the exact Google resource and recorded attempt before deciding how to resolve it. A local rollback cannot restore cleared Google tokens. Users can reconnect through OAuth.
+
 The backend lives in `apps/api` and uses Express, MongoDB, Redis, BullMQ, and `node-cron`.
 
 Current backend process roles:

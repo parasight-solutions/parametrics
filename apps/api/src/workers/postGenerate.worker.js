@@ -4,6 +4,8 @@ import { Worker } from "bullmq";
 import { col } from "../lib/mongo.js";
 import { makeQueue } from "../lib/queues.js";
 import { processPostGenerationJob } from "../services/postGenerate.js";
+import { googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
+import { requireUserLocationAccess } from "../services/ownership.js";
 
 const q = makeQueue("post-generate");
 
@@ -19,7 +21,7 @@ async function resetStaleWorking() {
   const posts = await col("posts");
   const cutoff = new Date(Date.now() - staleWorkingMs);
   const result = await posts.updateMany(
-    { status: "draft", ai_status: "working", recurrence_superseded_at: null, updated_at: { $lte: cutoff } },
+    { status: "draft", ai_status: "working", paused_reason: null, recurrence_superseded_at: null, updated_at: { $lte: cutoff } },
     { $set: {
       ai_status: "pending",
       ai_error: "reset_stale_working",
@@ -30,9 +32,10 @@ async function resetStaleWorking() {
   if (result.modifiedCount) console.log(`[post-generate] reset ${result.modifiedCount} stale working -> pending`);
 }
 
-async function enqueue(postId) {
+async function enqueue(postId, location) {
   if (!postId) return;
-  const jobId = `gen_${postId}`;
+  const epoch = locationEpoch(location);
+  const jobId = scopedJobId(`gen_${postId}`, epoch);
   try {
     const existing = await q.getJob(jobId);
     if (existing) {
@@ -40,7 +43,8 @@ async function enqueue(postId) {
       if (state === "completed" || state === "failed") await existing.remove().catch(() => {});
       else return;
     }
-    await q.add("generate", { postId }, {
+    await googleWorkFence(location).check();
+    await q.add("generate", { postId, ...(epoch && { connectionEpoch: epoch }) }, {
       jobId,
       removeOnComplete: 1000,
       removeOnFail: 1000,
@@ -57,15 +61,23 @@ async function requeuePendingFromDb({ limit = 500 } = {}) {
   const windowHours = Number(process.env.POST_GEN_WINDOW_HOURS || 24);
   const until = new Date(Date.now() + windowHours * 60 * 60 * 1000);
   const cursor = posts.find(
-    { status: "draft", ai_status: "pending", recurrence_superseded_at: null, planned_for: { $lte: until } },
-    { projection: { id: 1, _id: 0 } },
+    { status: "draft", ai_status: "pending", paused_reason: null, recurrence_superseded_at: null, planned_for: { $lte: until } },
+    { projection: { id: 1, user_id: 1, location_id: 1, _id: 0 } },
   ).limit(limit);
   let count = 0;
   while (await cursor.hasNext()) {
-    const id = String((await cursor.next())?.id || "").trim();
+    const post = await cursor.next();
+    const id = String(post?.id || "").trim();
     if (!id) continue;
-    await enqueue(id);
-    count += 1;
+    try {
+      const location = await requireUserLocationAccess(post.user_id, post.location_id, {
+        provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
+      });
+      await enqueue(id, location);
+      count += 1;
+    } catch (error) {
+      if (!error.status) throw error;
+    }
   }
   if (count) console.log(`[post-generate] ensured jobs for ${count} pending posts`);
 }

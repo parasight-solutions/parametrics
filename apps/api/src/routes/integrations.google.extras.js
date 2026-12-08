@@ -6,10 +6,12 @@ import {
   fetchMultiDailyMetricsTimeSeries,
 } from '../integrations/google.js';
 import { requireUserLocationAccess } from '../services/ownership.js';
+import { googleWorkFence } from "../services/googleConnection.js";
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
 const router = express.Router();
 const LOCAL_ACCESS_CODES = new Set([
+  "google_disconnected",
   'bad_request',
   'not_found',
   'scope_mismatch',
@@ -288,6 +290,7 @@ router.get('/performance-series', authenticate, async (req, res) => {
 
     const { expanded, groups } = expandAndValidateMetrics(requestedMetrics);
 
+    await googleWorkFence(loc).check();
     const raw = await fetchMultiDailyMetricsTimeSeries(
       loc.provider_location_name,
       accessToken,

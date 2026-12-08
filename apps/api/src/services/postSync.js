@@ -93,7 +93,7 @@ export function buildGoogleOwnedPostPatch({ googlePost, existingPost, now = new 
 
 export async function fetchAllGoogleLocalPosts(
   { access, location, pageSize = 100, maxPages = 100, maxPosts = 10_000 },
-  { listLocalPosts },
+  { listLocalPosts, beforeRequest },
 ) {
   const posts = [];
   const seenTokens = new Set();
@@ -101,6 +101,7 @@ export async function fetchAllGoogleLocalPosts(
   let pages = 0;
   do {
     if (pages >= maxPages) throw recoveryError("google_posts_page_limit", "Google post page limit exceeded.");
+    if (beforeRequest) await beforeRequest();
     const response = await listLocalPosts(
       access,
       location.provider_account_name,
@@ -158,22 +159,23 @@ function visibleAccount(accounts, name) {
 
 export async function recoverGooglePosts(
   { location, integration, apply = false, now = new Date() },
-  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts },
+  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts, beforeRequest },
 ) {
   if (!integration || integration.id !== location.integration_id) {
     throw recoveryError("google_integration_mismatch", "The bound Google integration is unavailable.");
   }
+  await beforeRequest?.();
   const token = await ensureAccessToken(integration);
   const access = token?.access_token || token;
-  const accounts = await listAccounts(access);
+  const accounts = await listAccounts(access, { beforeRequest });
   if (!visibleAccount(accounts?.accounts, location.provider_account_name)) {
     throw recoveryError("google_account_inaccessible", "The Google account is not accessible.");
   }
-  const locations = await listLocations(access, location.provider_account_name);
+  const locations = await listLocations(access, location.provider_account_name, { beforeRequest });
   if (!(locations?.locations || []).some((item) => item?.name === location.provider_location_name)) {
     throw recoveryError("google_location_inaccessible", "The Google location is not accessible.");
   }
-  const fetched = await fetchAllGoogleLocalPosts({ access, location }, { listLocalPosts });
+  const fetched = await fetchAllGoogleLocalPosts({ access, location }, { listLocalPosts, beforeRequest });
 
   const counts = new Map();
   for (const item of fetched.posts) {
@@ -288,16 +290,16 @@ function changedFields(existing, patch) {
 
 export async function syncGooglePosts(
   { location, integration, now = new Date() },
-  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts },
+  { posts, tombstones, ensureAccessToken, listAccounts, listLocations, listLocalPosts, beforeRequest },
 ) {
   if (!integration || integration.id !== location.integration_id) throw recoveryError("google_integration_mismatch");
   const token = await ensureAccessToken(integration);
   const access = token?.access_token || token;
-  const accounts = await listAccounts(access);
+  const accounts = await listAccounts(access, { beforeRequest });
   if (!visibleAccount(accounts?.accounts, location.provider_account_name)) throw recoveryError("google_account_inaccessible");
-  const visibleLocations = await listLocations(access, location.provider_account_name);
+  const visibleLocations = await listLocations(access, location.provider_account_name, { beforeRequest });
   if (!(visibleLocations?.locations || []).some((item) => item?.name === location.provider_location_name)) throw recoveryError("google_location_inaccessible");
-  const fetched = await fetchAllGoogleLocalPosts({ access, location }, { listLocalPosts });
+  const fetched = await fetchAllGoogleLocalPosts({ access, location }, { listLocalPosts, beforeRequest });
   const nameCounts = new Map();
   for (const remote of fetched.posts) if (remote?.name) nameCounts.set(remote.name, (nameCounts.get(remote.name) || 0) + 1);
   const valid = fetched.posts.filter((remote) => validateGooglePostName(remote?.name, location).valid && nameCounts.get(remote.name) === 1);

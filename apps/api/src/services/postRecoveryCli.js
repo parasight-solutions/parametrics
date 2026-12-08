@@ -1,6 +1,7 @@
 import {
   requireDomainLocationAccess,
 } from "./locationFirstDomainAuthorization.js";
+import { fenceGoogleWrites } from "./googleConnection.js";
 
 function cliError(code, message = code) {
   const error = new Error(message);
@@ -45,7 +46,7 @@ export async function runPostRecoveryCli(
   { locationId, apply = false },
   {
     locations, integrations, preferences, getIntegrationById,
-    recoverGooglePosts, recoveryDependencies = {}, env = process.env,
+    recoverGooglePosts, recoveryDependencies = {}, createFence, env = process.env,
   },
 ) {
   const location = await resolveRecoveryLocation(locations, locationId);
@@ -65,5 +66,10 @@ export async function runPostRecoveryCli(
   if (!integration || integration.id !== location.integration_id || integration.active === false || integration.needs_reauth === true) {
     throw cliError("google_integration_unavailable", "The location's Google integration is unavailable.");
   }
-  return recoverGooglePosts({ location, integration, apply }, recoveryDependencies);
+  const fence = createFence?.(location);
+  return recoverGooglePosts({ location, integration, apply }, fence ? {
+    ...recoveryDependencies,
+    posts: apply ? fenceGoogleWrites(recoveryDependencies.posts, fence) : recoveryDependencies.posts,
+    beforeRequest: fence.check,
+  } : recoveryDependencies);
 }

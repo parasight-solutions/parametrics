@@ -202,6 +202,7 @@ export async function deletePostWithProvider(
     getIntegrationById,
     ensureAccessToken,
     deleteLocalPost,
+    beforeProviderRequest,
     persistTombstone,
     removeRecoveryImport = async () => {},
     operationId: createOperationId = randomUUID,
@@ -257,6 +258,7 @@ export async function deletePostWithProvider(
       }
       const access = await ensureAccessToken(integration);
       try {
+        await beforeProviderRequest?.();
         await deleteLocalPost(access, postName);
       } catch (error) {
         if (Number(error?.status) === 404) {

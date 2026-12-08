@@ -1,3 +1,5 @@
+import { fenceGoogleWrites } from "./googleConnection.js";
+
 function isPublicPostUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;
   try {
@@ -35,12 +37,14 @@ async function listAllProviderPosts({
   accessToken,
   location,
   listLocalPosts,
+  beforeRequest,
 }) {
   const byName = new Map();
   const seenTokens = new Set();
   let pageToken = "";
 
   do {
+    await beforeRequest?.();
     const response = await listLocalPosts(
       accessToken,
       location.provider_account_name,
@@ -67,6 +71,7 @@ export async function backfillGooglePostUrls({
   listLocalPosts,
   getLocalPost,
   apply = false,
+  createFence,
 }) {
   const candidates = await posts.find(candidateFilter()).toArray();
   const summary = {
@@ -103,8 +108,10 @@ export async function backfillGooglePostUrls({
       continue;
     }
 
+    const fence = createFence?.(location);
     let accessToken;
     try {
+      await fence?.check();
       ({ access_token: accessToken } = await ensureAccessToken(integration));
     } catch {
       summary.failed += group.length;
@@ -117,6 +124,7 @@ export async function backfillGooglePostUrls({
         accessToken,
         location,
         listLocalPosts,
+        beforeRequest: fence?.check,
       });
     } catch {
       // Exact-name lookup below is also the fallback when listing fails.
@@ -126,6 +134,7 @@ export async function backfillGooglePostUrls({
       let providerPost = listedByName.get(post.provider_post_name) || null;
       if (!isPublicPostUrl(providerPost?.searchUrl)) {
         try {
+          await fence?.check();
           providerPost = await getLocalPost(accessToken, post.provider_post_name);
         } catch (error) {
           if (error?.status === 404) summary.unavailable += 1;
@@ -143,7 +152,7 @@ export async function backfillGooglePostUrls({
       if (!apply) continue;
 
       try {
-        const result = await posts.updateOne(
+        const result = await fenceGoogleWrites(posts, fence).updateOne(
           {
             id: post.id,
             user_id: post.user_id,
