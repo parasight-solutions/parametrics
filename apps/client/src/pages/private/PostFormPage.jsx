@@ -156,7 +156,7 @@ const PostFormPage = () => {
         <FormField
           id="locationId"
           label="Location"
-          colSpan="col-span-2 md:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
           required
           error={errors.locationId?.message}
         >
@@ -182,7 +182,7 @@ const PostFormPage = () => {
         <FormField
           id="scheduleAt"
           label={`Schedule — Local time (${getLocalTimeZone()})`}
-          colSpan="col-span-2 md:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
           error={errors.scheduleAt?.message}
         >
           <CustomTimepicker
@@ -215,7 +215,7 @@ const PostFormPage = () => {
           <FormField
             id="imageUrl"
             label="Image URL or (Upload)"
-            className="col-span-2 md:col-span-1"
+            className="col-span-2 lg:col-span-1"
             error={errors.imageUrl?.message}
           >
             <div className="w-full flex item-center gap-3">
@@ -265,13 +265,13 @@ const PostFormPage = () => {
         )}
 
         {/* Preview Image */}
-        <div className="relative col-span-2 row-span-3 min-h-0 md:col-span-1">
-          {!postId && imagePreview && (
-            <div className="absolute inset-0 w-fit flex items-center justify-center overflow-hidden">
+        {!postId && imagePreview && (
+          <div className="relative col-span-2 lg:col-span-1 row-span-1 lg:row-span-3 min-h-0">
+            <div className="relative lg:absolute lg:inset-0 w-fit max-w-full flex items-center justify-center overflow-hidden">
               <img
                 src={imagePreview}
                 alt="Post preview"
-                className="max-h-full max-w-full rounded object-contain"
+                className="max-h-50 lg:max-h-full max-w-full rounded object-contain"
               />
 
               <ActionButton
@@ -289,45 +289,15 @@ const PostFormPage = () => {
                 }}
               />
             </div>
-          )}
-        </div>
-
-        {/* Image File */}
-        {/* {!postId && (
-          <FormField
-            id="imageFile"
-            label="Image file"
-            className="col-span-2 md:col-span-1"
-          >
-            <CustomButton
-              type="button"
-              name="Choose File"
-              variant="purple_white"
-              className="w-fit"
-              onClick={() => fileInputRef.current.click()}
-            />
-
-            <input
-              ref={fileInputRef}
-              id="imageFile"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                setImageFile(file);
-                setValue("imageUrl", "", { shouldValidate: true });
-              }}
-            />
-          </FormField>
-        )} */}
+          </div>
+        )}
 
         {/* CTA URL */}
         {!postId && (
           <FormField
             id="callToActionUrl"
             label="CTA URL"
-            className="col-span-2 md:col-span-1"
+            colSpan="col-span-2 lg:col-span-1"
             error={errors.callToActionUrl?.message}
           >
             <CustomInput

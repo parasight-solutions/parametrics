@@ -212,7 +212,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-enabled"
                 label="Enable recurrence"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 type="checkbox"
               >
                 <CustomCheckbox id="rule-enabled" {...register("enabled")} />
@@ -221,7 +221,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-images"
                 label="Enable AI images"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 type="checkbox"
               >
                 <CustomCheckbox
@@ -234,7 +234,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-mode"
                 label="Posting mode"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 required
               >
                 <Controller
@@ -259,7 +259,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-timezone"
                 label="Schedule timezone"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 required
               >
                 <Controller
@@ -284,7 +284,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-start-date"
                 label="Start date"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 error={errors.startDate?.message}
                 required
               >
@@ -306,7 +306,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-end-date"
                 label="End date"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 error={errors.endDate?.message}
                 required
               >
@@ -340,7 +340,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-window-start"
                 label="Window start"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 error={errors.windowStart?.message}
                 required
               >
@@ -356,7 +356,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-window-end"
                 label="Window end"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 error={errors.windowEnd?.message}
                 required
               >
@@ -375,7 +375,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-frequency"
                 label="Frequency"
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 required
               >
                 <Controller
@@ -400,7 +400,7 @@ const RecurranceLab = () => {
               <FormField
                 id="rule-count"
                 label={`Posts per ${period || "period"}`}
-                colSpan="col-span-2 lg:col-span-1"
+                colSpan="col-span-2 sm:col-span-1"
                 error={errors.count?.message}
                 required
               >

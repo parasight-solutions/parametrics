@@ -144,7 +144,7 @@ const AIProfile = () => {
         <FormField
           id="name"
           label="Business name"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
           required
           error={errors.name?.message}
         >
@@ -162,7 +162,7 @@ const AIProfile = () => {
         <FormField
           id="website"
           label="Website"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
           error={errors.website?.message}
         >
           <CustomInput
@@ -177,7 +177,7 @@ const AIProfile = () => {
         <FormField
           id="industry"
           label="Industry"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
         >
           <Controller
             name="industry"
@@ -200,7 +200,7 @@ const AIProfile = () => {
         <FormField
           id="timezone"
           label="Timezone"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
         >
           <Controller
             name="timezone"
@@ -223,7 +223,7 @@ const AIProfile = () => {
         <FormField
           id="language"
           label="Language"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
         >
           <Controller
             name="language_code"
@@ -245,7 +245,7 @@ const AIProfile = () => {
         <FormField
           id="tone"
           label="Writing tone"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
         >
           <Controller
             name="tone"
@@ -277,7 +277,7 @@ const AIProfile = () => {
         <FormField
           id="keywords"
           label="Keywords (comma separated)"
-          colSpan="col-span-2 lg:col-span-1"
+          colSpan="col-span-2 sm:col-span-1"
         >
           <CustomInput
             id="keywords"

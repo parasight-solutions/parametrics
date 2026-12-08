@@ -121,8 +121,9 @@ const UserProfile = () => {
           <form onSubmit={handleSubmit(saveProfile)} noValidate>
             <fieldset
               disabled={isSubmitting}
-              className="grid gap-5 rounded-xl border border-gray-300 p-6 md:grid-cols-2"
+              className="grid sm:grid-cols-2 gap-5 rounded-xl border border-gray-300 p-6"
             >
+              {/* First Name */}
               <FormField
                 id="first-name"
                 label="First name"
@@ -136,6 +137,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Last Name */}
               <FormField
                 id="last-name"
                 label="Last name"
@@ -149,6 +151,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Email */}
               <FormField id="email" label="Email">
                 <CustomInput
                   id="email"
@@ -159,9 +162,10 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Mobile No. */}
               <FormField
                 id="mobile"
-                label="Mobile number"
+                label="Mobile no."
                 error={errors.mobile_no?.message}
               >
                 <CustomInput
@@ -179,6 +183,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Address Line 1 */}
               <FormField id="address-line1" label="Address line 1">
                 <CustomInput
                   id="address-line1"
@@ -188,6 +193,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Address Line 2 */}
               <FormField id="address-line2" label="Address line 2">
                 <CustomInput
                   id="address-line2"
@@ -197,6 +203,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* City */}
               <FormField id="city" label="City">
                 <CustomInput
                   id="city"
@@ -206,6 +213,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* State */}
               <FormField id="state" label="State">
                 <CustomInput
                   id="state"
@@ -215,6 +223,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Postal code */}
               <FormField id="postal-code" label="Postal code">
                 <CustomInput
                   id="postal-code"
@@ -224,6 +233,7 @@ const UserProfile = () => {
                 />
               </FormField>
 
+              {/* Country */}
               <FormField id="country" label="Country">
                 <CustomInput
                   id="country"

@@ -53,14 +53,16 @@ const ChangePassword = () => {
       <PageHeader heading="Security" />
 
       {user.authMethods?.password ? (
-        <form className="" onSubmit={handleSubmit(changePassword)} noValidate>
+        <form onSubmit={handleSubmit(changePassword)} noValidate>
           <fieldset
             disabled={isSubmitting}
             className="grid grid-cols-2 gap-5 rounded-xl border border-gray-300 p-6"
           >
+            {/* Current Password */}
             <FormField
               id="current-password"
               label="Current password"
+              colSpan="col-span-2 sm:col-span-1"
               required
               error={errors.currentPassword?.message}
             >
@@ -74,9 +76,11 @@ const ChangePassword = () => {
               />
             </FormField>
 
+            {/* New Password */}
             <FormField
               id="new-password"
               label="New password"
+              colSpan="col-span-2 sm:col-span-1"
               required
               error={errors.newPassword?.message}
             >
@@ -94,9 +98,11 @@ const ChangePassword = () => {
               />
             </FormField>
 
+            {/* Confirm New Password */}
             <FormField
               id="confirm-password"
               label="Confirm new password"
+              colSpan="col-span-2 sm:col-span-1"
               required
               error={errors.confirmPassword?.message}
             >
