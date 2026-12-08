@@ -99,7 +99,7 @@ export async function disconnectGoogle({ userId, integrationId, expectedVersion,
 
 // A write to the selection serializes a local operation with disconnect, account changes,
 // and configuration. Provider calls run outside MongoDB transactions and are never replayed by them.
-export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction } = {}) {
+export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction, selectionVersion } = {}) {
   const { user_id, id, integration_id, provider_account_name, provider_location_name } = location;
   const epoch = locationEpoch(location);
   const locationFilter = {
@@ -121,6 +121,7 @@ export function googleWorkFence(location, { collection = col, transaction = with
     const preferenceFilter = {
       user_id, integration_id, provider_account_name, provider_subject: integration.provider_subject,
       disconnected_at: null, validated_at: { $ne: null },
+      ...(selectionVersion !== undefined && { version: selectionVersion }),
     };
     if (!lock) {
       if (!await preferences.findOne(preferenceFilter, { session }) ||

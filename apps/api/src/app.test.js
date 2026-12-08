@@ -123,3 +123,24 @@ test("logout remains a bodyless 204 response", async () => {
     assert.equal(await response.text(), "");
   });
 });
+
+test("reports comparison is mounted and authenticated while former snapshot routes are retired", async (t) => {
+  const key = "REPORT_STORAGE_LOCAL_DIR";
+  const previous = process.env[key];
+  delete process.env[key];
+  t.after(() => { if (previous !== undefined) process.env[key] = previous; });
+  await withServer(createApp(), async (baseUrl) => {
+    const comparison = await fetch(`${baseUrl}/api/v1/reports/comparison?locationId=fixture`);
+    assert.equal(comparison.status, 401);
+    assert.equal((await comparison.json()).errors[0].code, "unauthorized");
+    for (const [method, path] of [
+      ["POST", "dashboard-snapshot"],
+      ["GET", "runs"],
+      ["GET", "runs/old-run/outputs/pdf"],
+    ]) {
+      const response = await fetch(`${baseUrl}/api/v1/reports/${path}`, { method });
+      assert.equal(response.status, 404);
+      assert.equal((await response.json()).errors[0].code, "not_found");
+    }
+  });
+});

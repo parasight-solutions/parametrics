@@ -3,6 +3,9 @@ import api from "./api.service";
 export const reportsEndpoints = {
   generate: (payload) => api.post("/reports/dashboard-snapshot", payload),
 
+  getComparison: (params, signal) =>
+    api.get("/reports/comparison", { params, signal }),
+
   getHistory: (params, signal) =>
     api.get("/reports/runs", {
       params,

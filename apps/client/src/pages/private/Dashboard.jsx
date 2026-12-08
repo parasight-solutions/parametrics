@@ -12,7 +12,9 @@ import { Download, RefreshCcw } from "lucide-react";
 import { Popover } from "antd";
 
 import DashboardGraphSkeleton from "../../components/dashboard/DashboardGraphSkeleton";
-const DashboardGraphs = lazy(() => import("../../components/dashboard/DashboardGraphs"));
+const DashboardGraphs = lazy(
+  () => import("../../components/dashboard/DashboardGraphs"),
+);
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
@@ -99,9 +101,10 @@ const formatDashboardCSV = (details) => {
 
 const Dashboard = () => {
   const { activeLocation } = useLocation();
-  const { loading, callApi } = useApi();
 
   const today = dayjs();
+  const { loading, callApi } = useApi();
+
   const detailsLoading = loading?.detailsLoading;
 
   const graphRef = useRef();
@@ -123,6 +126,8 @@ const Dashboard = () => {
     },
     { syncWithUrl: true, urlKeys: ["startDate", "endDate"] },
   );
+
+  const { startDate, endDate } = params || {};
 
   const graphName = `Parametrics Dashboard metrics form ${params.startDate} to ${params.endDate} on ${formatDateInAlphaNumericWithTime(lastUpdated)}`;
 
@@ -191,12 +196,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchPerformanceSeries();
-  }, [
-    fetchPerformanceSeries,
-    activeLocation,
-    params?.startDate,
-    params?.endDate,
-  ]);
+  }, [fetchPerformanceSeries, activeLocation, startDate, endDate]);
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -228,8 +228,8 @@ const Dashboard = () => {
         >
           <CustomDatepicker
             id="startDate"
-            max={formatDateToISO(params?.endDate)}
-            value={params?.startDate}
+            max={formatDateToISO(endDate)}
+            value={startDate}
             onChange={(e) => {
               changeParams("startDate", e.target.value);
               setRange("");
@@ -245,9 +245,9 @@ const Dashboard = () => {
         >
           <CustomDatepicker
             id="endDate"
-            min={formatDateToISO(params?.startDate)}
+            min={formatDateToISO(startDate)}
             max={formatDateToISO(today)}
-            value={params?.endDate}
+            value={endDate}
             onChange={(e) => {
               changeParams("endDate", e.target.value);
               setRange("");
@@ -309,7 +309,7 @@ const Dashboard = () => {
           <DashboardGraphSkeleton count={skeletonCount} />
         ) : (
           <Suspense fallback={<DashboardGraphSkeleton count={skeletonCount} />}>
-            {details?.metrics?.map((metrics, idx) => (
+            {metrics?.map((metrics, idx) => (
               <DashboardGraphs
                 key={metrics?.metric || idx}
                 metrics={metrics}

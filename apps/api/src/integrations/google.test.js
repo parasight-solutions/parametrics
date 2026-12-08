@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deleteLocalPost, listLocations } from "./google.js";
+import { deleteLocalPost, fetchMultiDailyMetricsTimeSeries, listLocations } from "./google.js";
 
 const POST_NAME = "accounts/123/locations/456/localPosts/789";
 
@@ -31,6 +31,30 @@ test("listLocations follows provider pagination within the requested Google acco
     assert.equal(calls.length, 2);
     assert.ok(calls.every(([url]) => new URL(url).pathname === "/v1/accounts/123/locations"));
     assert.equal(new URL(calls[1][0]).searchParams.get("pageToken"), "page-two");
+  });
+});
+
+test("performance fetch forwards metrics, date bounds and cancellation through body reading", async () => {
+  const controller = new AbortController();
+  const timeout = new DOMException("fixture timeout", "TimeoutError");
+  await withFetch({
+    ok: true,
+    text: async () => {
+      controller.abort(timeout);
+      throw timeout;
+    },
+  }, async (calls) => {
+    await assert.rejects(fetchMultiDailyMetricsTimeSeries("locations/20", "fixture-token", {
+      dailyMetrics: ["WEBSITE_CLICKS", "CALL_CLICKS"], signal: controller.signal,
+      startDate: { year: 2024, month: 2, day: 29 }, endDate: { year: 2024, month: 3, day: 1 },
+    }), { name: "TimeoutError" });
+    assert.equal(calls.length, 1);
+    const [url, options] = calls[0];
+    const { searchParams } = new URL(url);
+    assert.equal(options.signal, controller.signal);
+    assert.deepEqual(searchParams.getAll("dailyMetrics"), ["WEBSITE_CLICKS", "CALL_CLICKS"]);
+    assert.equal(searchParams.get("dailyRange.start_date.day"), "29");
+    assert.equal(searchParams.get("dailyRange.end_date.month"), "3");
   });
 });
 

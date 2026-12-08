@@ -31,7 +31,10 @@ async function callGoogleJson(url, accessToken, opts = {}) {
     },
   });
 
-  const text = await r.text().catch(() => "");
+  const text = await r.text().catch((error) => {
+    if (opts.signal?.aborted) throw error;
+    return "";
+  });
   let body = {};
   if (text) {
     try {
@@ -219,7 +222,7 @@ export async function fetchMultiDailyMetricsTimeSeries(
 
   const loc = normalizePerformanceLocationName(locationName);
   const url = `${PERFORMANCE_BASE}/${loc}:fetchMultiDailyMetricsTimeSeries?${qs.toString()}`;
-  return callGoogleJson(url, token);
+  return callGoogleJson(url, token, req.signal ? { signal: req.signal } : undefined);
 }
 
 // Convenience wrapper used by routes/integrations.google.js

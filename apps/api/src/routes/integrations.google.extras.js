@@ -1,12 +1,7 @@
 // apps/api/src/routes/integrations.google.extras.js
 import express from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { getGoogleIntegrationById, ensureAccessToken } from '../integrations/google.store.js';
-import {
-  fetchMultiDailyMetricsTimeSeries,
-} from '../integrations/google.js';
-import { requireUserLocationAccess } from '../services/ownership.js';
-import { googleWorkFence } from "../services/googleConnection.js";
+import { dashboardPeriod, openPerformanceSeries, performanceMetrics } from "../services/googlePerformanceSeries.js";
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
 const router = express.Router();
@@ -63,7 +58,7 @@ function sendGoogleFailure(res, e, fallbackCode = 'google_error') {
     });
   }
 
-  console.error('[google] provider request failed', e);
+  console.error('[google] provider request failed', e?.code || e?.status);
   return sendError(res, {
     statusCode: 502,
     message: 'Google request failed',
@@ -89,14 +84,6 @@ function sendAccessFailure(res, e) {
   });
 }
 
-function toDateParts(d) {
-  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
-}
-
-function ymd(d) {
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-}
-
 export function readPerformanceDateParams(query = {}) {
   return {
     startDate: query.startDate,
@@ -104,113 +91,7 @@ export function readPerformanceDateParams(query = {}) {
   };
 }
 
-async function getOwnedLocationAccess(userId, locationId) {
-  return { location: await requireUserLocationAccess(userId, locationId, {
-    provider: 'google', requireProviderBinding: true, requireCanonicalSelection: true,
-  }) };
-}
-
-async function getAccessTokenForLocation(userId, loc) {
-  const integ = await getGoogleIntegrationById(userId, loc.integration_id);
-
-  if (!integ) {
-    const e = new Error('no_integration');
-    e.code = 'no_integration';
-    throw e;
-  }
-
-  const tokenObj = await ensureAccessToken(integ);
-  const accessToken = tokenObj?.access_token || tokenObj?.accessToken || tokenObj;
-
-  if (!accessToken || typeof accessToken !== 'string') {
-    const e = new Error('missing_access_token');
-    e.code = 'missing_access_token';
-    throw e;
-  }
-
-  return accessToken;
-}
-
-const ALLOWED_DAILY_METRICS = new Set([
-  'WEBSITE_CLICKS',
-  'CALL_CLICKS',
-  'BUSINESS_DIRECTION_REQUESTS',
-  'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
-  'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
-  'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
-  'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
-  'BUSINESS_CONVERSATIONS',
-  'BUSINESS_BOOKINGS',
-  'BUSINESS_FOOD_ORDERS',
-  'BUSINESS_FOOD_MENU_CLICKS',
-]);
-
-const METRIC_ALIASES = {
-  DIRECTIONS_REQUESTS: ['BUSINESS_DIRECTION_REQUESTS'],
-  BUSINESS_IMPRESSIONS_SEARCH: [
-    'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH',
-    'BUSINESS_IMPRESSIONS_MOBILE_SEARCH',
-  ],
-  BUSINESS_IMPRESSIONS_MAPS: [
-    'BUSINESS_IMPRESSIONS_DESKTOP_MAPS',
-    'BUSINESS_IMPRESSIONS_MOBILE_MAPS',
-  ],
-};
-
-function normalizeMetricName(m) {
-  return String(m || '').trim().toUpperCase();
-}
-
-function expandAndValidateMetrics(requestedMetrics) {
-  const requested = (requestedMetrics || [])
-    .map(normalizeMetricName)
-    .filter(Boolean);
-
-  const groups = [];
-  const expandedSet = new Set();
-
-  for (const key of requested) {
-    const expanded = METRIC_ALIASES[key] || [key];
-    for (const m of expanded) {
-      if (!ALLOWED_DAILY_METRICS.has(m)) {
-        const e = new Error(`invalid_metric:${m}`);
-        e.code = 'invalid_metric';
-        e.metric = m;
-        e.allowed = Array.from(ALLOWED_DAILY_METRICS).sort();
-        throw e;
-      }
-      expandedSet.add(m);
-    }
-    groups.push({ key, expanded });
-  }
-
-  return { requested, expanded: Array.from(expandedSet), groups };
-}
-
-function buildPointsByMetric(raw) {
-  const points = new Map();
-
-  for (const series of (raw?.multiDailyMetricTimeSeries || [])) {
-    for (const s of (series?.dailyMetricTimeSeries || [])) {
-      const metric = s?.dailyMetric;
-      if (!metric) continue;
-
-      if (!points.has(metric)) points.set(metric, new Map());
-      const bucket = points.get(metric);
-
-      for (const v of (s?.timeSeries?.datedValues || [])) {
-        const d = v?.date;
-        if (!d?.year || !d?.month || !d?.day) continue;
-        const key = `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
-        bucket.set(key, (bucket.get(key) || 0) + Number(v?.value || 0));
-      }
-    }
-  }
-
-  return points;
-}
-
-router.get('/performance-series', authenticate, async (req, res) => {
+export async function getPerformanceSeries(req, res, { now = () => new Date(), ...dependencies } = {}) {
   try {
     const userId = req.user.user_id;
     const locationId = req.query.locationId || req.query.location_id;
@@ -219,113 +100,15 @@ router.get('/performance-series', authenticate, async (req, res) => {
       return sendError(res, { statusCode: 400, message: 'locationId required', errors: [{ code: 'bad_request', message: 'locationId required' }] });
     }
 
-    const { location: loc } = await getOwnedLocationAccess(userId, locationId);
-
-    const accessToken = await getAccessTokenForLocation(userId, loc);
-
-    const clampDays = (n) => Math.min(Math.max(Number(n || 30), 1), 366);
-
-    function parseYmdStrict(s) {
-      const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (!m) return null;
-      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-      if (!y || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-      const dt = new Date(Date.UTC(y, mo - 1, d));
-      if (dt.getUTCFullYear() !== y || (dt.getUTCMonth() + 1) !== mo || dt.getUTCDate() !== d) return null;
-      return dt;
-    }
-
-    const {
-      startDate: qsStartDate,
-      endDate: qsEndDate,
-    } = readPerformanceDateParams(req.query);
-
-    let start = null;
-    let end = null;
-
-    if (qsStartDate && qsEndDate) {
-      start = parseYmdStrict(qsStartDate);
-      end = parseYmdStrict(qsEndDate);
-
-      if (!start || !end) {
-        return sendError(res, { statusCode: 400, message: 'startDate/endDate must be YYYY-MM-DD', errors: [{ code: 'bad_request', message: 'startDate/endDate must be YYYY-MM-DD' }] });
-      }
-      if (end.getTime() < start.getTime()) {
-        return sendError(res, { statusCode: 400, message: 'endDate must be >= startDate', errors: [{ code: 'bad_request', message: 'endDate must be >= startDate' }] });
-      }
-
-      const days = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
-      if (days < 1 || days > 366) {
-        return sendError(res, { statusCode: 400, message: 'range too large (max 366 days)', errors: [{ code: 'bad_request', message: 'range too large (max 366 days)' }] });
-      }
-    } else {
-      const days = clampDays(req.query.days);
-      end = new Date();
-      const utcEnd = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
-      end = utcEnd;
-      start = new Date(end.getTime() - (days - 1) * 86400000);
-    }
-
-    const todayUtc = new Date(Date.UTC(
-      new Date().getUTCFullYear(),
-      new Date().getUTCMonth(),
-      new Date().getUTCDate()
-    ));
-
-    if (end.getTime() > todayUtc.getTime()) end = todayUtc;
-    if (start.getTime() > end.getTime()) start = end;
-
-    const daysFinal = Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
-
-    const requestedMetrics = (req.query.metrics
-      ? String(req.query.metrics).split(',')
-      : [
-        'WEBSITE_CLICKS',
-        'CALL_CLICKS',
-        'DIRECTIONS_REQUESTS',
-        'BUSINESS_IMPRESSIONS_SEARCH',
-        'BUSINESS_IMPRESSIONS_MAPS',
-      ]
-    ).map((s) => s.trim()).filter(Boolean);
-
-    const { expanded, groups } = expandAndValidateMetrics(requestedMetrics);
-
-    await googleWorkFence(loc).check();
-    const raw = await fetchMultiDailyMetricsTimeSeries(
-      loc.provider_location_name,
-      accessToken,
-      {
-        dailyMetrics: expanded,
-        startDate: toDateParts(start),
-        endDate: toDateParts(end),
-      }
-    );
-
-    const pointsByMetric = buildPointsByMetric(raw);
-
-    const series = groups.map((g) => {
-      const agg = new Map();
-
-      for (const m of g.expanded) {
-        const mp = pointsByMetric.get(m) || new Map();
-        for (const [date, val] of mp.entries()) {
-          agg.set(date, (agg.get(date) || 0) + val);
-        }
-      }
-
-      const points = Array.from(agg.entries())
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([date, value]) => ({ date, value }));
-
-      const total = points.reduce((s, p) => s + p.value, 0);
-      return { metric: g.key, total, points };
-    });
-
+    const performance = await openPerformanceSeries({ userId, locationId }, dependencies);
+    const range = dashboardPeriod({ ...readPerformanceDateParams(req.query), days: req.query.days }, now());
+    const plan = performanceMetrics(req.query.metrics);
+    const { metrics } = await performance.fetchRange(range, plan);
     return sendSuccess(res, { data: {
-      location: { id: loc.id, title: loc.title, provider: loc.provider },
-      range: { start: ymd(start), end: ymd(end), days: daysFinal },
-      metrics: series,
-      expanded_metrics_used: expanded,
+      location: performance.location,
+      range,
+      metrics,
+      expanded_metrics_used: plan.expanded,
     }, message: 'Performance series loaded' });
   } catch (e) {
     if (sendAccessFailure(res, e)) return;
@@ -338,21 +121,15 @@ router.get('/performance-series', authenticate, async (req, res) => {
         }] });
     }
 
-    if (e?.code === 'invalid_metric') {
-      return sendError(res, { statusCode: 400, message: `Invalid metric: ${e.metric}`, errors: [{
-          code: 'bad_request',
-          message: `Invalid metric: ${e.metric}`,
-        }] });
-    }
-
     if (e?.message === 'google_http_error') {
       return sendGoogleFailure(res, e, 'performance_failed');
     }
 
-    console.error('[google/performance-series] error', e);
+    console.error('[google/performance-series] error', e?.code || e?.name);
     return sendError(res, { statusCode: 500, message: 'Unable to load performance series', errors: [{ code: 'server_error', message: 'Unable to load performance series' }] });
   }
-});
+}
 
+router.get('/performance-series', authenticate, (req, res) => getPerformanceSeries(req, res));
 
 export default router;

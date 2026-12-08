@@ -225,7 +225,7 @@ export async function assertCurrentGoogleIntegration(integration) {
 }
 
 // Back-compat: accepts integration doc OR userId string
-export async function ensureAccessToken(integOrUserId) {
+export async function ensureAccessToken(integOrUserId, { signal } = {}) {
   let integ = null;
 
   if (typeof integOrUserId === "string") {
@@ -327,6 +327,7 @@ export async function ensureAccessToken(integOrUserId) {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
+      ...(signal && { signal }),
     });
 
     const updated = {
