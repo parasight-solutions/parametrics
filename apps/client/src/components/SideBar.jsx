@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { NavLink, useLocation } from "react-router-dom";
+import { Popover } from "antd";
 import {
   LogOut,
   LayoutDashboard,
@@ -60,14 +61,11 @@ const NAV_ITEMS = [
       },
     ],
   },
-  {
-    name: "Account",
-    icon: CircleUserRound,
-    children: [
-      { name: "My Profile", path: "account/profile", icon: UserPen },
-      { name: "Security", path: "account/security", icon: ShieldCheck },
-    ],
-  },
+];
+
+const ACCOUNT_MENU = [
+  { name: "My Profile", path: "account/profile", icon: UserPen },
+  { name: "Security", path: "account/security", icon: ShieldCheck },
 ];
 
 const menuStyle =
@@ -89,13 +87,13 @@ const NavItem = ({ menu, pathname, isExpanded, onToggle, onClose }) => {
     ? menu.children.some((child) => isRouteActive(pathname, child.path))
     : isRouteActive(pathname, menu.path);
   const menuClassName = (active) => `border-r-3 ${menuStyle}
-    ${
-      active
-        ? "bg-[#F0F0F0] text-[#7851A9] font-medium border-[#7851A9]"
-        : hasChildren && isExpanded
-          ? "text-[#585F67] bg-gray-100 text-gray-800 border-transparent"
-          : "text-[#585F67] hover:bg-gray-100 hover:text-gray-800 border-transparent"
-    }`;
+  ${
+    active
+      ? "bg-[#F0F0F0]! text-[#7851A9]! font-medium border-[#7851A9]"
+      : hasChildren && isExpanded
+        ? "bg-gray-100 text-gray-800! border-transparent"
+        : "text-[#585F67]! hover:bg-gray-100 hover:text-gray-800! border-transparent"
+  }`;
   const menuContent = (
     <>
       <Icon size={17} />
@@ -161,11 +159,43 @@ const NavItem = ({ menu, pathname, isExpanded, onToggle, onClose }) => {
   );
 };
 
-const SideBar = ({ isOpen, onClose }) => {
+const AccountPopover = ({ onClose, onToggle, isExpanded }) => {
   const { logout } = useAuth();
 
+  return (
+    <div className="flex flex-col gap-1.5">
+      {ACCOUNT_MENU.map((menu) => {
+        return (
+          <NavItem
+            key={menu.name}
+            menu={menu}
+            pathname={location.pathname}
+            isExpanded={isExpanded(menu)}
+            onToggle={onToggle}
+            onClose={onClose}
+          />
+        );
+      })}
+
+      <button
+        onClick={() => {
+          logout();
+          onClose();
+        }}
+        className={`${menuStyle} w-full shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50`}
+      >
+        <LogOut size={17} />
+        <p className="text-nowrap">Logout</p>
+      </button>
+    </div>
+  );
+};
+
+const SideBar = ({ isOpen, onClose }) => {
   const location = useLocation();
   const [expandedMenus, setExpandedMenus] = useState({});
+
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   useEffect(() => {
     document.body.style.overflow = isOpen ? "hidden" : "auto";
@@ -216,16 +246,31 @@ const SideBar = ({ isOpen, onClose }) => {
 
         {/* Logout */}
         <div className="px-2.5">
-          <button
-            onClick={() => {
-              logout();
-              onClose();
-            }}
-            className={`${menuStyle} w-full shrink-0 text-red-500 hover:text-red-600 hover:bg-red-50`}
+          <Popover
+            open={accountMenuOpen}
+            onOpenChange={setAccountMenuOpen}
+            content={
+              <AccountPopover
+                onClose={onClose}
+                onToggle={toggleMenu}
+                isExpanded={isMenuExpanded}
+              />
+            }
+            placement="rightTop"
+            trigger="click"
           >
-            <LogOut size={17} />
-            <p className="text-nowrap">Logout</p>
-          </button>
+            <button
+              aria-expanded={accountMenuOpen}
+              className={`${menuStyle} w-full shrink-0 cursor-pointer ${
+                accountMenuOpen
+                  ? "bg-[#F0F0F0] text-[#7851A9] font-medium"
+                  : "text-[#585F67] hover:bg-gray-100 hover:text-gray-800"
+              }`}
+            >
+              <CircleUserRound size={17} />
+              <p className="text-nowrap">Account</p>
+            </button>
+          </Popover>
         </div>
       </div>
     </div>
