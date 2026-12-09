@@ -73,6 +73,22 @@ const Posts = () => {
 
   const [deletingPostIds, setDeletingPostIds] = useState(() => new Set());
   const deletingPostIdsRef = useRef(new Set());
+  const deleteDialogRef = useRef(null);
+  const [postToDelete, setPostToDelete] = useState(null);
+  const isConfirmingDelete = deletingPostIds.has(postToDelete?.id);
+  const currentDeleteTarget =
+    postToDelete && postToDelete.locationId === activeLocation
+      ? posts.find(({ id }) => id === postToDelete.id)
+      : null;
+  const canConfirmDelete = Boolean(
+    currentDeleteTarget &&
+    currentDeleteTarget.paused_reason !== "google_publish_uncertain" &&
+    !isPostDeleteDisabled({
+      status: currentDeleteTarget.status,
+      postId: currentDeleteTarget.id,
+      deletingPostIds,
+    }),
+  );
 
   const {
     params,
@@ -119,19 +135,32 @@ const Posts = () => {
     );
   }, [callApi, activeLocation, getParams]);
 
-  const deletePost = async (postId) => {
+  const openDeleteDialog = (id, summary) => {
+    setPostToDelete({ id, summary, locationId: activeLocation });
+    deleteDialogRef.current.showModal();
+  };
+
+  const confirmDelete = () => {
+    if (!canConfirmDelete) return;
+    const postId = currentDeleteTarget.id;
     if (deletingPostIdsRef.current.has(postId)) return;
 
+    setPostToDelete({ ...postToDelete, error: null });
     deletingPostIdsRef.current.add(postId);
     setDeletingPostIds(new Set(deletingPostIdsRef.current));
 
     callApi(`deleting:${postId}`, () => postsEndpoints.deletePost(postId), {
       onSuccess: () => {
+        deleteDialogRef.current?.close();
         fetchPosts();
         notify.msgSuccess("Post deleted!");
       },
       onError: (error) => {
-        notify.msgError(getPostDeleteErrorMessage(error));
+        const message = getPostDeleteErrorMessage(error);
+        setPostToDelete((target) =>
+          target?.id === postId ? { ...target, error: message } : target,
+        );
+        notify.msgError(message);
       },
       atLast: () => {
         deletingPostIdsRef.current.delete(postId);
@@ -277,6 +306,8 @@ const Posts = () => {
           />
 
           <ActionButton
+            type="button"
+            aria-haspopup="dialog"
             title={
               status === "publishing"
                 ? "Cannot delete while publishing"
@@ -287,7 +318,7 @@ const Posts = () => {
             variant="red"
             icon={isDeleting ? LoaderCircle : Trash2}
             iconClass={isDeleting ? "animate-spin" : ""}
-            onClick={() => deletePost(id)}
+            onClick={() => openDeleteDialog(id, summary)}
             disabled={
               publishUncertain ||
               isPostDeleteDisabled({
@@ -385,6 +416,59 @@ const Posts = () => {
         totalPages={pagination?.totalPages ?? 0}
         onPageChange={(currentPage) => changeParams("page", currentPage)}
       />
+
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="delete-post-title"
+        aria-describedby="delete-post-description"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-300 bg-white p-5 text-gray-900 backdrop:bg-black/40 sm:p-6"
+        onClose={() => setPostToDelete(null)}
+        onCancel={(event) => {
+          if (deletingPostIdsRef.current.has(postToDelete?.id)) {
+            event.preventDefault();
+          }
+        }}
+      >
+        <h2 id="delete-post-title" className="text-lg font-semibold">
+          Delete this post?
+        </h2>
+        <p id="delete-post-description" className="mt-2 text-sm text-gray-700">
+          This permanently removes the post. Published posts are also removed
+          from Google.
+        </p>
+        {postToDelete?.summary && (
+          <p className="mt-3 line-clamp-3 wrap-break-word rounded-lg bg-gray-50 p-3 text-sm">
+            {postToDelete.summary}
+          </p>
+        )}
+        {postToDelete?.error && (
+          <p role="alert" className="mt-3 text-sm text-red-700">
+            {postToDelete.error}
+          </p>
+        )}
+        {postToDelete && !canConfirmDelete && !isConfirmingDelete && (
+          <p role="status" className="mt-3 text-sm text-gray-700">
+            This post is currently unavailable for deletion.
+          </p>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <CustomButton
+            type="button"
+            name="Cancel"
+            variant="white"
+            disabled={isConfirmingDelete}
+            onClick={() => deleteDialogRef.current.close()}
+          />
+          <CustomButton
+            type="button"
+            name="Delete post"
+            variant="red"
+            loading={isConfirmingDelete}
+            disabled={!canConfirmDelete}
+            onClick={confirmDelete}
+          />
+        </div>
+      </dialog>
     </div>
   );
 };

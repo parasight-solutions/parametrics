@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { jsPDF } from "jspdf";
 import { toPng, toSvg } from "html-to-image";
+import { formatDailyPoints } from "./formatDailyPoints";
 
 const IMAGE_EXPORT_TYPE = {
   png: toPng,
@@ -74,6 +75,85 @@ const exportToPDF = async (elementRef, fileName = "pdf export") => {
   pdf.save(`${formatFilename(fileName)}.pdf`);
 };
 
+const formatDashboardCSV = (
+  details,
+  { title = "ParaMetrics Dashboard Export", missingPoint = 0 } = {},
+) => {
+  const { location, range, metrics = [] } = details;
+
+  const rows = [
+    [title],
+    ["Location ID", location?.id ?? ""],
+    ["Range Start", range?.start ?? ""],
+    ["Range End", range?.end ?? ""],
+    ["Days", range?.days ?? ""],
+    [],
+    ["Totals"],
+    ["Metric", "Total"],
+  ];
+
+  metrics.forEach(({ metric, total }) => {
+    rows.push([metric, total ?? 0]);
+  });
+
+  rows.push([], ["Daily Points"], ...formatDailyPoints(metrics, missingPoint));
+
+  return rows;
+};
+
+const formatReportRange = (location, range, title) =>
+  formatDashboardCSV(
+    { location, range, metrics: range.metrics },
+    { title, missingPoint: "" },
+  );
+
+const exportReportComparison = (
+  { location, firstRange, secondRange },
+  fileName,
+) => {
+  const totalsByMetric = (range) =>
+    new Map(range.metrics.map(({ metric, total }) => [metric, total]));
+  const firstTotals = totalsByMetric(firstRange);
+  const secondTotals = totalsByMetric(secondRange);
+  const metricNames = new Set([...firstTotals.keys(), ...secondTotals.keys()]);
+  const summary = [
+    [
+      "Metrics",
+      `Range 1 (${firstRange.start} to ${firstRange.end})`,
+      `Range 2 (${secondRange.start} to ${secondRange.end})`,
+    ],
+    ...Array.from(metricNames, (metric) => [
+      metric,
+      firstTotals.get(metric) ?? "",
+      secondTotals.get(metric) ?? "",
+    ]),
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  for (const [name, rows] of [
+    ["Comparison", summary],
+    [
+      "Range 1",
+      formatReportRange(
+        location,
+        firstRange,
+        "ParaMetrics Reports Export - Range 1",
+      ),
+    ],
+    [
+      "Range 2",
+      formatReportRange(
+        location,
+        secondRange,
+        "ParaMetrics Reports Export - Range 2",
+      ),
+    ],
+  ]) {
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), name);
+  }
+  XLSX.writeFile(workbook, `${formatFilename(fileName)}.xlsx`);
+};
+
 const exportToCSV = (data, fileName = "csv export") => {
   if (!Array.isArray(data)) {
     throw new Error("CSV export data must be an array");
@@ -124,4 +204,11 @@ const exportToImage = async (graphRef, imageName = "image", type = "png") => {
   link.click();
 };
 
-export { exportToPDF, exportToCSV, exportToImage };
+export {
+  exportToPDF,
+  exportToCSV,
+  exportToImage,
+  formatDashboardCSV,
+  formatReportRange,
+  exportReportComparison,
+};

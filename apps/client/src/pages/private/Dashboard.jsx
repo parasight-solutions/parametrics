@@ -53,52 +53,6 @@ const EXPORT_OPTIONS = [
   { type: "PDF", icon: pdfLogo },
 ];
 
-const formatDashboardCSV = (details) => {
-  const { location, range, metrics = [] } = details;
-
-  const rows = [
-    ["ParaMetrics Dashboard Export"],
-    ["Location ID", location?.id ?? ""],
-    ["Range Start", range?.start ?? ""],
-    ["Range End", range?.end ?? ""],
-    ["Days", range?.days ?? ""],
-    [],
-    ["Totals"],
-    ["Metric", "Total"],
-  ];
-
-  metrics.forEach(({ metric, total }) => {
-    rows.push([metric, total ?? 0]);
-  });
-
-  rows.push([]);
-  rows.push(["Daily Points"]);
-
-  const metricNames = metrics.map(({ metric }) => metric);
-
-  rows.push(["Date", ...metricNames]);
-
-  const dailyData = new Map();
-
-  metrics.forEach(({ metric, points = [] }) => {
-    points.forEach(({ date, value }) => {
-      if (!dailyData.has(date)) {
-        dailyData.set(date, {});
-      }
-
-      dailyData.get(date)[metric] = value ?? 0;
-    });
-  });
-
-  [...dailyData.keys()].sort().forEach((date) => {
-    const values = dailyData.get(date);
-
-    rows.push([date, ...metricNames.map((metric) => values[metric] ?? 0)]);
-  });
-
-  return rows;
-};
-
 const Dashboard = () => {
   const { activeLocation } = useLocation();
 
@@ -165,7 +119,7 @@ const Dashboard = () => {
     if (detailsLoading || !details?.metrics?.length) return;
 
     try {
-      const { exportToPDF, exportToCSV, exportToImage } =
+      const { exportToPDF, exportToCSV, exportToImage, formatDashboardCSV } =
         await import("../../utils/exportData");
 
       switch (type) {

@@ -79,3 +79,59 @@ test.each([
   expect(container.textContent).not.toContain("Stale row");
   expect(pageTwo()).toBeUndefined();
 });
+
+test("post deletion requires confirmation, allows a retry, and refreshes after success", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const notify = { msgSuccess: vi.fn(), msgError: vi.fn() };
+  const list = vi.spyOn(postsEndpoints, "getPosts")
+    .mockResolvedValueOnce({ data: { posts: [
+      { id: "published-post", summary: "Published update", status: "published" },
+      { id: "publishing-post", summary: "Publishing update", status: "publishing" },
+    ] } })
+    .mockResolvedValue({ data: { posts: [] } });
+  const pending = Promise.withResolvers();
+  const remove = vi.spyOn(postsEndpoints, "deletePost")
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(undefined);
+
+  await act(async () => root.render(
+    <MemoryRouter>
+      <LocationContext.Provider value={{ activeLocation: "first" }}>
+        <NotificationContext.Provider value={{ notify }}>
+          <Posts />
+        </NotificationContext.Provider>
+      </LocationContext.Provider>
+    </MemoryRouter>,
+  ));
+
+  const dialog = container.querySelector("dialog");
+  const trigger = container.querySelector('button[title="Delete"]');
+  const dialogButton = (label) => [...dialog.querySelectorAll("button")]
+    .find((button) => button.textContent === label);
+  const click = (element) => act(async () => element.click());
+  expect(container.querySelector('button[title="Cannot delete while publishing"]').disabled).toBe(true);
+  await click(trigger);
+  expect(dialog.open).toBe(true);
+  expect(dialog.textContent).toContain("Published update");
+  await click(dialogButton("Cancel"));
+  expect(dialog.open).toBe(false);
+  expect(remove).not.toHaveBeenCalled();
+
+  await click(trigger);
+  await click(dialogButton("Delete post"));
+  expect(remove).toHaveBeenCalledExactlyOnceWith("published-post");
+  expect(dialogButton("Cancel").disabled).toBe(true);
+  expect(dialogButton("Delete post").disabled).toBe(true);
+  await click(dialogButton("Delete post"));
+  expect(remove).toHaveBeenCalledOnce();
+
+  await act(async () => pending.reject({ statusCode: 409, message: "Google is still processing this post." }));
+  expect(dialog.open).toBe(true);
+  expect(notify.msgError).toHaveBeenCalledWith("Google is still processing this post.");
+  expect(dialog.querySelector("[role=alert]").textContent).toBe("Google is still processing this post.");
+  await click(dialogButton("Delete post"));
+  expect(remove).toHaveBeenCalledTimes(2);
+  expect(dialog.open).toBe(false);
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(notify.msgSuccess).toHaveBeenCalledWith("Post deleted!");
+});

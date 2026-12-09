@@ -3,6 +3,7 @@ const variants = {
   purple: { bg_color: "bg-[#7851A9] hover:bg-[#66448f]" },
   green: { bg_color: "bg-green-600 hover:bg-green-700" },
   red: { bg_color: "bg-[#BA1A1A] hover:bg-[#A71717]" },
+  yellow: { bg_color: "bg-amber-400 hover:bg-amber-500" },
   custom: "",
 };
 
