@@ -2,6 +2,7 @@
 import { Router } from "express";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import crypto from "crypto";
+import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
 import { authenticate } from "../middleware/auth.js";
 import { generationRateLimit, mutationRateLimit } from "../middleware/rateLimit.js";
@@ -13,6 +14,7 @@ import {
   toApiError,
 } from "../services/ownership.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
+import { assertRecurrenceTimezone, isLocationTimezone, requireLocationTimezone } from "../services/locationTimezone.js";
 import {
   buildAiRecurrenceScope,
   requireAiRecurrenceLocationAccess,
@@ -31,14 +33,7 @@ const LOCATION_OPERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
 
 const BOOL = (v) => v === true || v === "true" || v === 1 || v === "1";
 
-function isValidTz(tz) {
-  try {
-    Intl.DateTimeFormat("en-US", { timeZone: tz }).format(new Date());
-    return true;
-  } catch {
-    return false;
-  }
-}
+const timezoneError = (code, message) => Object.assign(new Error(message), { status: 409, code });
 
 function normHHMM(s) {
   const m = String(s || "").trim().match(/^(\d{2}):(\d{2})$/);
@@ -63,7 +58,7 @@ function effectiveRuleConfiguration(rule) {
     mode: String(rule.mode || "manual").trim().toLowerCase(),
     frequency: String(rule.frequency || "weekly").trim().toLowerCase(),
     count: Number(rule.count ?? 1),
-    timezone: String(rule.timezone || "Asia/Kolkata").trim(),
+    timezone: rule.timezone,
     start_date: rule.start_date === "" ? null : rule.start_date ?? null,
     end_date: rule.end_date === "" ? null : rule.end_date ?? null,
     window_start: normHHMM(rule.window_start || "10:00"),
@@ -96,7 +91,7 @@ export function parseLocationAiProfilePatch(body = {}) {
     }
     patch[field === "tone" ? "onboarding.tone" : field] = body[field].trim();
   }
-  if (patch.timezone !== undefined && !isValidTz(patch.timezone)) {
+  if (patch.timezone !== undefined && !isLocationTimezone(patch.timezone)) {
     throw Object.assign(new Error("Invalid timezone"), { status: 400, code: "bad_request" });
   }
   if (Object.hasOwn(body, "keywords")) {
@@ -115,7 +110,8 @@ export async function locationAiProfileHandler(req, res, deps = {}) {
     if (typeof locationId !== "string" || !locationId.trim() || locationId.length > 200) return badRequest(res, "locationId required");
     const userId = req.user.user_id;
     const { location } = await (deps.requireAccess || requireAiRecurrenceLocationAccess)({ userId, locationId, env: deps.env });
-    const profiles = await (deps.getCollection || col)("location_ai_profiles");
+    const collection = deps.getCollection || col;
+    const profiles = await collection("location_ai_profiles");
     const scope = { user_id: userId, location_id: location.id };
     const matches = await profiles.find(scope).limit(2).toArray();
     if (matches.length > 1 || (matches[0] && matches[0].schema_version !== LOCATION_AI_PROFILE_SCHEMA_VERSION)) {
@@ -125,17 +121,76 @@ export async function locationAiProfileHandler(req, res, deps = {}) {
     if (req.method === "PUT") {
       const patch = parseLocationAiProfilePatch(req.body);
       if (!Object.keys(patch).length) return badRequest(res, "No supported profile fields supplied");
-      const now = new Date();
-      await profiles.updateOne({ ...scope, schema_version: LOCATION_AI_PROFILE_SCHEMA_VERSION },
-        { $set: { ...patch, updated_at: now }, $setOnInsert: { created_at: now } }, { upsert: true });
+      const now = deps.now ?? new Date();
+      const save = async (session) => {
+        if (patch.timezone !== undefined) {
+          const current = await profiles.findOne(scope, { session });
+          const previous = current?.timezone ?? null;
+          if (Object.hasOwn(req.body, "expectedTimezone") && req.body.expectedTimezone !== previous) {
+            throw timezoneError("location_timezone_changed", "The saved timezone changed. Reload the AI Profile.");
+          }
+          if (patch.timezone !== previous) {
+            await reviseLocationTimezone({ collection, scope, timezone: patch.timezone, previous, now, session, body: req.body });
+          }
+        }
+        await profiles.updateOne({ ...scope, schema_version: LOCATION_AI_PROFILE_SCHEMA_VERSION },
+          { $set: { ...patch, updated_at: now }, $setOnInsert: { created_at: now } }, { upsert: true, session });
+      };
+      if (patch.timezone !== undefined) {
+        await (deps.createFence || googleWorkFence)(location, { requireTransaction: true }).commit(save);
+      } else await save();
     }
     const profile = await profiles.findOne(scope, { projection: {
       _id: 0, name: 1, website: 1, industry: 1, description: 1, timezone: 1, language_code: 1, keywords: 1, "onboarding.tone": 1,
     } });
-    return sendSuccess(res, { data: { profile }, message: "Location AI profile loaded" });
+    return sendSuccess(res, { data: { profile, timezone: isLocationTimezone(profile?.timezone) ? profile.timezone : null },
+      message: "Location AI profile loaded" });
   } catch (error) {
     return toApiError(res, error);
   }
+}
+
+async function reviseLocationTimezone({ collection, scope, timezone, previous, now, session, body }) {
+  const rules = await collection("recurrence_rules");
+  const rule = await rules.findOne(scope, { session });
+  if (!rule || rule.timezone === timezone) return;
+  const posts = await collection("posts");
+  if (await posts.findOne({
+    ...scope, recurrence_rule_id: rule.id, recurrence_user_edited_at: null,
+    $or: [{ status: "publishing" }, { paused_reason: "google_publish_uncertain" }],
+  }, { session, projection: { _id: 1 } })) {
+    throw timezoneError("timezone_publication_in_progress", "Resolve the in-progress or uncertain recurring publication before changing timezone.");
+  }
+
+  const hasDates = rule.start_date && rule.end_date;
+  const oldZone = isLocationTimezone(previous) ? previous : rule.timezone;
+  const newDay = DateTime.fromJSDate(now, { zone: timezone });
+  const oldDay = isLocationTimezone(oldZone) ? DateTime.fromJSDate(now, { zone: oldZone }) : newDay;
+  const transitionStart = DateTime.min(oldDay.startOf("day"), newDay.startOf("day")).toJSDate();
+  const transitionEnd = DateTime.max(oldDay.plus({ days: 1 }).startOf("day"), newDay.plus({ days: 1 }).startOf("day")).toJSDate();
+  const alreadyPublished = rule.enabled && await posts.findOne({
+    ...scope, recurrence_rule_id: rule.id, status: "published",
+    planned_for: { $gte: transitionStart, $lt: transitionEnd },
+  }, { session, projection: { _id: 1 } });
+  const resumeAt = alreadyPublished && (!rule.timezone_resume_at || rule.timezone_resume_at < transitionEnd)
+    ? transitionEnd : rule.timezone_resume_at ?? null;
+  const future = (zone, resume = rule.timezone_resume_at) => hasDates && isLocationTimezone(zone) &&
+    calculateRecurrenceSchedule({ ...rule, timezone: zone, timezone_resume_at: resume })
+      .find(({ plannedFor }) => plannedFor > now)?.plannedFor;
+  const next = rule.enabled ? future(timezone, resumeAt) : null;
+  if (rule.enabled && (!hasDates || next || future(oldZone)) &&
+      (body.confirmTimezoneChange !== true || !Object.hasOwn(body, "expectedTimezone"))) {
+    throw timezoneError("timezone_confirmation_required", "Confirm the timezone change to replan future recurring posts.");
+  }
+  const revision = rule.schedule_revision ?? null;
+  const revised = {
+    ...rule, timezone, schedule_revision: (revision ?? 0) + 1, next_slot_at: next || null,
+  };
+  const result = await rules.updateOne({ ...scope, id: rule.id, schedule_revision: revision }, {
+    $set: { timezone, timezone_resume_at: resumeAt, schedule_revision: revised.schedule_revision, next_slot_at: revised.next_slot_at, updated_at: now },
+  }, { session });
+  if (result.matchedCount !== 1) throw timezoneError("recurrence_revision_conflict", "The recurrence rule changed. Reload and try again.");
+  await supersedeOldRecurrencePosts(posts, revised, now, { session, futureOnly: true });
 }
 
 router.get("/profile", authenticate, locationAiProfileHandler);
@@ -171,6 +226,7 @@ router.get("/", authenticate, async (req, res) => {
 export async function saveRecurrenceRule(req, res, {
   requireAccess = requireAiRecurrenceLocationAccess, getCollection = col,
   writeSuccessAudit = auditSuccess, writeFailureAudit = auditFailure, now = new Date(),
+  readTimezone = requireLocationTimezone, createFence = googleWorkFence,
 } = {}) {
   let auditTarget = {};
   try {
@@ -204,7 +260,6 @@ export async function saveRecurrenceRule(req, res, {
     const frequency = String(body.frequency || "weekly").trim().toLowerCase();
     const count = clampInt(body.count ?? body.postsPerPeriod ?? 1, 1, 30);
 
-    const timezone = String(body.timezone || "Asia/Kolkata").trim();
     const windowStart = normHHMM(body.windowStart || body.window_start || "10:00");
     const windowEnd = normHHMM(body.windowEnd || body.window_end || "18:00");
 
@@ -226,9 +281,6 @@ export async function saveRecurrenceRule(req, res, {
     if (!count) {
       return badRequest(res, "count must be 1..30");
     }
-    if (!isValidTz(timezone)) {
-      return badRequest(res, "invalid timezone");
-    }
     if (!windowStart || !windowEnd) {
       return badRequest(res, "windowStart/windowEnd must be HH:MM");
     }
@@ -247,95 +299,97 @@ export async function saveRecurrenceRule(req, res, {
     const rules = await getCollection("recurrence_rules");
     const scope = buildAiRecurrenceScope(loc);
 
-    const existing = await rules.findOne(scope, { projection: { _id: 0 } });
-    const revision = existing?.schedule_revision ?? null;
-    if (Object.hasOwn(body, "expectedRevision")) {
-      const expected = body.expectedRevision;
-      if (expected !== null && (!Number.isSafeInteger(expected) || expected < 1)) {
-        return badRequest(res, "expectedRevision must be a positive integer or null");
+    const save = async (session) => {
+      const timezone = await readTimezone(loc, { collection: getCollection, session });
+      if (body.timezone != null && String(body.timezone).trim() !== timezone) {
+        throw timezoneError("recurrence_timezone_mismatch", "Change the schedule timezone in the Location AI Profile.");
       }
-      if (expected !== revision) return recurrenceRevisionConflict(res);
-    }
-    const startDate = Object.hasOwn(body, "startDate") ? body.startDate : body.start_date ?? existing?.start_date ?? null;
-    const endDate = Object.hasOwn(body, "endDate") ? body.endDate : body.end_date ?? existing?.end_date ?? null;
-
-    const configuration = effectiveRuleConfiguration({
-      enabled,
-      mode,
-      frequency,
-      count,
-      timezone,
-      window_start: windowStart,
-      window_end: windowEnd,
-      start_date: startDate,
-      end_date: endDate,
-      template_summary: templateSummary,
-      template_image_url: templateImageUrl,
-      template_cta_url: templateCtaUrl,
-      template_cta_type: templateCtaType,
-      template_language_code: templateLanguageCode,
-      template_topic_type: templateTopicType,
-      ai_image_enabled: aiImageEnabled,
-    });
-    const slots = enabled || configuration.start_date !== null || configuration.end_date !== null
-      ? calculateRecurrenceSchedule(configuration) : [];
-    const revisionScope = existing
-      ? { ...scope, id: existing.id, schedule_revision: revision }
-      : { ...scope, id: { $exists: false } };
-
-    if (existing) {
-      const savedConfiguration = effectiveRuleConfiguration(existing);
-      if (Object.keys(configuration).every((field) => configuration[field] === savedConfiguration[field])) {
-        // The scoped revision read is the no-op's concurrency check and returns current scheduler metadata.
-        const current = await rules.findOne(revisionScope, { projection: { _id: 0 } });
-        if (!current) return recurrenceRevisionConflict(res);
-        return sendSuccess(res, {
-          data: { rule: current, unchanged: true },
-          message: "Recurrence rule is already up to date.",
-        });
+      const existing = await rules.findOne(scope, { session, projection: { _id: 0 } });
+      const revision = existing?.schedule_revision ?? null;
+      if (Object.hasOwn(body, "expectedRevision")) {
+        const expected = body.expectedRevision;
+        if (expected !== null && (!Number.isSafeInteger(expected) || expected < 1)) {
+          throw Object.assign(new Error("expectedRevision must be a positive integer or null"), { status: 400, code: "bad_request" });
+        }
+        if (expected !== revision) return null;
       }
-    }
+      const startDate = Object.hasOwn(body, "startDate") ? body.startDate : body.start_date ?? existing?.start_date ?? null;
+      const endDate = Object.hasOwn(body, "endDate") ? body.endDate : body.end_date ?? existing?.end_date ?? null;
 
-    const nextSlot = enabled ? slots.find(({ plannedFor }) => plannedFor > now)?.plannedFor : null;
-    if (enabled && !nextSlot) return badRequest(res, "This schedule has no remaining posting slots. Choose a future date or time window.");
-    const doc = {
-      ...configuration,
-      id: existing?.id || crypto.randomUUID(),
-      ...scope,
-      organization_id: loc.organization_id,
-      client_id: loc.client_id,
-      schedule_revision: (revision ?? 0) + 1,
-      next_slot_at: nextSlot,
-      last_planned_at: null,
-      last_error: null,
-      updated_at: now,
+      const configuration = effectiveRuleConfiguration({
+        enabled,
+        mode,
+        frequency,
+        count,
+        timezone,
+        window_start: windowStart,
+        window_end: windowEnd,
+        start_date: startDate,
+        end_date: endDate,
+        template_summary: templateSummary,
+        template_image_url: templateImageUrl,
+        template_cta_url: templateCtaUrl,
+        template_cta_type: templateCtaType,
+        template_language_code: templateLanguageCode,
+        template_topic_type: templateTopicType,
+        ai_image_enabled: aiImageEnabled,
+      });
+      const slots = enabled || configuration.start_date !== null || configuration.end_date !== null
+        ? calculateRecurrenceSchedule({ ...configuration, timezone_resume_at: existing?.timezone_resume_at }) : [];
+      const revisionScope = existing
+        ? { ...scope, id: existing.id, schedule_revision: revision }
+        : { ...scope, id: { $exists: false } };
+
+      if (existing) {
+        const savedConfiguration = effectiveRuleConfiguration(existing);
+        if (Object.keys(configuration).every((field) => configuration[field] === savedConfiguration[field])) {
+          // The scoped revision read is the no-op's concurrency check and returns current scheduler metadata.
+          const current = await rules.findOne(revisionScope, { session, projection: { _id: 0 } });
+          return current ? { rule: current, unchanged: true } : null;
+        }
+      }
+
+      const nextSlot = enabled ? slots.find(({ plannedFor }) => plannedFor > now)?.plannedFor : null;
+      if (enabled && !nextSlot) throw Object.assign(new Error("This schedule has no remaining posting slots. Choose a future date or time window."), { status: 400, code: "bad_request" });
+      const doc = {
+        ...configuration,
+        id: existing?.id || crypto.randomUUID(),
+        ...scope,
+        organization_id: loc.organization_id,
+        client_id: loc.client_id,
+        schedule_revision: (revision ?? 0) + 1,
+        next_slot_at: nextSlot,
+        last_planned_at: null,
+        last_error: null,
+        updated_at: now,
+      };
+
+      let saved;
+      try {
+        saved = await rules.findOneAndUpdate(
+          revisionScope,
+          { $set: doc, $setOnInsert: { created_at: now } },
+          { session, upsert: !existing, returnDocument: "after", includeResultMetadata: false, projection: { _id: 0 } },
+        );
+      } catch (error) {
+        if (error?.code !== 11000) throw error;
+      }
+      if (!saved) return null;
+      if (existing) await supersedeOldRecurrencePosts(await getCollection("posts"), doc, now, { session });
+      return { rule: saved, unchanged: false };
     };
 
-    let saved;
-    try {
-      saved = await rules.findOneAndUpdate(
-        revisionScope,
-        { $set: doc, $setOnInsert: { created_at: now } },
-        { upsert: !existing, returnDocument: "after", includeResultMetadata: false, projection: { _id: 0 } },
-      );
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-    }
-    if (!saved) return recurrenceRevisionConflict(res);
-
-    try {
-      if (existing) await supersedeOldRecurrencePosts(await getCollection("posts"), doc, now);
-    } catch (e) {
-      console.error("[recurrence] cancel future scheduled posts failed", e?.message || e);
-    }
+    const outcome = await createFence(loc, { requireTransaction: true }).commit(save);
+    if (!outcome) return recurrenceRevisionConflict(res);
+    if (outcome.unchanged) return sendSuccess(res, { data: outcome, message: "Recurrence rule is already up to date." });
 
     await writeSuccessAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,
-      target_id: saved.id,
+      target_id: outcome.rule.id,
       metadata: { ...(auditTarget.metadata || {}), enabled, mode, frequency, count },
     });
 
-    return sendSuccess(res, { data: { rule: saved, unchanged: false }, message: "Recurrence rule saved" });
+    return sendSuccess(res, { data: outcome, message: "Recurrence rule saved" });
   } catch (e) {
     await writeFailureAudit(req, "recurrence.rule.upsert", {
       ...auditTarget,
@@ -403,6 +457,7 @@ router.get("/posts", authenticate, recurringPostsHandler);
 export async function scheduleAction(req, res, {
   requireAccess = requireAiRecurrenceLocationAccess, getCollection = col,
   now = new Date(), enqueue, createFence = getCollection === col ? googleWorkFence : undefined,
+  readTimezone = getCollection === col ? requireLocationTimezone : null,
 } = {}) {
   try {
     const locationId = typeof req.query.locationId === "string" ? req.query.locationId.trim() : "";
@@ -410,6 +465,7 @@ export async function scheduleAction(req, res, {
     const { location } = await requireAccess({ userId: req.user.user_id, locationId, provider: "google" });
     const rules = await getCollection("recurrence_rules");
     const rule = await rules.findOne(buildAiRecurrenceScope(location));
+    if (readTimezone) assertRecurrenceTimezone(rule, await readTimezone(location));
     const posts = await getCollection("posts");
     if (req.method === "GET") {
       return sendSuccess(res, { data: await previewRecurrence(rule, posts, now), message: "Schedule loaded" });
@@ -513,6 +569,10 @@ export async function planNowHandler(req, res, {
     if (rule.schedule_revision && rule.start_date && rule.end_date) {
       return sendError(res, { statusCode: 409, message: "This schedule runs automatically. Use Generate Today's Posts for early generation.",
         errors: [{ code: "recurrence_uses_automatic_schedule", message: "Open Recurrence Lab to view the schedule." }] });
+    }
+    if (rule.schedule_revision) {
+      return sendError(res, { statusCode: 409, message: "Save a date-bounded rule before planning in the new timezone.",
+        errors: [{ code: "recurrence_schedule_inactive", message: "Open Recurrence Lab and set the schedule dates." }] });
     }
 
     const out = await plan(rule);

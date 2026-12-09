@@ -70,7 +70,7 @@ export async function processPostGenerationJob(data = {}, dependencies = {}) {
     }
 
     const locationTitle = post.provider_location_name || post.location_id;
-    const timezone = post.recurrence_timezone || businessContext.timezone || "Asia/Kolkata";
+    const timezone = businessContext.timezone;
     const whenLocal = post.planned_for
       ? DateTime.fromJSDate(new Date(post.planned_for)).setZone(timezone).toFormat("dd LLL yyyy, HH:mm")
       : DateTime.now().setZone(timezone).toFormat("dd LLL yyyy, HH:mm");

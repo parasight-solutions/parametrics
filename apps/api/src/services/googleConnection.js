@@ -99,7 +99,7 @@ export async function disconnectGoogle({ userId, integrationId, expectedVersion,
 
 // A write to the selection serializes a local operation with disconnect, account changes,
 // and configuration. Provider calls run outside MongoDB transactions and are never replayed by them.
-export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction, selectionVersion } = {}) {
+export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction, selectionVersion, requireTransaction = false } = {}) {
   const { user_id, id, integration_id, provider_account_name, provider_location_name } = location;
   const epoch = locationEpoch(location);
   const locationFilter = {
@@ -142,7 +142,7 @@ export function googleWorkFence(location, { collection = col, transaction = with
       } catch (error) {
         // Legacy standalone development databases cannot perform a disconnect.
         // Preserve their existing operations only for pre-lifecycle records.
-        if (epoch !== 0 || !isStandaloneTransactionError(error)) throw error;
+        if (requireTransaction || epoch !== 0 || !isStandaloneTransactionError(error)) throw error;
         await validate();
         return work(undefined);
       }

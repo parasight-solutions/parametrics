@@ -40,7 +40,7 @@ export function buildLocationAiProfileFromOrganization({ userId, locationId, org
     website: clean(organization.website, 300),
     industry: clean(organization.industry, 120),
     description: clean(organization.description, 2000),
-    timezone: clean(organization.timezone, 100) || "Asia/Kolkata",
+    timezone: clean(organization.timezone, 100) || null,
     language_code: clean(organization.language_code, 20) || clean(organization.onboarding?.language, 20) || "en",
     brand: copyObject(organization.brand),
     brand_voice: typeof organization.brand_voice === "string"

@@ -9,7 +9,7 @@ const rule = { enabled: true, frequency: "daily", count: "2", timezone: "UTC",
 
 test("recurrence edits retain saved template options and use the selected window", () => {
   const result = buildRecurrenceRulePayload(rule, { template_cta_url: "https://example.test", template_language_code: "en" });
-  expect(result).toMatchObject({ count: 2, timezone: "UTC", windowStart: "10:00", windowEnd: "18:00",
+  expect(result).toMatchObject({ count: 2, windowStart: "10:00", windowEnd: "18:00",
     template: { callToActionUrl: "https://example.test", languageCode: "en", summary: "Write a post" } });
 });
 

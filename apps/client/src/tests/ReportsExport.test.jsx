@@ -57,7 +57,7 @@ test("Reports exports the applied results and opens the daily points for the sel
   try {
     await act(async () => root.render(
       <MemoryRouter initialEntries={["/reports?firstStartDate=2020-04-03&firstEndDate=2020-04-09"]}>
-        <LocationContext.Provider value={{ activeLocation: location.id }}>
+        <LocationContext.Provider value={{ activeLocation: location.id, timezone: "Asia/Kolkata" }}>
           <NotificationContext.Provider value={{ notify: { msgError: vi.fn() } }}>
             <Reports />
           </NotificationContext.Provider>

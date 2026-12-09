@@ -7,6 +7,7 @@ import {
   requireLocationAiProfile,
 } from "./locationAiProfile.js";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
+import { assertRecurrenceTimezone, isLocationTimezone, timezoneConfigurationRequired } from "./locationTimezone.js";
 import { GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "./googleConnection.js";
 
 let genQ;
@@ -93,7 +94,7 @@ export async function planForRule(rule, dependencies = {}) {
   const posts = await getCollection("posts");
   const rules = await getCollection("recurrence_rules");
 
-  const tz = rule.timezone || "Asia/Kolkata";
+  const tz = rule.timezone;
   const now = dependencies.now || new Date();
   const nowLocal = DateTime.fromJSDate(now).setZone(tz);
 
@@ -137,6 +138,8 @@ export async function planForRule(rule, dependencies = {}) {
     const reason = error?.code?.startsWith?.("location_ai_profile_") ? error.code : "recurrence_planning_failed";
     return rejectConfiguration(reason);
   }
+  if (!isLocationTimezone(aiProfile.timezone)) throw timezoneConfigurationRequired();
+  assertRecurrenceTimezone(rule, aiProfile.timezone);
 
   const occurrences = [];
   let elapsedSlots = 0;
@@ -227,8 +230,11 @@ export async function planForRule(rule, dependencies = {}) {
     });
 
     try {
-      const inserted = fence ? await fence.commit((session) => insertPlannedPost(posts, doc, session))
-        : await insertPlannedPost(posts, doc);
+      const inserted = fence ? await fence.commit(async (session) => {
+        const active = await rules.findOne({ ...scope, enabled: true, schedule_revision: null }, { session });
+        return active ? insertPlannedPost(posts, doc, session) : null;
+      }) : await insertPlannedPost(posts, doc);
+      if (inserted === null) break;
       if (inserted) insertedIds.push(doc.id);
       else alreadyPlanned++;
     } catch (e) {

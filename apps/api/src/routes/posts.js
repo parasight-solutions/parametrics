@@ -48,7 +48,8 @@ import { buildPostDeletionTombstone, upsertPostDeletionTombstone } from "../serv
 import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSync.js";
 import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
-import { checkRecurringPublication } from "../services/scheduledRecurrence.js";
+import { checkRecurringPublication, recurrenceWorkIsCurrent } from "../services/scheduledRecurrence.js";
+import { assertScheduleTimezone, requireLocationTimezone } from "../services/locationTimezone.js";
 import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
@@ -270,10 +271,21 @@ export async function publishPostNow(
     if (!await checkRecurrence(fencedPosts, post, new Date())) throw notClaimed();
 
     const dispatchFilter = { ...postLifecycleScope, status: "publishing", publish_attempt_id: attemptId };
-    const reservation = await fence.commit((session) => posts.updateOne(dispatchFilter, {
-      $set: { publish_dispatch: { attempt_id: attemptId, at: new Date() } },
-    }, { session }));
-    if (reservation.matchedCount !== 1) throw notClaimed();
+    const reservation = await fence.commit(async (session) => {
+      if (post.recurrence_rule_id && !post.recurrence_user_edited_at) {
+        const rules = await col("recurrence_rules");
+        if (!await recurrenceWorkIsCurrent(post, new Date(), {
+          findOne: (filter) => rules.findOne(filter, { session }),
+        }, (location) => requireLocationTimezone(location, { session }))) return null;
+      }
+      return posts.updateOne(dispatchFilter, {
+        $set: { publish_dispatch: { attempt_id: attemptId, at: new Date() } },
+      }, { session });
+    });
+    if (reservation?.matchedCount !== 1) {
+      if (!reservation) await checkRecurrence(fencedPosts, post, new Date());
+      throw notClaimed();
+    }
     dispatchReserved = true;
     await fence.check();
     const created = await createPost(
@@ -683,7 +695,11 @@ router.post(
       };
 
       const posts = await col("posts");
-      await googleWorkFence(loc).commit((session) => posts.insertOne(doc, { session }));
+      const scheduleTimezone = b.publishNow ? undefined : req.body?.scheduleTimezone;
+      await googleWorkFence(loc, { requireTransaction: scheduleTimezone !== undefined }).commit(async (session) => {
+        await assertScheduleTimezone(loc, scheduleTimezone, session);
+        return posts.insertOne(doc, { session });
+      });
 
       if (b.publishNow) {
         await enqueuePublishNow({
@@ -843,10 +859,14 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
     }
 
     const editScope = { ...postLifecycleScope, status: post.status, publish_dispatch: null };
-    const write = await googleWorkFence(loc).commit((session) => posts.updateOne(editScope, {
-      $set,
-      ...($set.status && { $unset: { paused_reason: "", google_paused_epoch: "" } }),
-    }, { session }));
+    const scheduleTimezone = $set.status === "scheduled" ? body.scheduleTimezone : undefined;
+    const write = await googleWorkFence(loc, { requireTransaction: scheduleTimezone !== undefined }).commit(async (session) => {
+      await assertScheduleTimezone(loc, scheduleTimezone, session);
+      return posts.updateOne(editScope, {
+        $set,
+        ...($set.status && { $unset: { paused_reason: "", google_paused_epoch: "" } }),
+      }, { session });
+    });
     if (write.matchedCount !== 1) {
       return postError(res, 409, "conflict", "The post changed while editing. Reload the post and try again.");
     }

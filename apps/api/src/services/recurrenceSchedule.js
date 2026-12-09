@@ -53,6 +53,8 @@ export function* recurrenceSlots(rule, { from } = {}) {
   }
   const [unit, step] = period;
   const fromLocal = from ? DateTime.fromJSDate(from, { zone: timezone }) : first;
+  const resumeAt = rule.timezone_resume_at ? new Date(rule.timezone_resume_at).getTime() : -Infinity;
+  const cutoff = Math.max(fromLocal.toMillis(), resumeAt);
   for (let periodStart = DateTime.max(first, fromLocal).startOf(unit); periodStart <= last; periodStart = periodStart.plus({ [step]: 1 })) {
     const limit = periodStart.plus({ [step]: 1 });
     const available = [];
@@ -67,7 +69,7 @@ export function* recurrenceSlots(rule, { from } = {}) {
     for (let i = 0; i < count; i++) {
       const index = count === 1 ? Math.floor((available.length - 1) / 2) : Math.round(i * (available.length - 1) / (count - 1));
       const slot = available[index];
-      if (!from || slot.toMillis() >= from.getTime()) yield { date: slot.toISODate(), plannedFor: slot.toJSDate() };
+      if (slot.toMillis() >= cutoff) yield { date: slot.toISODate(), plannedFor: slot.toJSDate() };
     }
   }
 }

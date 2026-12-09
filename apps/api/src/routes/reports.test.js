@@ -69,6 +69,7 @@ function fixture(overrides = {}) {
   }
   const dependencies = {
     now,
+    readTimezone: async () => "UTC",
     requireLocation: (userId, id, options) => requireUserLocationAccess(userId, id, {
       ...options, locationsCollection: collection("locations"), integrationsCollection: collection("integrations"),
       preferencesCollection: collection("google_user_preferences"),
@@ -169,7 +170,7 @@ test("invalid dates, pairs, ranges, metrics and location ids fail before provide
     assert.equal(result.statusCode, 400);
     assert.equal(result.errors[0].code, "bad_request");
   }
-  assert.equal(state.reads.length, 0);
+  assert.equal(state.fetches.length, 0);
 });
 
 test("wrong user, disabled or suspended location, unusable integration and invalid selection fail closed", async () => {
@@ -213,6 +214,43 @@ test("disconnect after first fetch and selection changes after second fetch disc
     assert.equal("data" in result, false);
     assert.equal(requests, invalidation);
   }
+});
+
+test("Dashboard and Reports use the authorized location's date across a DST and UTC midnight boundary", async () => {
+  const at = () => new Date("2026-03-09T02:00:00Z");
+  const { dependencies, state } = fixture({ now: at, readTimezone: async () => "America/New_York" });
+  const query = { locationId: location.id };
+  const dashboard = await call(getPerformanceSeries, query, dependencies);
+  const report = await call(getPerformanceComparison, query, dependencies);
+  assert.deepEqual(dashboard.data.range, { start: "2026-02-07", end: "2026-03-08", days: 30 });
+  assert.deepEqual(report.data.firstRange, { ...dashboard.data.range, metrics: dashboard.data.metrics });
+  assert.deepEqual(state.fetches.map(({ endDate }) => endDate), [
+    { year: 2026, month: 3, day: 8 }, { year: 2026, month: 3, day: 8 },
+  ]);
+  const invalid = await call(getPerformanceComparison, {
+    ...query, firstStartDate: "2026-03-08", firstEndDate: "2026-03-09",
+  }, dependencies);
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(state.fetches.length, 2);
+});
+
+test("the comparison fails without a profile timezone or if the timezone changes after fetching", async () => {
+  const missing = fixture({ readTimezone: async () => {
+    throw Object.assign(new Error("Set a valid timezone in the Location AI Profile."), { code: "timezone_configuration_required", status: 409 });
+  } });
+  assert.equal((await call(getPerformanceComparison, twoRanges, missing.dependencies)).errors[0].code, "timezone_configuration_required");
+  assert.equal(missing.state.fetches.length, 0);
+
+  let timezone = "Asia/Dubai";
+  let calls = 0;
+  const changing = fixture({
+    readTimezone: async () => timezone,
+    fetchSeries: async () => { calls++; timezone = "Asia/Kathmandu"; return performance; },
+  });
+  const result = await call(getPerformanceComparison, twoRanges, changing.dependencies);
+  assert.equal(result.errors[0].code, "location_timezone_changed");
+  assert.equal(calls, 1);
+  assert.equal("data" in result, false);
 });
 
 test("provider failure on either range returns a safe envelope with no partial data", async (t) => {

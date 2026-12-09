@@ -15,6 +15,10 @@ const saveBody = {
   startDate: baseRule.start_date, endDate: baseRule.end_date,
   windowStart: "10:00", windowEnd: "18:00", template: { summary: "Instructions" },
 };
+const timezoneDeps = {
+  readTimezone: async () => "UTC",
+  createFence: () => ({ check: async () => {}, commit: (work) => work() }),
+};
 
 function ruleSaveFixture(initial = baseRule, beforeNoOpRead) {
   let stored = initial && structuredClone(initial);
@@ -60,6 +64,7 @@ function ruleSaveFixture(initial = baseRule, beforeNoOpRead) {
   const save = async (body = saveBody, now = new Date("2026-12-04T06:00Z")) => {
     const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
     await saveRecurrenceRule({ user: { user_id: "owner" }, query: { locationId: "loc" }, body }, res, {
+      ...timezoneDeps,
       now, requireAccess: async () => ({ location: { id: "loc", user_id: "owner" } }),
       getCollection: async (name) => name === "recurrence_rules" ? rules : postCollection,
       writeSuccessAudit: async () => {}, writeFailureAudit: async () => {},
@@ -105,7 +110,7 @@ test("first save creates one revision and disabled rules can be saved unchanged 
 test("each effective schedule, generation and publication change advances the revision once", async () => {
   for (const change of [
     { frequency: "weekly" }, { count: 3 }, { endDate: "2026-12-07" }, { windowEnd: "17:00" },
-    { timezone: "Asia/Kolkata" }, { mode: "manual" }, { enabled: false }, { ai_image_enabled: true },
+    { mode: "manual" }, { enabled: false }, { ai_image_enabled: true },
     { template: { summary: " Different instructions " } },
     { template: { ...saveBody.template, imageUrl: "https://example.test/image" } },
     { template: { ...saveBody.template, callToActionUrl: "https://example.test", callToActionType: "LEARN_MORE" } },
@@ -168,7 +173,7 @@ test("saving activates the first future slot without creating posts; preview and
       return rule;
     },
   };
-  const deps = { now, requireAccess: async () => ({ location }),
+  const deps = { ...timezoneDeps, now, requireAccess: async () => ({ location }),
     writeSuccessAudit: async () => {}, writeFailureAudit: async () => {},
     getCollection: async (name) => name === "recurrence_rules" ? rules : {
       find: () => ({ toArray: async () => posts }),
@@ -194,6 +199,14 @@ test("saving activates the first future slot without creating posts; preview and
   await scheduleAction({ ...request, method: "POST" }, res, { ...deps, now: new Date("2026-12-04T19:00Z") });
   assert.equal(res.body.errors[0].code, "recurrence_no_future_slots");
   assert.equal(posts.length, 1);
+});
+
+test("a recurrence rule cannot override the Location AI Profile timezone", async () => {
+  const { save, stats } = ruleSaveFixture();
+  const result = await save({ ...saveBody, timezone: "Asia/Dubai" });
+  assert.equal(result.code, 409);
+  assert.equal(result.body.errors[0].code, "recurrence_timezone_mismatch");
+  assert.deepEqual(stats(), { writes: 0, reconciliations: 0 });
 });
 
 test("recurring posts count and sort only the authorized location's recurrence records", async () => {
@@ -341,5 +354,71 @@ test("profile writes use authorized location scope and keep other settings intac
     }),
   });
   assert.equal(res.code, 200);
-  assert.deepEqual(res.body.data, { profile });
+  assert.deepEqual(res.body.data, { profile, timezone: null });
+});
+
+test("a confirmed timezone change revises future recurrence in the same session and leaves one-off and unsafe posts alone", async () => {
+  const scope = { user_id: "owner", location_id: "loc" };
+  const session = {};
+  const now = new Date("2026-12-04T05:00:00Z");
+  const profile = { ...scope, schema_version: 1, timezone: "UTC" };
+  const rule = { ...baseRule };
+  const posts = [
+    { ...scope, id: "one-off", status: "scheduled", scheduled_at: new Date("2026-12-05T10:00:00Z") },
+    ...["scheduled", "failed", "published"].map((status) => ({
+      ...scope, status, recurrence_rule_id: rule.id, recurrence_revision: rule.schedule_revision, ai_status: "done",
+      scheduled_at: new Date("2026-12-05T10:00:00Z"), planned_for: new Date("2026-12-05T10:00:00Z"),
+    })),
+  ];
+  const preserved = structuredClone([posts[0], posts[2], posts[3]]);
+  const collections = {
+    location_ai_profiles: {
+      find: () => ({ limit: () => ({ toArray: async () => [profile] }) }),
+      findOne: async () => profile,
+      updateOne: async (_, { $set }, options) => { assert.equal(options.session, session); Object.assign(profile, $set); },
+    },
+    recurrence_rules: {
+      findOne: async (filter, options) => { assert.deepEqual(filter, scope); assert.equal(options.session, session); return rule; },
+      updateOne: async (filter, { $set }, options) => {
+        assert.equal(filter.schedule_revision, 3);
+        assert.equal(options.session, session);
+        Object.assign(rule, $set);
+        return { matchedCount: 1 };
+      },
+    },
+    posts: {
+      findOne: async () => null,
+      updateMany: async (filter, { $set }, options) => {
+        assert.equal(options.session, session);
+        assert.deepEqual(filter.planned_for, { $gt: now });
+        assert.equal(filter.publish_dispatch, null);
+        assert.equal(filter.paused_reason.$ne, "google_publish_uncertain");
+        for (const post of posts) {
+          if (post.recurrence_rule_id === filter.recurrence_rule_id && filter.status.$in.includes(post.status) &&
+              post.planned_for > now && (!filter.ai_status || filter.ai_status.$in.includes(post.ai_status))) Object.assign(post, $set);
+        }
+      },
+    },
+  };
+  const execute = async (body) => {
+    const res = { status(code) { this.code = code; return this; }, json(data) { this.body = data; } };
+    await locationAiProfileHandler({ method: "PUT", user: { user_id: "owner" }, query: { locationId: "loc" }, body }, res, {
+      now, requireAccess: async () => ({ location: { id: "loc", user_id: "owner" } }),
+      getCollection: async (name) => collections[name],
+      createFence: (_, options) => {
+        assert.equal(options.requireTransaction, true);
+        return { commit: (work) => work(session) };
+      },
+    });
+    return res;
+  };
+  assert.equal((await execute({ timezone: "Asia/Kathmandu" })).body.errors[0].code, "timezone_confirmation_required");
+  assert.equal(rule.schedule_revision, 3);
+  const confirmed = await execute({ timezone: "Asia/Kathmandu", expectedTimezone: "UTC", confirmTimezoneChange: true });
+  assert.equal(confirmed.body.data.timezone, "Asia/Kathmandu");
+  assert.equal(rule.schedule_revision, 4);
+  assert.equal(rule.next_slot_at.toISOString(), "2026-12-04T12:15:00.000Z");
+  assert.equal(posts[1].status, "draft");
+  assert.deepEqual([posts[0], posts[2], posts[3]], preserved);
+  assert.equal((await execute({ timezone: "Asia/Dubai", expectedTimezone: "UTC", confirmTimezoneChange: true })).body.errors[0].code, "location_timezone_changed");
 });

@@ -6,6 +6,8 @@ import { sendError, sendSuccess } from '../utils/apiResponse.js';
 
 const router = express.Router();
 const LOCAL_ACCESS_CODES = new Set([
+  "timezone_configuration_required",
+  "location_timezone_changed",
   "google_disconnected",
   'bad_request',
   'not_found',
@@ -101,7 +103,7 @@ export async function getPerformanceSeries(req, res, { now = () => new Date(), .
     }
 
     const performance = await openPerformanceSeries({ userId, locationId }, dependencies);
-    const range = dashboardPeriod({ ...readPerformanceDateParams(req.query), days: req.query.days }, now());
+    const range = dashboardPeriod({ ...readPerformanceDateParams(req.query), days: req.query.days }, now(), performance.timezone);
     const plan = performanceMetrics(req.query.metrics);
     const { metrics } = await performance.fetchRange(range, plan);
     return sendSuccess(res, { data: {

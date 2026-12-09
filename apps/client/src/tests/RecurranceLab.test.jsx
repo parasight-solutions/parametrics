@@ -36,7 +36,7 @@ const field = (id) => container.querySelector(`#${id}`);
 function show(locationId = "loc") {
   return act(async () => root.render(
     <MemoryRouter>
-      <LocationContext.Provider value={{ activeLocation: locationId }}>
+      <LocationContext.Provider value={{ activeLocation: locationId, timezone: "Asia/Kolkata" }}>
         <NotificationContext.Provider value={{ notify }}>
           <RecurranceLab />
         </NotificationContext.Provider>

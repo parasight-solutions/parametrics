@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Controller, useForm } from "react-hook-form";
 
@@ -8,6 +8,7 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomTextarea from "../../components/ui/CustomTextarea";
+import TimezonePicker from "../../components/ui/TimezonePicker";
 
 import { validateWebsite } from "../../utils/formValidations";
 
@@ -18,7 +19,6 @@ import useApi from "../../hooks/useApi";
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
 
-import { TIMEZONE_OPTIONS } from "../../constant";
 
 const INDUSTRIES = [
   "Digital Marketing Agency",
@@ -56,10 +56,18 @@ const WRITING_TONE_OPTIONS = [
 ];
 
 const AIProfile = () => {
-  const { notify } = useNotify();
   const { activeLocation } = useLocation();
+  return <AIProfileForm key={activeLocation} />;
+};
 
-  const { loading, callApi } = useApi();
+const AIProfileForm = () => {
+  const { notify } = useNotify();
+  const { activeLocation, refreshTimezone } = useLocation();
+  const [savedTimezone, setSavedTimezone] = useState(null);
+  const [pendingTimezoneChange, setPendingTimezoneChange] = useState(null);
+  const timezoneDialog = useRef(null);
+
+  const { loading, callApi } = useApi({ loadingProfile: true });
   const {
     register,
     control,
@@ -71,7 +79,7 @@ const AIProfile = () => {
   const locked =
     loading?.loadingProfile || loading?.savingProfile || !activeLocation;
 
-  const saveProfile = (profile) => {
+  const saveProfile = (profile, confirmTimezoneChange = false) => {
     if (!activeLocation) return;
 
     return callApi(
@@ -79,13 +87,20 @@ const AIProfile = () => {
       () =>
         recurrenceEndpoints.saveProfile(
           { locationId: activeLocation },
-          profile,
+          { ...profile, expectedTimezone: savedTimezone, confirmTimezoneChange },
         ),
       {
         onSuccess: ({ data }) => {
+          setSavedTimezone(data.profile?.timezone ?? null);
+          refreshTimezone?.();
+          setPendingTimezoneChange(null);
           notify.msgSuccess(data?.message || "Location AI profile saved.");
         },
         onError: (error) => {
+          if (error?.errors?.[0]?.code === "timezone_confirmation_required") {
+            setPendingTimezoneChange(profile);
+            return;
+          }
           notify.msgError(error?.message || "Unable to save the AI profile.");
         },
       },
@@ -93,6 +108,13 @@ const AIProfile = () => {
   };
 
   useEffect(() => {
+    const dialog = timezoneDialog.current;
+    if (pendingTimezoneChange && !dialog.open) dialog.showModal();
+    if (!pendingTimezoneChange && dialog.open) dialog.close();
+  }, [pendingTimezoneChange]);
+
+  useEffect(() => {
+    if (!activeLocation) return;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -102,18 +124,18 @@ const AIProfile = () => {
         recurrenceEndpoints.getProfile({ locationId: activeLocation }, signal),
 
       {
-        loading: false,
         onSuccess: ({ data }) => {
           if (signal.aborted) return;
 
           const profile = data.profile || {};
+          setSavedTimezone(profile.timezone ?? null);
 
           reset({
             name: profile.name || "",
             website: profile.website || "",
             industry: profile.industry || "",
             description: profile.description || "",
-            timezone: profile.timezone || "Asia/Kolkata",
+            timezone: data.timezone || "",
             language_code: profile.language_code || "",
             tone: profile.onboarding?.tone || "",
             keywords: (profile.keywords || []).join(", "),
@@ -138,7 +160,7 @@ const AIProfile = () => {
 
       <form
         className="p-5 grid grid-cols-2 gap-5 border border-gray-300 rounded-xl"
-        onSubmit={handleSubmit(saveProfile)}
+        onSubmit={handleSubmit((profile) => saveProfile(profile))}
       >
         {/* Business name */}
         <FormField
@@ -199,24 +221,25 @@ const AIProfile = () => {
         {/* Timezone */}
         <FormField
           id="timezone"
-          label="Timezone"
+          label="Location timezone"
           colSpan="col-span-2 sm:col-span-1"
+          error={errors.timezone?.message}
         >
           <Controller
             name="timezone"
             control={control}
-            rules={{ required: "Location is required!" }}
+            rules={{ required: "Choose the location timezone." }}
             render={({ field }) => (
-              <CustomSelect
+              <TimezonePicker
                 id="timezone"
-                placeholder="Select"
                 value={field.value}
-                options={TIMEZONE_OPTIONS}
                 onChange={field.onChange}
-                disabled={!activeLocation}
+                onBlur={field.onBlur}
+                disabled={locked}
               />
             )}
           />
+          <p className="text-xs text-gray-600">Used by scheduling, Dashboard and Reports for this location.</p>
         </FormField>
 
         {/* Language */}
@@ -294,6 +317,25 @@ const AIProfile = () => {
           disabled={locked}
         />
       </form>
+      <dialog
+        ref={timezoneDialog}
+        aria-labelledby="timezone-change-title"
+        className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-gray-300 bg-white p-5 backdrop:bg-black/40"
+        onClose={() => setPendingTimezoneChange(null)}
+      >
+        <h2 id="timezone-change-title" className="text-lg font-semibold">Change the location timezone?</h2>
+        <p className="mt-2 text-sm text-gray-700">
+          Future recurring slots will be recalculated. If a recurring post already ran today,
+          the new schedule will resume after the timezone changeover day. Already scheduled
+          one-off posts will publish at their original time.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <CustomButton type="button" name="Cancel" variant="white" disabled={loading.savingProfile}
+            onClick={() => timezoneDialog.current.close()} />
+          <CustomButton type="button" name="Change timezone" loading={loading.savingProfile}
+            disabled={!pendingTimezoneChange} onClick={() => saveProfile(pendingTimezoneChange, true)} />
+        </div>
+      </dialog>
     </div>
   );
 };

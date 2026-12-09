@@ -8,6 +8,7 @@ import UpcomingSchedule from "../../components/recurrence_lab/UpcomingSchedule";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
+import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomButton from "../../components/ui/CustomButton";
@@ -26,7 +27,6 @@ import useApi from "../../hooks/useApi";
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
 
-import { TIMEZONE_OPTIONS } from "../../constant";
 import { parseCalendarDate } from "../../utils/dateAndTime";
 
 const defaultRule = {
@@ -34,8 +34,7 @@ const defaultRule = {
   mode: "manual",
   frequency: "weekly",
   count: 1,
-  timezone: "Asia/Kolkata",
-  windowStart: "10:00",
+ windowStart: "10:00",
   windowEnd: "18:00",
   startDate: "",
   endDate: "",
@@ -66,7 +65,7 @@ function showTime(value) {
   return dayjs.utc(value, "HH:mm", true).format("h:mm A");
 }
 
-const RecurranceLab = () => {
+const RecurranceLab = ({ timezone }) => {
   const { notify } = useNotify();
   const { activeLocation } = useLocation();
 
@@ -111,8 +110,7 @@ const RecurranceLab = () => {
             mode: rule.mode ?? defaultRule.mode,
             frequency: rule.frequency ?? defaultRule.frequency,
             count: rule.count ?? defaultRule.count,
-            timezone: rule.timezone || defaultRule.timezone,
-            windowStart: rule.window_start || defaultRule.windowStart,
+           windowStart: rule.window_start || defaultRule.windowStart,
             windowEnd: rule.window_end || defaultRule.windowEnd,
             startDate: rule.start_date || "",
             endDate: rule.end_date || "",
@@ -255,30 +253,7 @@ const RecurranceLab = () => {
                 />
               </FormField>
 
-              {/* Timezone */}
-              <FormField
-                id="rule-timezone"
-                label="Schedule timezone"
-                colSpan="col-span-2 sm:col-span-1"
-                required
-              >
-                <Controller
-                  name="timezone"
-                  control={control}
-                  rules={{ required: "Timezone is required!" }}
-                  render={({ field }) => (
-                    <CustomSelect
-                      id="rule-timezone"
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      options={TIMEZONE_OPTIONS}
-                      required
-                      disabled={locked}
-                    />
-                  )}
-                />
-              </FormField>
+              <p className="col-span-2 text-sm">Schedule timezone: {timezone} (set in AI Profile).</p>
 
               {/* Start Date */}
               <FormField
@@ -458,7 +433,7 @@ const RecurranceLab = () => {
                     between {showTime(draft.windowStart)} and{" "}
                     {showTime(draft.windowEnd)}, from{" "}
                     {start.format("D MMMM YYYY")} to {end.format("D MMMM YYYY")}{" "}
-                    ({draft.timezone}).
+                    ({timezone}).
                   </p>
                 )}
 
@@ -499,6 +474,7 @@ const RecurranceLab = () => {
           />
 
           <RecurringPosts
+            timezone={timezone}
             locationId={activeLocation}
             refreshKey={scheduleRefreshKey}
           />
@@ -510,4 +486,10 @@ const RecurranceLab = () => {
   );
 };
 
-export default RecurranceLab;
+export default function LocationRecurranceLab() {
+  return (
+    <LocationTimezoneGate>
+      {(timezone, id) => <RecurranceLab key={`${id}:${timezone}`} timezone={timezone} />}
+    </LocationTimezoneGate>
+  );
+}

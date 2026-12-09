@@ -7,8 +7,8 @@ const google = "/integrations/google";
 export const googleConnectUrl = `${String(BASE_URL || "/api/v1").replace(/\/$/, "")}${google}/start`;
 
 export const integrationsEndpoints = {
-  getPerformanceSeries: (params) =>
-    api.get("/integrations/google/performance-series", { params }),
+  getPerformanceSeries: (params, signal) =>
+    api.get("/integrations/google/performance-series", { params, signal }),
 
   getSelection: (signal) => api.get(`${google}/selection`, { signal }),
 

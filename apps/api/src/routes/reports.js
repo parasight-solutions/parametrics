@@ -1,10 +1,12 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/auth.js";
 import { reportComparisonRateLimit } from "../middleware/rateLimit.js";
-import { comparisonParameters, openPerformanceSeries } from "../services/googlePerformanceSeries.js";
+import { comparisonLocationId, comparisonParameters, openPerformanceSeries } from "../services/googlePerformanceSeries.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 
 const accessErrors = {
+  timezone_configuration_required: [409, "Set a valid timezone in the Location AI Profile."],
+  location_timezone_changed: [409, "The location timezone changed. Reload and try again."],
   bad_request: [400, null],
   not_found: [404, "Location not found"],
   location_disabled: [409, "This location is disabled"],
@@ -41,10 +43,11 @@ function comparisonFailure(error) {
 
 export async function getPerformanceComparison(req, res, { now = () => new Date(), ...dependencies } = {}) {
   try {
-    const { locationId, first, second, metricPlan } = comparisonParameters(req.query, now());
+    const locationId = comparisonLocationId(req.query);
     const performance = await openPerformanceSeries({
       userId: req.user.user_id, locationId, comparison: true,
     }, dependencies);
+    const { first, second, metricPlan } = comparisonParameters(req.query, now(), performance.timezone);
     const firstRange = await performance.fetchRange(first, metricPlan);
     const secondRange = second ? await performance.fetchRange(second, metricPlan) : null;
     return sendSuccess(res, { data: {

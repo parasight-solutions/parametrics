@@ -12,10 +12,10 @@ import ActionButton from "../../components/ui/ActionButton";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomTextarea from "../../components/ui/CustomTextarea";
 import CustomTimepicker from "../../components/ui/CustomTimepicker";
+import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 
 import { validateWebsite } from "../../utils/formValidations";
 import {
-  getLocalTimeZone,
   localScheduleToUtc,
   utcScheduleToLocalInput,
   validateLocalSchedule,
@@ -35,12 +35,13 @@ const PostFormPage = () => {
   const { postId } = useParams();
 
   const { loading, callApi } = useApi();
-  const { locationsLoading, locations, activeLocation } = useLocationScope();
+  const { locationsLoading, locations, activeLocation, timezone } = useLocationScope();
   const [editablePostId, setEditablePostId] = useState(null);
 
   const savingPost = loading?.savingPost;
 
   const fileInputRef = useRef(null);
+  const [initialSchedule, setInitialSchedule] = useState(null);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
 
@@ -74,28 +75,38 @@ const PostFormPage = () => {
         const postLocation = post?.location_id || post?.locationId;
         if (!activeLocation || postLocation !== activeLocation) return;
         setEditablePostId(postId);
+        setInitialSchedule(post?.scheduled_at ?? null);
         reset({
           ...post,
           locationId: activeLocation,
-          scheduleAt: utcScheduleToLocalInput(post?.scheduled_at),
+          scheduleAt: utcScheduleToLocalInput(post?.scheduled_at, timezone),
         });
       },
     });
-  }, [activeLocation, callApi, postId, reset]);
+  }, [activeLocation, callApi, postId, reset, timezone]);
+
+  const unchangedSchedule = (value) =>
+    initialSchedule && value === utcScheduleToLocalInput(initialSchedule, timezone);
 
   const onSubmit = (data) => {
     if (
       !activeLocation ||
       data.locationId !== activeLocation ||
+      (!timezone && (initialSchedule || data.scheduleAt)) ||
       (postId && editablePostId !== postId)
     )
       return;
 
     const { scheduleAt } = data;
+    const keepSchedule = unchangedSchedule(scheduleAt);
     const payload = {
       ...data,
       imageFile,
-      scheduleAt: localScheduleToUtc(scheduleAt),
+      scheduled_at: undefined,
+      scheduleAt: keepSchedule
+        ? undefined
+        : localScheduleToUtc(scheduleAt, { timezone }),
+      scheduleTimezone: scheduleAt && !keepSchedule ? timezone : undefined,
       publishNow: scheduleAt ? false : true,
     };
 
@@ -109,8 +120,8 @@ const PostFormPage = () => {
           navigate(-1);
           notify.msgSuccess("Post saved!");
         },
-        onError: () => {
-          notify.msgError("Failed to save post!");
+        onError: (error) => {
+          notify.msgError(error?.message || "Failed to save post!");
         },
       },
     );
@@ -179,9 +190,9 @@ const PostFormPage = () => {
         </FormField>
 
         {/* Schedule */}
-        <FormField
+        <LocationTimezoneGate>{() => <FormField
           id="scheduleAt"
-          label={`Schedule — Local time (${getLocalTimeZone()})`}
+          label={`Schedule time (${timezone})`}
           colSpan="col-span-2 sm:col-span-1"
           error={errors.scheduleAt?.message}
         >
@@ -189,9 +200,9 @@ const PostFormPage = () => {
             id="scheduleAt"
             type="datetime-local"
             placeholder="Select Data & Time"
-            {...register("scheduleAt", { validate: validateLocalSchedule })}
+            {...register("scheduleAt", { validate: (value) => unchangedSchedule(value) ? true : validateLocalSchedule(value, { timezone }) })}
           />
-        </FormField>
+        </FormField>}</LocationTimezoneGate>
 
         {/* Summary */}
         <FormField
@@ -321,10 +332,14 @@ const PostFormPage = () => {
                 : "Post Now"
           }
           loading={savingPost}
+          disabled={Boolean(initialSchedule && !timezone)}
         />
       </form>
     </div>
   );
 };
 
-export default PostFormPage;
+export default function LocationPostFormPage() {
+  const { activeLocation } = useLocationScope();
+  return <PostFormPage key={activeLocation} />;
+}

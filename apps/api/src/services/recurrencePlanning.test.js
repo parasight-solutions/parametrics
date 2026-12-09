@@ -4,13 +4,33 @@ import assert from "node:assert/strict";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
 import { planForRule } from "./recurrencePlanner.js";
 import { calculateRecurrenceSchedule } from "./recurrenceSchedule.js";
-import { checkRecurringPublication, materializeRecurrenceSlots, previewRecurrence, supersedeOldRecurrencePosts, tickScheduledRecurrence } from "./scheduledRecurrence.js";
+import { checkRecurringPublication, materializeRecurrenceSlots, previewRecurrence, recurrenceWorkIsCurrent, supersedeOldRecurrencePosts, tickScheduledRecurrence } from "./scheduledRecurrence.js";
 
 const datedRule = {
   id: "dated-rule", user_id: "user", location_id: "location", enabled: true, schedule_revision: 2,
   start_date: "2026-12-04", end_date: "2026-12-04", window_start: "10:00", window_end: "18:00",
   timezone: "Asia/Kolkata", frequency: "daily", count: 3, mode: "auto",
 };
+
+test("recurrence cutover skips overlapping wall-clock slots after an earlier publication", () => {
+  const rule = {
+    ...datedRule, end_date: "2026-12-05",
+    timezone_resume_at: new Date("2026-12-04T23:00:00Z"),
+  };
+  assert.deepEqual(calculateRecurrenceSchedule(rule).map(({ date }) => date), Array(3).fill("2026-12-05"));
+});
+
+test("a queued recurring post cannot use a stale profile timezone or stale rule revision", async () => {
+  const post = {
+    id: "post", user_id: "user", location_id: "location", recurrence_rule_id: datedRule.id,
+    recurrence_revision: 2, recurrence_timezone: "Asia/Kolkata", planned_for: new Date("2026-12-04T04:30:00Z"),
+  };
+  const now = new Date("2026-12-04T04:30:00Z");
+  const rules = { findOne: async ({ schedule_revision }) => schedule_revision === 2 ? datedRule : null };
+  assert.equal(await recurrenceWorkIsCurrent(post, now, rules, async () => "Asia/Kolkata"), true);
+  assert.equal(await recurrenceWorkIsCurrent(post, now, rules, async () => "America/New_York"), false);
+  assert.equal(await recurrenceWorkIsCurrent({ ...post, recurrence_revision: 1 }, now, rules, async () => "Asia/Kolkata"), false);
+});
 
 test("calendar slots are inclusive, deterministic and fit partial periods", () => {
   const slots = calculateRecurrenceSchedule(datedRule);
@@ -157,7 +177,7 @@ function plannerFixture({ missingProfile = false, binding = {}, insert, enqueue,
     timezone: "UTC", frequency: "daily", mode: "auto" };
   const location = { id: "location", user_id: "user", organization_id: "org", client_id: "client",
     integration_id: "integration", provider_account_name: "accounts/1", provider_location_name: "locations/2", ...binding };
-  const profiles = missingProfile ? [] : [{ user_id: "user", location_id: "location", schema_version: 1 }];
+  const profiles = missingProfile ? [] : [{ user_id: "user", location_id: "location", schema_version: 1, timezone: "UTC" }];
   const documents = new Map();
   const queued = [];
   const state = {};

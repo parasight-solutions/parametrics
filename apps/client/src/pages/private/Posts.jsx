@@ -60,7 +60,7 @@ const STATUS_OPTIONS = [
 
 const Posts = () => {
   const { notify } = useNotify();
-  const { activeLocation, setDisbledLocationUpdate } = useLocation();
+  const { activeLocation, timezone, setDisbledLocationUpdate } = useLocation();
 
   const navigate = useNavigate();
 
@@ -232,7 +232,7 @@ const Posts = () => {
     { label: "Summary" },
     { label: "Location" },
     { label: "Status" },
-    { label: "Scheduled" },
+    { label: timezone ? `Scheduled (${timezone})` : "Scheduled" },
     { label: "Provider Ref" },
     { label: "Error" },
     { label: "Actions" },
@@ -274,7 +274,7 @@ const Posts = () => {
         </div>,
         <Badge variant={BADGE_STATUS_COLORS[status]} text={status} />,
         <div className="max-w-120 text-wrap line-clamp-6 truncate">
-          {formatDateInAlphaNumericWithTime(scheduled_at) || "-"}
+          {(timezone && formatDateInAlphaNumericWithTime(scheduled_at, timezone)) || "-"}
         </div>,
         provider_post_name ? (
           <button
@@ -401,7 +401,7 @@ const Posts = () => {
 
         <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
-          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
+          <span>{(timezone && formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) || "-"}</span>
         </div>
       </div>
 

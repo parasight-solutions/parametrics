@@ -3,6 +3,7 @@ import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
 import { fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch } from "./googleConnection.js";
 import { requireAiRecurrenceLocationAccess } from "./locationAiProfile.js";
+import { assertRecurrenceTimezone, requireLocationTimezone } from "./locationTimezone.js";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
 import { countConfirmedJobs, enqueueGenerate } from "./recurrencePlanner.js";
 import { recurrenceDay, recurrenceSlots, recurrenceStatus, RECURRENCE_LATE_MS } from "./recurrenceSchedule.js";
@@ -10,7 +11,7 @@ import { recurrenceDay, recurrenceSlots, recurrenceStatus, RECURRENCE_LATE_MS } 
 const ruleScope = (rule) => ({ user_id: rule.user_id, location_id: rule.location_id });
 const slotKey = (rule, slot) => `${rule.id}:v${rule.schedule_revision}:${slot.plannedFor.toISOString()}`;
 
-export async function activeRecurrenceForPost(post, now, rules) {
+export async function activeRecurrenceForPost(post, now, rules, readTimezone = rules ? null : requireLocationTimezone) {
   const rule = await (rules || await col("recurrence_rules")).findOne({
     ...ruleScope(post),
     id: post.recurrence_rule_id,
@@ -18,6 +19,7 @@ export async function activeRecurrenceForPost(post, now, rules) {
     enabled: true,
   });
   if (!rule || recurrenceStatus(rule, now) !== "active") return null;
+  if (!await matchesTimezone(post, rule, readTimezone)) return null;
   const planned = new Date(post.planned_for);
   const date = recurrenceDay(planned, rule);
   if (!date || date < rule.start_date || date > rule.end_date ||
@@ -25,15 +27,27 @@ export async function activeRecurrenceForPost(post, now, rules) {
   return rule;
 }
 
-export async function recurrenceWorkIsCurrent(post, now, rules) {
+async function matchesTimezone(post, rule, readTimezone) {
+  if (!readTimezone) return true;
+  try {
+    const timezone = await readTimezone({ user_id: post.user_id, id: post.location_id });
+    return rule?.timezone === timezone && (!post.recurrence_timezone || post.recurrence_timezone === timezone);
+  } catch (error) {
+    if (error.code === "timezone_configuration_required") return false;
+    throw error;
+  }
+}
+
+export async function recurrenceWorkIsCurrent(post, now, rules, readTimezone = rules ? null : requireLocationTimezone) {
   if (!post.recurrence_rule_id || post.recurrence_user_edited_at) return true;
   if (post.recurrence_superseded_at) return false;
-  if (post.recurrence_revision) return Boolean(await activeRecurrenceForPost(post, now, rules));
+  if (post.recurrence_revision) return Boolean(await activeRecurrenceForPost(post, now, rules, readTimezone));
   const rule = await (rules || await col("recurrence_rules")).findOne({
     ...ruleScope(post), id: post.recurrence_rule_id,
   });
-  // Legacy work continues until the owner explicitly replaces or disables its rule.
-  return !rule || (rule.enabled && !rule.start_date && !rule.end_date);
+  // Unversioned legacy work remains eligible until the owner replaces or disables its rule.
+  return await matchesTimezone(post, rule, readTimezone) &&
+    (!rule || (rule.enabled && !rule.schedule_revision && !rule.start_date && !rule.end_date));
 }
 
 export async function checkRecurringPublication(posts, post, now, rules) {
@@ -49,6 +63,7 @@ export async function checkRecurringPublication(posts, post, now, rules) {
   await posts.updateOne({
     id: post.id, ...ruleScope(post), status: post.status, recurrence_user_edited_at: null,
     recurrence_revision: post.recurrence_revision ?? null,
+    publish_dispatch: null, paused_reason: { $ne: "google_publish_uncertain" },
     ...(post.publish_attempt_id ? { publish_attempt_id: post.publish_attempt_id } : {}),
   }, { $set: { ...supersededRecurrencePatch(now), publish_attempt_id: null, provider_error: "recurrence_slot_inactive" } });
   return false;
@@ -61,18 +76,21 @@ export function supersededRecurrencePatch(now) {
   };
 }
 
-export async function supersedeOldRecurrencePosts(posts, rule, now) {
+export async function supersedeOldRecurrencePosts(posts, rule, now, { session, futureOnly = false } = {}) {
   const filter = {
     ...ruleScope(rule), recurrence_rule_id: rule.id,
     $or: [{ recurrence_revision: { $lt: rule.schedule_revision } }, { recurrence_revision: null }],
     recurrence_user_edited_at: null, recurrence_superseded_at: null,
     provider_post_name: null,
-    status: { $in: ["draft", "scheduled", "queued", "retrying", "failed"] },
+    publish_dispatch: null,
+    paused_reason: { $ne: "google_publish_uncertain" },
+    status: { $in: futureOnly ? ["draft", "scheduled", "queued", "retrying"] : ["draft", "scheduled", "queued", "retrying", "failed"] },
+    ...(futureOnly && { planned_for: { $gt: now } }),
   };
   const patch = supersededRecurrencePatch(now);
   await posts.updateMany({ ...filter, ai_status: { $in: ["pending", "working"] } },
-    { $set: { ...patch, ai_status: "error", ai_error: "recurrence_slot_inactive" } });
-  await posts.updateMany(filter, { $set: patch });
+    { $set: { ...patch, ai_status: "error", ai_error: "recurrence_slot_inactive" } }, { session });
+  await posts.updateMany(filter, { $set: patch }, { session });
 }
 
 export async function previewRecurrence(rule, posts, now) {
@@ -151,8 +169,12 @@ export async function materializeRecurrenceSlots({
       recurrence_instructions: rule.template_summary,
     };
     try {
-      const inserted = fence ? await fence.commit((session) => insertPlannedPost(posts, post, session))
-        : await insertPlannedPost(posts, post);
+      const insert = async (session) => {
+        if (!await rules.findOne(activeScope, { session })) return null;
+        return insertPlannedPost(posts, post, session);
+      };
+      const inserted = fence ? await fence.commit(insert) : await insert();
+      if (inserted === null) break;
       if (inserted) {
         counts.created++;
         jobs.push(post.id);
@@ -185,6 +207,7 @@ export async function materializeRecurrenceSlots({
 export async function tickScheduledRecurrence({
   now = new Date(), getCollection = col, requireAccess = requireAiRecurrenceLocationAccess,
   enqueue, env = process.env, logger = console, createFence = getCollection === col ? googleWorkFence : undefined,
+  readTimezone = getCollection === col ? requireLocationTimezone : null,
 } = {}) {
   const value = Number(env.RECURRENCE_GENERATION_LEAD_MINUTES || 30);
   const lead = Number.isFinite(value) ? Math.max(5, Math.min(180, value)) : 30;
@@ -209,6 +232,7 @@ export async function tickScheduledRecurrence({
       }
       if (slots.length) {
         const { location } = await requireAccess({ userId: rule.user_id, locationId: rule.location_id, provider: "google" });
+        if (readTimezone) assertRecurrenceTimezone(rule, await readTimezone(location));
         const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue, createFence });
         if (counts.writeFailures) throw Object.assign(new Error("Some recurrence slots could not be saved"), { code: "recurrence_slot_write_failed" });
         if (counts.pending) lastError = "recurrence_generation_pending";

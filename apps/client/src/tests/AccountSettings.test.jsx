@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App";
 import UploadUserImage from "../components/UploadUserImage";
 import { AuthContext } from "../context/auth/useAuth";
+import { LocationContext } from "../context/location/useLocation";
 import { NotificationContext } from "../context/notification/useNotify";
 import ChangePassword from "../pages/private/ChangePassword";
 import UserProfile from "../pages/private/UserProfile";
@@ -41,7 +42,7 @@ function TestAccount({ children, initialUser }) {
       login: setUser,
     }}>
       <NotificationContext.Provider value={{ notify }}>
-        {children}
+        <LocationContext.Provider value={{}}>{children}</LocationContext.Provider>
         <output>{user?.full_name}</output>
       </NotificationContext.Provider>
     </AuthContext.Provider>
@@ -185,7 +186,7 @@ it("confirms a new password before sending it and clears the form after success"
 });
 
 it.each([
-  ["/profile", "Location AI Profile"],
+  ["/ai-profile", "Location AI Profile"],
   ["/account/profile", "My Profile"],
   ["/account/security", "Security"],
 ])("keeps %s available through the authenticated router", async (route, title) => {

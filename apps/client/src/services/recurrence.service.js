@@ -31,7 +31,6 @@ export function buildRecurrenceRulePayload(rule, existing) {
     mode: rule.mode,
     frequency: rule.frequency,
     count,
-    timezone: rule.timezone,
     startDate: rule.startDate || null,
     endDate: rule.endDate || null,
     windowStart: rule.windowStart,

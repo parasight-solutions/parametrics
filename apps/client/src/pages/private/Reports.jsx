@@ -21,6 +21,7 @@ import DataTable from "../../components/DataTable";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
+import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomButton from "../../components/ui/CustomButton";
 import ActionButton from "../../components/ui/ActionButton";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
@@ -66,7 +67,7 @@ const VISUAL_EXPORT_OPTIONS = [
   { type: "PDF", icon: pdfLogo },
 ];
 
-function rangeError(startDate, endDate, label) {
+function rangeError(startDate, endDate, label, today) {
   const start = parseCalendarDate(startDate);
   const end = parseCalendarDate(endDate);
 
@@ -75,8 +76,8 @@ function rangeError(startDate, endDate, label) {
   if (end.isBefore(start, "day"))
     return `The end date for ${label} must be on or after its start date.`;
 
-  if (end.isAfter(dayjs.utc(), "day"))
-    return `The end date for ${label} cannot be after today (UTC).`;
+  if (endDate > today)
+    return `The end date for ${label} cannot be after today in the location timezone.`;
 
   if (end.diff(start, "day") >= 366)
     return `${label} can span at most 366 days.`;
@@ -88,11 +89,11 @@ function comparisonError({
   firstEndDate,
   secondStartDate,
   secondEndDate,
-}) {
-  const firstError = rangeError(firstStartDate, firstEndDate, "Range 1");
+}, today) {
+  const firstError = rangeError(firstStartDate, firstEndDate, "Range 1", today);
   if (firstError || (!secondStartDate && !secondEndDate)) return firstError;
 
-  const secondError = rangeError(secondStartDate, secondEndDate, "Range 2");
+  const secondError = rangeError(secondStartDate, secondEndDate, "Range 2", today);
   if (secondError) return secondError;
   return secondEndDate >= firstStartDate
     ? "Range 2 must end before Range 1 starts."
@@ -113,11 +114,11 @@ function presetValue(startDate, endDate, presetEndDate) {
   return RANGE_OPTIONS.some(({ value }) => value === days) ? days : "";
 }
 
-const Reports = () => {
+const Reports = ({ timezone }) => {
   const { activeLocation } = useLocation();
   const { notify } = useNotify();
 
-  const today = dayjs.utc();
+  const today = dayjs().tz(timezone);
   const { callApi } = useApi();
 
   const graphRef = useRef();
@@ -130,7 +131,7 @@ const Reports = () => {
     useListParams(
       {
         firstStartDate: getRangeForStartDate(DEFAULT_RANGE),
-        firstEndDate: formatDateToISO(today),
+        firstEndDate: today.format("YYYY-MM-DD"),
         secondStartDate: "",
         secondEndDate: "",
       },
@@ -148,11 +149,11 @@ const Reports = () => {
     Boolean(secondStartDate || secondEndDate),
   );
   const draftError =
-    comparisonError(draftParams) ||
+    comparisonError(draftParams, today.format("YYYY-MM-DD")) ||
     (isComparing && !secondStartDate && !secondEndDate
       ? "Choose both valid dates for Range 2."
       : "");
-  const appliedError = comparisonError(params);
+  const appliedError = comparisonError(params, today.format("YYYY-MM-DD"));
 
   const [details, setDetails] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -365,7 +366,7 @@ const Reports = () => {
           {/* First Start Date */}
           <FormField
             id="firstStartDate"
-            label="From date (UTC)"
+            label={`From date (${timezone})`}
             colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           >
             <CustomDatepicker
@@ -379,7 +380,7 @@ const Reports = () => {
           {/* First End Date */}
           <FormField
             id="firstEndDate"
-            label="To date (UTC)"
+            label={`To date (${timezone})`}
             colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           >
             <CustomDatepicker
@@ -420,7 +421,7 @@ const Reports = () => {
             {/* Second Start Date */}
             <FormField
               id="secondStartDate"
-              label="From date (UTC)"
+              label={`From date (${timezone})`}
               colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
             >
               <CustomDatepicker
@@ -436,7 +437,7 @@ const Reports = () => {
             {/* Second End Date */}
             <FormField
               id="secondEndDate"
-              label="To date (UTC)"
+              label={`To date (${timezone})`}
               colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
             >
               <CustomDatepicker
@@ -562,7 +563,7 @@ const Reports = () => {
                         {range ? (
                           <>
                             {formatDateInAlphaNumeric(start)} to{" "}
-                            {formatDateInAlphaNumeric(end)} (UTC)
+                            {formatDateInAlphaNumeric(end)} ({timezone})
                           </>
                         ) : (
                           "Select a range to compare"
@@ -650,4 +651,10 @@ const Reports = () => {
   );
 };
 
-export default Reports;
+export default function LocationReports() {
+  return (
+    <LocationTimezoneGate>
+      {(timezone, id) => <Reports key={`${id}:${timezone}`} timezone={timezone} />}
+    </LocationTimezoneGate>
+  );
+}

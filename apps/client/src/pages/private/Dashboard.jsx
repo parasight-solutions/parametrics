@@ -18,6 +18,7 @@ const MetricGraph = lazy(
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
+import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
 import CustomRadioButtons from "../../components/ui/CustomRadioButtons";
@@ -53,10 +54,10 @@ const EXPORT_OPTIONS = [
   { type: "PDF", icon: pdfLogo },
 ];
 
-const Dashboard = () => {
+const Dashboard = ({ timezone }) => {
   const { activeLocation } = useLocation();
 
-  const today = dayjs();
+  const today = dayjs().tz(timezone);
   const { loading, callApi } = useApi();
 
   const detailsLoading = loading?.detailsLoading;
@@ -70,20 +71,20 @@ const Dashboard = () => {
   const skeletonCount = metrics?.length || 2;
 
   const getRangeForStartDate = (days) =>
-    formatDateToISO(today.subtract(days - 1, "day"));
+    today.subtract(days - 1, "day").format("YYYY-MM-DD");
 
   const [range, setRange] = useState(DEFAULT_RANGE);
   const { params, getParams, changeParams } = useListParams(
     {
       startDate: getRangeForStartDate(DEFAULT_RANGE),
-      endDate: formatDateToISO(today),
+      endDate: today.format("YYYY-MM-DD"),
     },
     { syncWithUrl: true, urlKeys: ["startDate", "endDate"] },
   );
 
   const { startDate, endDate } = params || {};
 
-  const graphName = `Parametrics Dashboard metrics form ${params.startDate} to ${params.endDate} on ${formatDateInAlphaNumericWithTime(lastUpdated)}`;
+  const graphName = `Parametrics Dashboard metrics form ${params.startDate} to ${params.endDate} on ${formatDateInAlphaNumericWithTime(lastUpdated, timezone)}`;
 
   const handleRangeSelection = (range) => {
     if (!RANGE_OPTIONS.some((option) => option.value === range)) {
@@ -92,11 +93,15 @@ const Dashboard = () => {
 
     setRange(range);
     changeParams("startDate", getRangeForStartDate(range));
-    changeParams("endDate", formatDateToISO(today));
+    changeParams("endDate", today.format("YYYY-MM-DD"));
   };
 
+  const performanceRequest = useRef(null);
   const fetchPerformanceSeries = useCallback(() => {
     if (!activeLocation) return;
+    performanceRequest.current?.abort();
+    const controller = new AbortController();
+    performanceRequest.current = controller;
 
     const apiParams = {
       locationId: activeLocation,
@@ -105,9 +110,10 @@ const Dashboard = () => {
 
     callApi(
       "detailsLoading",
-      () => integrationsEndpoints.getPerformanceSeries(apiParams),
+      () => integrationsEndpoints.getPerformanceSeries(apiParams, controller.signal),
       {
         onSuccess: ({ data }) => {
+          if (controller.signal.aborted) return;
           setDetails(data);
           setLastUpdated(dayjs());
         },
@@ -150,6 +156,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchPerformanceSeries();
+    return () => performanceRequest.current?.abort();
   }, [fetchPerformanceSeries, activeLocation, startDate, endDate]);
 
   return (
@@ -176,7 +183,7 @@ const Dashboard = () => {
 
         <FormField
           id="startDate"
-          label="Start Date"
+          label={`Start date (${timezone})`}
           colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
@@ -193,14 +200,14 @@ const Dashboard = () => {
 
         <FormField
           id="endDate"
-          label="End Date"
+          label={`End date (${timezone})`}
           colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
           <CustomDatepicker
             id="endDate"
             min={formatDateToISO(startDate)}
-            max={formatDateToISO(today)}
+            max={today.format("YYYY-MM-DD")}
             value={endDate}
             onChange={(e) => {
               changeParams("endDate", e.target.value);
@@ -213,7 +220,7 @@ const Dashboard = () => {
 
         <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last updated: </span>
-          <span>{formatDateInAlphaNumericWithTime(lastUpdated)}</span>
+          <span>{formatDateInAlphaNumericWithTime(lastUpdated, timezone)}</span>
         </div>
 
         {/* Action Buttons */}
@@ -277,4 +284,10 @@ const Dashboard = () => {
   );
 };
 
-export default Dashboard;
+export default function LocationDashboard() {
+  return (
+    <LocationTimezoneGate>
+      {(timezone, id) => <Dashboard key={`${id}:${timezone}`} timezone={timezone} />}
+    </LocationTimezoneGate>
+  );
+}

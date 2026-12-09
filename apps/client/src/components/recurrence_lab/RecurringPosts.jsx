@@ -31,7 +31,7 @@ const AI_STATUS = {
   error: { text: "AI generation failed", variant: "red" },
 };
 
-export default function RecurringPosts({ locationId, refreshKey }) {
+export default function RecurringPosts({ locationId, refreshKey, timezone }) {
   const { callApi } = useApi();
   const { params, changeParams } = useListParams(DEFAULT_PARAMS);
 
@@ -151,7 +151,7 @@ export default function RecurringPosts({ locationId, refreshKey }) {
                         size={15}
                         className="shrink-0"
                       />
-                      {formatDateInAlphaNumericWithTime(post.planned_for)}
+                      {timezone && formatDateInAlphaNumericWithTime(post.planned_for, timezone)}
                     </time>
                   )}
 

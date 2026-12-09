@@ -2,6 +2,7 @@ import { fetchMultiDailyMetricsTimeSeries } from "../integrations/google.js";
 import { ensureAccessToken, getGoogleIntegrationById } from "../integrations/google.store.js";
 import { disconnectedError, googleWorkFence } from "./googleConnection.js";
 import { getGoogleSelection } from "./googleSelection.js";
+import { locationCalendarDate, requireLocationTimezone } from "./locationTimezone.js";
 import { requireUserLocationAccess } from "./ownership.js";
 
 const DAY_MS = 86_400_000;
@@ -22,7 +23,6 @@ const ALLOWED = new Set([
 export const badPerformanceRequest = (message) => Object.assign(new Error(message), { status: 400, code: "bad_request" });
 const dateKey = (date) => date.toISOString().slice(0, 10);
 const period = (start, end) => ({ start: dateKey(start), end: dateKey(end), days: (end - start) / DAY_MS + 1 });
-const todayUtc = (now) => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS);
 const recentPeriod = (end, days) => period(new Date(end.getTime() - (days - 1) * DAY_MS), end);
 
 function parseDate(value) {
@@ -37,8 +37,8 @@ function validateDates(start, end, { format, order, length }) {
   if (end - start >= 366 * DAY_MS) throw badPerformanceRequest(length);
 }
 
-export function dashboardPeriod({ startDate, endDate, days }, now) {
-  const today = todayUtc(now);
+export function dashboardPeriod({ startDate, endDate, days }, now, timezone = "UTC") {
+  const today = locationCalendarDate(now, timezone);
   if (!startDate || !endDate) {
     const duration = Math.min(Math.max(Number(days || 30), 1), 366);
     // Dashboard historically drops an incomplete explicit pair and uses its days fallback.
@@ -56,8 +56,8 @@ export function dashboardPeriod({ startDate, endDate, days }, now) {
   return period(start, end);
 }
 
-export function comparisonParameters(query, now) {
-  const { locationId, location_id: alias, metrics } = query;
+export function comparisonLocationId(query) {
+  const { locationId, location_id: alias } = query;
   if ([locationId, alias].some((id) => id !== undefined && (typeof id !== "string" || !id.trim()))) {
     throw badPerformanceRequest("locationId must be a single non-empty value");
   }
@@ -66,7 +66,13 @@ export function comparisonParameters(query, now) {
   }
   const id = (locationId ?? alias)?.trim();
   if (!id || id.length > 200) throw badPerformanceRequest("A valid locationId is required");
-  const today = todayUtc(now);
+  return id;
+}
+
+export function comparisonParameters(query, now, timezone = "UTC") {
+  const id = comparisonLocationId(query);
+  const { metrics } = query;
+  const today = locationCalendarDate(now, timezone);
   const readPeriod = (name) => {
     const startKey = `${name}StartDate`;
     const endKey = `${name}EndDate`;
@@ -78,7 +84,7 @@ export function comparisonParameters(query, now) {
       order: `${endKey} must be on or after ${startKey}`,
       length: `The ${name} range must be at most 366 days`,
     });
-    if (end > today) throw badPerformanceRequest(`${endKey} cannot be after today (UTC)`);
+    if (end > today) throw badPerformanceRequest(`${endKey} cannot be after today in ${timezone}`);
     return period(start, end);
   };
   if (metrics !== undefined && (typeof metrics !== "string" || !metrics.split(",").every((key) => key.trim()))) {
@@ -146,12 +152,14 @@ function googleDate(value) {
 export async function openPerformanceSeries({ userId, locationId, comparison = false }, {
   requireLocation = requireUserLocationAccess, readSelection = getGoogleSelection,
   createFence = googleWorkFence, getIntegration = getGoogleIntegrationById,
+  readTimezone = requireLocationTimezone,
   ensureToken = ensureAccessToken, fetchSeries = fetchMultiDailyMetricsTimeSeries,
   makeTimeoutSignal = () => AbortSignal.timeout(15_000),
 } = {}) {
   const location = await requireLocation(userId, locationId, {
     provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
   });
+  const timezone = await readTimezone(location);
   const selection = comparison ? await readSelection(userId) : null;
   if (comparison && (!Number.isSafeInteger(selection?.version) || selection.version < 1)) throw disconnectedError();
   const fence = createFence(location, comparison ? { selectionVersion: selection.version } : undefined);
@@ -161,19 +169,31 @@ export async function openPerformanceSeries({ userId, locationId, comparison = f
     if (comparison) throw disconnectedError();
     throw new Error("no_integration");
   }
-  const token = await requestGoogle(() => ensureToken(integration, comparison ? { signal: makeTimeoutSignal() } : undefined));
-  const accessToken = token?.access_token || token?.accessToken || token;
-  if (typeof accessToken !== "string" || !accessToken) throw new Error("missing_access_token");
+  let accessToken;
+  const assertTimezone = async () => {
+    if (await readTimezone(location) !== timezone) {
+      throw Object.assign(new Error("The location timezone changed. Reload and try again."), { status: 409, code: "location_timezone_changed" });
+    }
+  };
   return {
+    timezone,
     location: { id: location.id, title: comparison ? (location.title ?? null) : location.title, provider: location.provider },
     async fetchRange(range, { groups, expanded }) {
       await fence.check();
+      if (!accessToken) {
+        const token = await requestGoogle(() => ensureToken(integration, comparison ? { signal: makeTimeoutSignal() } : undefined));
+        accessToken = token?.access_token || token?.accessToken || token;
+        if (typeof accessToken !== "string" || !accessToken) throw new Error("missing_access_token");
+        await fence.check();
+      }
+      await assertTimezone();
       const raw = await requestGoogle(() => fetchSeries(location.provider_location_name, accessToken, {
         dailyMetrics: expanded, startDate: googleDate(range.start), endDate: googleDate(range.end),
         ...(comparison && { signal: makeTimeoutSignal() }),
       }));
       const metrics = aggregatePerformance(raw, groups);
       if (comparison) await fence.check();
+      await assertTimezone();
       return { ...range, metrics };
     },
   };

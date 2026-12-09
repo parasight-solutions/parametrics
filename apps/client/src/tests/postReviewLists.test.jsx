@@ -53,7 +53,7 @@ test.each([
 
   const render = (activeLocation) => act(async () => root.render(
     <MemoryRouter>
-      <LocationContext.Provider value={{ activeLocation }}>
+      <LocationContext.Provider value={{ activeLocation, timezone: "UTC" }}>
         <NotificationContext.Provider value={{ notify: {} }}>
           <Page />
         </NotificationContext.Provider>

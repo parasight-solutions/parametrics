@@ -1,39 +1,44 @@
 import dayjs from "dayjs";
+import "./dateAndTime.js";
 
-const LOCAL_DATE_TIME_FORMAT = "YYYY-MM-DDTHH:mm";
-const LOCAL_DATE_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const FORMAT = "YYYY-MM-DDTHH:mm";
+const HOUR = 3_600_000;
 
-function parseLocalSchedule(value) {
-  const input = String(value || "").trim();
-  if (!LOCAL_DATE_TIME_PATTERN.test(input)) return null;
-
-  const parsed = dayjs(input);
-  if (!parsed.isValid() || parsed.format(LOCAL_DATE_TIME_FORMAT) !== input) {
-    return null;
-  }
-  return parsed;
+function scheduleInstants(value, timezone) {
+  if (!timezone || typeof value !== "string") return [];
+  const wallTime = dayjs.utc(value, FORMAT, true);
+  if (!wallTime.isValid()) return [];
+  const naive = wallTime.valueOf();
+  // Observe offsets on both sides of any nearby transition and round-trip each candidate.
+  const offsets = new Set([-48, -24, 0, 24, 48].map((hours) =>
+    dayjs.utc(naive + hours * HOUR).tz(timezone).utcOffset(),
+  ));
+  return [...offsets].map((offset) => dayjs.utc(naive - offset * 60_000))
+    .filter((instant) => instant.tz(timezone).format(FORMAT) === value);
 }
 
-export function validateLocalSchedule(value, { now = Date.now() } = {}) {
-  if (!value) return true;
-  const parsed = parseLocalSchedule(value);
-  if (!parsed) return "Select a valid date and time!";
-  if (parsed.valueOf() <= now) return "Schedule must be in the future!";
-  return true;
+function getSchedule(value, { timezone, now = Date.now() } = {}) {
+  if (!value) return { instant: null };
+  if (!timezone) return { error: "Set the location timezone in AI Profile." };
+  const matches = scheduleInstants(value, timezone);
+  if (!matches.length) return { error: "Select a valid date and time in the location timezone." };
+  if (matches.length > 1) return { error: "This time occurs twice in the location timezone. Choose a different time." };
+  if (matches[0].valueOf() <= now) return { error: "Schedule must be in the future!" };
+  return { instant: matches[0] };
+}
+
+export function validateLocalSchedule(value, options) {
+  return getSchedule(value, options).error || true;
 }
 
 export function localScheduleToUtc(value, options) {
-  const validation = validateLocalSchedule(value, options);
-  if (validation !== true) throw new Error(validation);
-  return value ? parseLocalSchedule(value).toISOString() : null;
+  const { instant, error } = getSchedule(value, options);
+  if (error) throw new Error(error);
+  return instant?.toISOString() ?? null;
 }
 
-export function utcScheduleToLocalInput(value) {
-  if (!value) return "";
-  const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format(LOCAL_DATE_TIME_FORMAT) : "";
-}
-
-export function getLocalTimeZone() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local timezone";
+export function utcScheduleToLocalInput(value, timezone) {
+  if (!value || !timezone) return "";
+  const instant = dayjs.utc(value);
+  return instant.isValid() ? instant.tz(timezone).format(FORMAT) : "";
 }

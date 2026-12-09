@@ -37,7 +37,7 @@ const STATUS_OPTIONS = [
 
 const Reviews = () => {
   const { notify } = useNotify();
-  const { activeLocation, setDisbledLocationUpdate } = useLocation();
+  const { activeLocation, timezone, setDisbledLocationUpdate } = useLocation();
 
   const { loading, callApi } = useApi();
 
@@ -178,7 +178,7 @@ const Reviews = () => {
 
         <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
-          <span>{formatDateInAlphaNumericWithTime(lastSyncedAt) || "-"}</span>
+          <span>{(timezone && formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) || "-"}</span>
         </div>
       </div>
 
