@@ -548,7 +548,7 @@ const Reports = () => {
                   key={label}
                   className={`${isComparing ? "flex flex-col" : "col-span-2 grid grid-cols-1 lg:grid-cols-2"} gap-6`}
                 >
-                  <header className="col-span-2 mr-3 flex items-center justify-between gap-3">
+                  <header className="lg:col-span-2 mr-3 flex items-center justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold">{label}</h2>
                       <p className="mt-1 text-gray-600">
@@ -601,7 +601,7 @@ const Reports = () => {
                     ))}
 
                   {isTable && (
-                    <div className="col-span-2 w-full">
+                    <div className="lg:col-span-2 w-full">
                       <DataTable
                         tableHeading={tableHeading}
                         tableBody={tableBody(range?.metrics)}
