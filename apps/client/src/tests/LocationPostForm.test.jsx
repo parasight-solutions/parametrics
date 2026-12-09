@@ -93,10 +93,32 @@ test("edit in a new zone displays the existing instant and preserves it until ch
 test("a location without a timezone can still publish immediately", async () => {
   const add = vi.spyOn(postsEndpoints, "addPost").mockResolvedValue({ data: {} });
   await open("/posts/add", null);
-  expect(container.querySelector("#scheduleAt")).toBeNull();
+  expect(container.querySelector("#scheduleAt").disabled).toBe(true);
   await change("#summary", "Immediate update");
   await submit();
   expect(add).toHaveBeenCalledWith(expect.objectContaining({
     scheduleAt: null, scheduleTimezone: undefined, publishNow: true,
   }));
+});
+
+test("without a timezone an existing scheduled post cannot be published accidentally", async () => {
+  vi.spyOn(postsEndpoints, "getPost").mockResolvedValue({ data: { post: {
+    location_id: "loc", scheduled_at: "2026-11-30T12:30:00.000Z", summary: "Scheduled update",
+  } } });
+  const update = vi.spyOn(postsEndpoints, "updatePost");
+  await open("/posts/post-1/edit", null);
+  expect(container.querySelector("#scheduleAt").disabled).toBe(true);
+  expect(container.querySelector('button[type="submit"]').disabled).toBe(true);
+  await submit();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test.each(["2027-03-14T02:30", "2027-11-07T01:30"])("rejects the DST wall time %s on the post form", async (wallTime) => {
+  const add = vi.spyOn(postsEndpoints, "addPost");
+  await open("/posts/add", "America/New_York");
+  await change("#summary", "Scheduled update");
+  await change("#scheduleAt", wallTime);
+  await submit();
+  expect(add).not.toHaveBeenCalled();
+  expect(container.textContent).toMatch(/valid date and time|occurs twice/);
 });

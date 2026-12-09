@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useNavigate, useParams } from "react-router-dom";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { X } from "lucide-react";
 
 import FormField from "../../components/ui/FormField";
@@ -12,7 +12,6 @@ import ActionButton from "../../components/ui/ActionButton";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomTextarea from "../../components/ui/CustomTextarea";
 import CustomTimepicker from "../../components/ui/CustomTimepicker";
-import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 
 import { validateWebsite } from "../../utils/formValidations";
 import {
@@ -26,7 +25,7 @@ import { postsEndpoints } from "../../services/posts.service";
 import useApi from "../../hooks/useApi";
 
 import { useNotify } from "../../context/notification/useNotify";
-import { useLocation as useLocationScope } from "../../context/location/useLocation";
+import { useLocation } from "../../context/location/useLocation";
 
 const PostFormPage = () => {
   const { notify } = useNotify();
@@ -34,16 +33,20 @@ const PostFormPage = () => {
   const navigate = useNavigate();
   const { postId } = useParams();
 
-  const { loading, callApi } = useApi();
-  const { locationsLoading, locations, activeLocation, timezone } = useLocationScope();
-  const [editablePostId, setEditablePostId] = useState(null);
+  const { loading, callApi, apiError } = useApi();
+  const { locationsLoading, locations, activeLocation, timezone } =
+    useLocation();
+  const [editablePost, setEditablePost] = useState(null);
+  const canEdit =
+    !postId ||
+    (editablePost?.id === postId && editablePost.locationId === activeLocation);
 
   const savingPost = loading?.savingPost;
 
   const fileInputRef = useRef(null);
-  const [initialSchedule, setInitialSchedule] = useState(null);
+  const initialSchedule = canEdit ? (editablePost?.scheduledAt ?? null) : null;
   const [imageFile, setImageFile] = useState(null);
-  const [imagePreview, setImagePreview] = useState("");
+  const [objectUrl, setObjectUrl] = useState("");
 
   const {
     register,
@@ -51,7 +54,6 @@ const PostFormPage = () => {
     reset,
     setValue,
     control,
-    watch,
     formState: { errors },
   } = useForm({
     defaultValues: {
@@ -59,55 +61,67 @@ const PostFormPage = () => {
       imageUrl: null,
       callToActionUrl: null,
       publishNow: true,
+      scheduleAt: null,
     },
     mode: "onChange",
   });
 
-  const scheduleAt = watch("scheduleAt");
-  const imageUrl = watch("imageUrl");
+  const scheduleDraft = useWatch({ control, name: "scheduleAt" });
+  const imageUrl = useWatch({ control, name: "imageUrl" });
+  const imagePreview = objectUrl || imageUrl;
+  const imageUrlField = register("imageUrl", validateWebsite);
+  const savedWallTime = utcScheduleToLocalInput(initialSchedule, timezone);
+  const scheduleAt =
+    timezone && scheduleDraft?.timezone === timezone
+      ? scheduleDraft.value
+      : savedWallTime;
 
-  const fetchPost = useCallback(() => {
-    if (!postId) return;
+  useEffect(() => {
+    if (!postId || !activeLocation) return;
+    const controller = new AbortController();
 
-    callApi("postLoading", () => postsEndpoints.getPost(postId), {
-      onSuccess: ({ data }) => {
-        const { post } = data || {};
-        const postLocation = post?.location_id || post?.locationId;
-        if (!activeLocation || postLocation !== activeLocation) return;
-        setEditablePostId(postId);
-        setInitialSchedule(post?.scheduled_at ?? null);
-        reset({
-          ...post,
-          locationId: activeLocation,
-          scheduleAt: utcScheduleToLocalInput(post?.scheduled_at, timezone),
-        });
+    callApi(
+      "postLoading",
+      () => postsEndpoints.getPost(postId, controller.signal),
+      {
+        onSuccess: ({ data }) => {
+          if (controller.signal.aborted) return;
+          const { post } = data || {};
+          const postLocation = post?.location_id || post?.locationId;
+          if (!activeLocation || postLocation !== activeLocation) return;
+          setEditablePost({
+            id: postId,
+            locationId: activeLocation,
+            scheduledAt: post?.scheduled_at ?? null,
+          });
+          reset({
+            ...post,
+            locationId: activeLocation,
+            scheduleAt: null,
+          });
+        },
       },
-    });
-  }, [activeLocation, callApi, postId, reset, timezone]);
-
-  const unchangedSchedule = (value) =>
-    initialSchedule && value === utcScheduleToLocalInput(initialSchedule, timezone);
+    );
+    return () => controller.abort();
+  }, [activeLocation, callApi, postId, reset]);
 
   const onSubmit = (data) => {
-    if (
-      !activeLocation ||
-      data.locationId !== activeLocation ||
-      (!timezone && (initialSchedule || data.scheduleAt)) ||
-      (postId && editablePostId !== postId)
-    )
-      return;
+    if (!activeLocation || !canEdit || (!timezone && initialSchedule)) return;
 
-    const { scheduleAt } = data;
-    const keepSchedule = unchangedSchedule(scheduleAt);
+    const draft = data.scheduleAt;
+    const selectedTime =
+      timezone && draft?.timezone === timezone ? draft.value : savedWallTime;
+    const keepSchedule = initialSchedule && selectedTime === savedWallTime;
     const payload = {
       ...data,
       imageFile,
+      locationId: activeLocation,
       scheduled_at: undefined,
       scheduleAt: keepSchedule
         ? undefined
-        : localScheduleToUtc(scheduleAt, { timezone }),
-      scheduleTimezone: scheduleAt && !keepSchedule ? timezone : undefined,
-      publishNow: scheduleAt ? false : true,
+        : localScheduleToUtc(selectedTime, { timezone }),
+      scheduleTimezone: selectedTime && !keepSchedule ? timezone : undefined,
+      publishNow: !selectedTime,
     };
 
     callApi(
@@ -128,29 +142,13 @@ const PostFormPage = () => {
   };
 
   useEffect(() => {
-    if (!imageFile) {
-      setImagePreview(imageUrl || "");
-      return;
-    }
+    if (objectUrl) return () => URL.revokeObjectURL(objectUrl);
+  }, [objectUrl]);
 
-    const objectUrl = URL.createObjectURL(imageFile);
-    setImagePreview(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
-  }, [imageFile, imageUrl]);
-
-  useEffect(() => {
-    fetchPost();
-  }, [fetchPost]);
-
-  if (!activeLocation || (postId && editablePostId !== postId)) {
-    return (
-      <p role="status">
-        {loading?.postLoading
-          ? "Loading post…"
-          : "Select the post’s location before editing or publishing."}
-      </p>
-    );
-  }
+  const selectImage = (file) => {
+    setImageFile(file);
+    setObjectUrl(file ? URL.createObjectURL(file) : "");
+  };
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -158,6 +156,14 @@ const PostFormPage = () => {
         heading={postId ? "Edit Post" : "Add Post"}
         subHeading="Publish an update to a Business Profile location"
       />
+      {postId && activeLocation && !canEdit && (
+        <p role={loading.postLoading ? "status" : "alert"}>
+          {loading.postLoading
+            ? "Loading post…"
+            : apiError.postLoading?.message ||
+              "This post is unavailable for the selected location."}
+        </p>
+      )}
 
       <form
         onSubmit={handleSubmit(onSubmit)}
@@ -179,7 +185,7 @@ const PostFormPage = () => {
               <CustomSelect
                 id="locationId"
                 placeholder="Select"
-                value={field.value}
+                value={activeLocation}
                 options={locations}
                 onChange={field.onChange}
                 loading={locationsLoading}
@@ -190,19 +196,40 @@ const PostFormPage = () => {
         </FormField>
 
         {/* Schedule */}
-        <LocationTimezoneGate>{() => <FormField
+        <FormField
           id="scheduleAt"
-          label={`Schedule time (${timezone})`}
+          label={timezone ? `Schedule time (${timezone})` : "Schedule time"}
           colSpan="col-span-2 sm:col-span-1"
           error={errors.scheduleAt?.message}
         >
-          <CustomTimepicker
-            id="scheduleAt"
-            type="datetime-local"
-            placeholder="Select Data & Time"
-            {...register("scheduleAt", { validate: (value) => unchangedSchedule(value) ? true : validateLocalSchedule(value, { timezone }) })}
+          <Controller
+            name="scheduleAt"
+            control={control}
+            rules={{
+              validate: (draft) =>
+                !timezone ||
+                !draft ||
+                draft.timezone !== timezone ||
+                (initialSchedule && draft.value === savedWallTime) ||
+                validateLocalSchedule(draft.value, { timezone }),
+            }}
+            render={({ field }) => (
+              <CustomTimepicker
+                id="scheduleAt"
+                type="datetime-local"
+                ref={field.ref}
+                name={field.name}
+                value={scheduleAt}
+                onChange={(event) =>
+                  field.onChange({ value: event.target.value, timezone })
+                }
+                onBlur={field.onBlur}
+                disabled={!activeLocation || !timezone || !canEdit}
+                error={errors.scheduleAt?.message}
+              />
+            )}
           />
-        </FormField>}</LocationTimezoneGate>
+        </FormField>
 
         {/* Summary */}
         <FormField
@@ -234,20 +261,13 @@ const PostFormPage = () => {
                 <CustomInput
                   id="imageUrl"
                   placeholder="https://"
-                  {...register("imageUrl", {
-                    ...validateWebsite,
-                    onChange: (event) => {
-                      const clearNativeFile = Boolean(
-                        String(event.target.value || "").trim(),
-                      );
-
-                      if (clearNativeFile && fileInputRef.current) {
-                        fileInputRef.current.value = "";
-                      }
-
-                      setImageFile(null);
-                    },
-                  })}
+                  {...imageUrlField}
+                  onChange={(event) => {
+                    imageUrlField.onChange(event);
+                    if (event.target.value.trim() && fileInputRef.current)
+                      fileInputRef.current.value = "";
+                    selectImage(null);
+                  }}
                 />
               </div>
 
@@ -267,7 +287,7 @@ const PostFormPage = () => {
                 className="hidden"
                 onChange={(event) => {
                   const file = event.target.files?.[0];
-                  setImageFile(file);
+                  selectImage(file);
                   setValue("imageUrl", "", { shouldValidate: true });
                 }}
               />
@@ -295,7 +315,7 @@ const PostFormPage = () => {
                     fileInputRef.current.value = "";
                   }
 
-                  setImageFile(null);
+                  selectImage(null);
                   setValue("imageUrl", "");
                 }}
               />
@@ -332,14 +352,13 @@ const PostFormPage = () => {
                 : "Post Now"
           }
           loading={savingPost}
-          disabled={Boolean(initialSchedule && !timezone)}
+          disabled={
+            !activeLocation || !canEdit || Boolean(initialSchedule && !timezone)
+          }
         />
       </form>
     </div>
   );
 };
 
-export default function LocationPostFormPage() {
-  const { activeLocation } = useLocationScope();
-  return <PostFormPage key={activeLocation} />;
-}
+export default PostFormPage;

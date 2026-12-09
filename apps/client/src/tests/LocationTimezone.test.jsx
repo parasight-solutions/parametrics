@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AuthContext } from "../context/auth/useAuth";
 import { LocationProvider } from "../context/location/LocationContext";
 import { useLocation } from "../context/location/useLocation";
+import { NotificationContext } from "../context/notification/useNotify";
 import { integrationsEndpoints } from "../services/integrations.service";
 import { recurrenceEndpoints } from "../services/recurrence.service";
-import TimezonePicker from "../components/ui/TimezonePicker";
+import AIProfile from "../pages/private/AIProfile";
 
 let container;
 let root;
@@ -23,10 +24,10 @@ function LocationDisplay() {
   );
 }
 
-async function show(id) {
+async function show(id, children = null) {
   await act(async () => root.render(
-    <AuthContext.Provider value={{ user: { id }, isAuthenticated: true }}>
-      <LocationProvider><LocationDisplay /></LocationProvider>
+    <AuthContext.Provider value={{ user: id ? { id } : null, isAuthenticated: Boolean(id) }}>
+      <LocationProvider><LocationDisplay />{children}</LocationProvider>
     </AuthContext.Provider>,
   ));
 }
@@ -92,45 +93,113 @@ test("a different authenticated user never sees the previous user's selected tim
   expect(status()).toBe("a:configure");
 });
 
-test("the timezone picker exposes a keyboard combobox and retains a saved IANA alias", async () => {
-  await act(async () => root.render(<TimezonePicker value="US/Eastern" />));
-  const input = container.querySelector('[role="combobox"]');
-  expect(input.getAttribute("aria-label")).toBe("Location timezone");
-  expect(container.textContent).toContain("US/Eastern");
-
-  await act(async () => root.render(<TimezonePicker value="Custom" />));
-  expect(container.textContent).not.toContain("Custom");
+test("signing in again as the same user waits for fresh location scope", async () => {
+  let resolveScope;
+  vi.spyOn(integrationsEndpoints, "getSelectedLocations")
+    .mockResolvedValueOnce({ data: { scope: "selected", locations: [{ id: "a" }] } })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveScope = resolve; }));
+  const getProfile = vi.spyOn(recurrenceEndpoints, "getProfile")
+    .mockResolvedValueOnce({ data: { timezone: "Asia/Kathmandu" } })
+    .mockResolvedValueOnce({ data: { timezone: "Asia/Kolkata" } });
+  const status = () => container.querySelector("output").textContent;
+  await show("owner");
+  await show(null);
+  await show("owner");
+  expect(status()).toBe(":configure");
+  expect(getProfile).toHaveBeenCalledTimes(1);
+  await act(async () => resolveScope({ data: { scope: "selected", locations: [{ id: "a" }] } }));
+  expect(status()).toBe("a:Asia/Kolkata");
 });
 
-test("the timezone picker searches by city and accepts keyboard selection", async () => {
-  const selectTimezone = vi.fn();
-  await act(async () => root.render(<TimezonePicker onChange={selectTimezone} />));
-  const input = container.querySelector('[role="combobox"]');
-  await act(async () => {
-    input.focus();
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "new york");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+const searchBox = () => document.querySelector('input[aria-label="Search options"]');
+const options = () => [...document.querySelectorAll('[role="option"]')];
+const press = (element, key) => act(async () => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+const click = (element) => act(async () => element.click());
+const search = (value) => act(async () => {
+  const input = searchBox();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
+async function showProfile() {
+  vi.spyOn(integrationsEndpoints, "getSelectedLocations").mockResolvedValue({
+    data: { scope: "selected", locations: [{ id: "a" }, { id: "b" }] },
   });
-  const options = [...document.querySelectorAll('[role="option"]')];
-  expect(options.map(({ textContent }) => textContent)).toEqual([expect.stringContaining("America/New_York")]);
-  const pressKey = (key, keyCode) => {
-    const event = new KeyboardEvent("keydown", { key, bubbles: true });
-    Object.defineProperty(event, "keyCode", { value: keyCode });
-    input.dispatchEvent(event);
-  };
-  await act(async () => pressKey("ArrowDown", 40));
-  await act(async () => pressKey("Enter", 13));
-  expect(selectTimezone).toHaveBeenCalledWith("America/New_York", expect.objectContaining({ value: "America/New_York" }));
+  await show("owner", (
+    <NotificationContext.Provider value={{ notify: { msgSuccess: vi.fn(), msgError: vi.fn() } }}>
+      <AIProfile />
+    </NotificationContext.Provider>
+  ));
+  return container.querySelector("#timezone");
+}
+
+test("AI Profile shares the context request, searches the full list, and confirms changes using the saved value", async () => {
+  let timezone = "US/Eastern";
+  const getProfile = vi.spyOn(recurrenceEndpoints, "getProfile").mockImplementation(async ({ locationId }) => {
+    if (locationId === "b") return { data: { timezone: "Custom", profile: { timezone: "Custom", name: "Location B" } } };
+    return { data: { timezone, profile: { timezone, name: "Location A", industry: "Retail" } } };
+  });
+  const saveProfile = vi.spyOn(recurrenceEndpoints, "saveProfile")
+    .mockRejectedValueOnce({ errors: [{ code: "timezone_confirmation_required" }] })
+    .mockImplementationOnce(async (_, profile) => {
+      timezone = profile.timezone;
+      return { data: { profile } };
+    });
+  const select = await showProfile();
+  expect(getProfile).toHaveBeenCalledTimes(1);
+  expect(select.getAttribute("role")).toBe("combobox");
+  expect(container.querySelector("#industry").getAttribute("role")).toBe("combobox");
+  expect(select.getAttribute("aria-required")).toBe("true");
+  expect(select.textContent).toContain("US/Eastern");
+
+  await press(select, "ArrowDown");
+  expect(options().length).toBe(60);
+  await search("US/Eastern");
+  await click(options()[0]);
+  expect(select.textContent).toContain("US/Eastern");
+
+  await press(select, "ArrowDown");
+  await search("new york");
+  expect(options().map(({ textContent }) => textContent)).toEqual([expect.stringContaining("America/New_York")]);
+  await press(searchBox(), "ArrowDown");
+  expect(document.activeElement).toBe(options()[0]);
+  await press(document.activeElement, "Escape");
+  expect(select.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(select);
+
+  await press(select, "ArrowDown");
+  await search("kolkata");
+  await press(searchBox(), "ArrowDown");
+  await press(document.activeElement, "Enter");
+  expect(select.textContent).toContain("Asia/Kolkata");
+  await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(saveProfile).toHaveBeenLastCalledWith({ locationId: "a" }, expect.objectContaining({
+    timezone: "Asia/Kolkata", expectedTimezone: "US/Eastern", confirmTimezoneChange: false,
+  }));
+  const dialog = container.querySelector("dialog");
+  expect(dialog.open).toBe(true);
+  await click([...dialog.querySelectorAll("button")].find((button) => button.textContent.trim() === "Change timezone"));
+  expect(saveProfile).toHaveBeenLastCalledWith({ locationId: "a" }, expect.objectContaining({
+    timezone: "Asia/Kolkata", expectedTimezone: "US/Eastern", confirmTimezoneChange: true,
+  }));
+  expect(getProfile).toHaveBeenCalledTimes(2);
+  expect(select.textContent).toContain("Asia/Kolkata");
+
+  await click(container.querySelector("button"));
+  expect(container.querySelector("#name").value).toBe("Location B");
+  expect(select.textContent).toContain("Select timezone");
 });
 
-test("the timezone picker accepts a tapped option", async () => {
-  const selectTimezone = vi.fn();
-  await act(async () => root.render(<TimezonePicker open onChange={selectTimezone} />));
-  const option = [...document.querySelectorAll('[role="option"]')].find(({ textContent }) => textContent === "Asia/Kathmandu");
+test("AI Profile accepts a tapped IANA option found by resource name", async () => {
+  vi.spyOn(recurrenceEndpoints, "getProfile").mockResolvedValue({ data: { timezone: null } });
+  const select = await showProfile();
+  await click(select);
+  await search("New_York");
+  const [option] = options();
   await act(async () => {
     option.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
     option.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", bubbles: true }));
     option.click();
   });
-  expect(selectTimezone).toHaveBeenCalledWith("Asia/Kathmandu", expect.objectContaining({ value: "Asia/Kathmandu" }));
+  expect(select.textContent).toContain("America/New_York");
 });

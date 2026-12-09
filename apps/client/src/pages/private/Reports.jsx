@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
-import dayjs from "dayjs";
 import {
   ChartColumn,
   Download,
@@ -21,7 +20,6 @@ import DataTable from "../../components/DataTable";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
-import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomButton from "../../components/ui/CustomButton";
 import ActionButton from "../../components/ui/ActionButton";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
@@ -29,7 +27,8 @@ import CustomRadioButtons from "../../components/ui/CustomRadioButtons";
 
 import {
   formatDateInAlphaNumeric,
-  formatDateToISO,
+  calendarRangeStart,
+  locationCalendarToday,
   parseCalendarDate,
 } from "../../utils/dateAndTime";
 import { formatDailyPoints } from "../../utils/formatDailyPoints";
@@ -84,16 +83,19 @@ function rangeError(startDate, endDate, label, today) {
   return "";
 }
 
-function comparisonError({
-  firstStartDate,
-  firstEndDate,
-  secondStartDate,
-  secondEndDate,
-}, today) {
+function comparisonError(
+  { firstStartDate, firstEndDate, secondStartDate, secondEndDate },
+  today,
+) {
   const firstError = rangeError(firstStartDate, firstEndDate, "Range 1", today);
   if (firstError || (!secondStartDate && !secondEndDate)) return firstError;
 
-  const secondError = rangeError(secondStartDate, secondEndDate, "Range 2", today);
+  const secondError = rangeError(
+    secondStartDate,
+    secondEndDate,
+    "Range 2",
+    today,
+  );
   if (secondError) return secondError;
   return secondEndDate >= firstStartDate
     ? "Range 2 must end before Range 1 starts."
@@ -114,24 +116,22 @@ function presetValue(startDate, endDate, presetEndDate) {
   return RANGE_OPTIONS.some(({ value }) => value === days) ? days : "";
 }
 
-const Reports = ({ timezone }) => {
-  const { activeLocation } = useLocation();
+const Reports = () => {
+  const { activeLocation, timezone } = useLocation();
   const { notify } = useNotify();
 
-  const today = dayjs().tz(timezone);
+  const today = locationCalendarToday(timezone);
+  const ready = Boolean(activeLocation && timezone);
   const { callApi } = useApi();
 
   const graphRef = useRef();
   const dailyPointsDialogRef = useRef(null);
 
-  const getRangeForStartDate = (days, end = today) =>
-    end.subtract(days - 1, "day").format("YYYY-MM-DD");
-
   const { params, draftParams, changeDraftParam, applyDraftParams } =
     useListParams(
       {
-        firstStartDate: getRangeForStartDate(DEFAULT_RANGE),
-        firstEndDate: today.format("YYYY-MM-DD"),
+        firstStartDate: undefined,
+        firstEndDate: undefined,
         secondStartDate: "",
         secondEndDate: "",
       },
@@ -141,29 +141,54 @@ const Reports = ({ timezone }) => {
       },
     );
 
-  const { firstStartDate, firstEndDate, secondStartDate, secondEndDate } =
-    draftParams;
+  const defaultStart = calendarRangeStart(today, DEFAULT_RANGE);
+  const firstStartDate = ready
+    ? (draftParams.firstStartDate ?? defaultStart)
+    : "";
+  const firstEndDate = ready ? (draftParams.firstEndDate ?? today) : "";
+  const { secondStartDate, secondEndDate } = draftParams;
+  const appliedStart = params.firstStartDate ?? defaultStart;
+  const appliedEnd = params.firstEndDate ?? today;
 
   const [view, setView] = useState("graph");
   const [isComparing, setIsComparing] = useState(() =>
     Boolean(secondStartDate || secondEndDate),
   );
   const draftError =
-    comparisonError(draftParams, today.format("YYYY-MM-DD")) ||
-    (isComparing && !secondStartDate && !secondEndDate
-      ? "Choose both valid dates for Range 2."
-      : "");
-  const appliedError = comparisonError(params, today.format("YYYY-MM-DD"));
+    ready &&
+    (comparisonError(
+      { firstStartDate, firstEndDate, secondStartDate, secondEndDate },
+      today,
+    ) ||
+      (isComparing && !secondStartDate && !secondEndDate
+        ? "Choose both valid dates for Range 2."
+        : ""));
+  const appliedError =
+    ready &&
+    comparisonError(
+      { ...params, firstStartDate: appliedStart, firstEndDate: appliedEnd },
+      today,
+    );
+  const requestKey =
+    ready && !appliedError
+      ? JSON.stringify([
+          activeLocation,
+          timezone,
+          appliedStart,
+          appliedEnd,
+          params.secondStartDate,
+          params.secondEndDate,
+        ])
+      : null;
 
   const [details, setDetails] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [dailyPoints, setDailyPoints] = useState(null);
 
-  const current =
-    details?.params === params && details.locationId === activeLocation
-      ? details
-      : null;
-  const detailsLoading = Boolean(activeLocation && !appliedError && !current);
+  const current = requestKey && details?.key === requestKey ? details : null;
+  const detailsLoading = Boolean(requestKey && !current);
+  const visibleDailyPoints =
+    dailyPoints?.key === requestKey ? dailyPoints : null;
   const { location, firstRange, secondRange } = current?.data ?? {};
   const visibleSecondRange = isComparing ? secondRange : null;
   const canExport = !exporting && Boolean(firstRange?.metrics?.length);
@@ -182,16 +207,16 @@ const Reports = ({ timezone }) => {
 
   const openDailyPoints = (label, range) => {
     const [headings, ...rows] = formatDailyPoints(range.metrics);
-    setDailyPoints({ label, headings, rows });
+    setDailyPoints({ key: requestKey, label, headings, rows });
     dailyPointsDialogRef.current.showModal();
   };
 
   const setSecondRange = (firstStart, days) => {
     const start = parseCalendarDate(firstStart);
     if (!start) return;
-    const end = start.subtract(1, "day");
-    changeDraftParam("secondStartDate", getRangeForStartDate(days, end));
-    changeDraftParam("secondEndDate", end.format("YYYY-MM-DD"));
+    const end = start.subtract(1, "day").format("YYYY-MM-DD");
+    changeDraftParam("secondStartDate", calendarRangeStart(end, days));
+    changeDraftParam("secondEndDate", end);
   };
 
   const setFirstStart = (value) => {
@@ -290,13 +315,11 @@ const Reports = ({ timezone }) => {
   };
 
   useEffect(() => {
-    if (!activeLocation || appliedError) return;
+    if (!requestKey) return;
 
     const controller = new AbortController();
 
-    const { firstStartDate, firstEndDate, secondStartDate, secondEndDate } =
-      params;
-    const request = { params, locationId: activeLocation };
+    const { secondStartDate, secondEndDate } = params;
 
     callApi(
       "detailsLoading",
@@ -304,8 +327,8 @@ const Reports = ({ timezone }) => {
         reportsEndpoints.getComparison(
           {
             locationId: activeLocation,
-            firstStartDate,
-            firstEndDate,
+            firstStartDate: appliedStart,
+            firstEndDate: appliedEnd,
             ...(secondStartDate && { secondStartDate, secondEndDate }),
           },
           controller.signal,
@@ -313,12 +336,12 @@ const Reports = ({ timezone }) => {
       {
         loading: false,
         onSuccess: ({ data }) => {
-          if (!controller.signal.aborted) setDetails({ ...request, data });
+          if (!controller.signal.aborted) setDetails({ key: requestKey, data });
         },
         onError: (error) => {
           if (!controller.signal.aborted) {
             setDetails({
-              ...request,
+              key: requestKey,
               error: error?.message || "Unable to load the comparison.",
             });
           }
@@ -326,7 +349,12 @@ const Reports = ({ timezone }) => {
       },
     );
     return () => controller.abort();
-  }, [activeLocation, appliedError, callApi, params]);
+  }, [activeLocation, appliedStart, appliedEnd, callApi, params, requestKey]);
+
+  useEffect(() => {
+    if (!visibleDailyPoints && dailyPointsDialogRef.current?.open)
+      dailyPointsDialogRef.current.close();
+  }, [visibleDailyPoints]);
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -350,15 +378,12 @@ const Reports = ({ timezone }) => {
           >
             <CustomRadioButtons
               id="firstRange"
-              value={presetValue(
-                firstStartDate,
-                firstEndDate,
-                today.format("YYYY-MM-DD"),
-              )}
+              value={presetValue(firstStartDate, firstEndDate, today)}
               options={RANGE_OPTIONS}
+              disabled={!ready}
               onChange={(days) => {
-                setFirstStart(getRangeForStartDate(days));
-                changeDraftParam("firstEndDate", today.format("YYYY-MM-DD"));
+                setFirstStart(calendarRangeStart(today, days));
+                changeDraftParam("firstEndDate", today);
               }}
             />
           </FormField>
@@ -366,13 +391,14 @@ const Reports = ({ timezone }) => {
           {/* First Start Date */}
           <FormField
             id="firstStartDate"
-            label={`From date (${timezone})`}
+            label={timezone ? `From date (${timezone})` : "From date"}
             colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           >
             <CustomDatepicker
               id="firstStartDate"
-              max={formatDateToISO(firstEndDate)}
+              max={firstEndDate > today ? today : firstEndDate || today}
               value={firstStartDate}
+              disabled={!ready}
               onChange={(event) => setFirstStart(event.target.value)}
             />
           </FormField>
@@ -380,14 +406,15 @@ const Reports = ({ timezone }) => {
           {/* First End Date */}
           <FormField
             id="firstEndDate"
-            label={`To date (${timezone})`}
+            label={timezone ? `To date (${timezone})` : "To date"}
             colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           >
             <CustomDatepicker
               id="firstEndDate"
-              min={formatDateToISO(firstStartDate)}
-              max={today.format("YYYY-MM-DD")}
+              min={firstStartDate}
+              max={today}
               value={firstEndDate}
+              disabled={!ready}
               onChange={(event) =>
                 changeDraftParam("firstEndDate", event.target.value)
               }
@@ -413,7 +440,7 @@ const Reports = ({ timezone }) => {
                   latestSecondEnd,
                 )}
                 options={RANGE_OPTIONS}
-                disabled={!latestSecondEnd}
+                disabled={!ready || !latestSecondEnd}
                 onChange={(days) => setSecondRange(firstStartDate, days)}
               />
             </FormField>
@@ -421,13 +448,14 @@ const Reports = ({ timezone }) => {
             {/* Second Start Date */}
             <FormField
               id="secondStartDate"
-              label={`From date (${timezone})`}
+              label={timezone ? `From date (${timezone})` : "From date"}
               colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
             >
               <CustomDatepicker
                 id="secondStartDate"
                 max={secondEndDate || latestSecondEnd}
                 value={secondStartDate}
+                disabled={!ready}
                 onChange={(event) =>
                   changeDraftParam("secondStartDate", event.target.value)
                 }
@@ -437,14 +465,15 @@ const Reports = ({ timezone }) => {
             {/* Second End Date */}
             <FormField
               id="secondEndDate"
-              label={`To date (${timezone})`}
+              label={timezone ? `To date (${timezone})` : "To date"}
               colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
             >
               <CustomDatepicker
                 id="secondEndDate"
-                min={formatDateToISO(secondStartDate)}
+                min={secondStartDate}
                 max={latestSecondEnd}
                 value={secondEndDate}
+                disabled={!ready}
                 onChange={(event) =>
                   changeDraftParam("secondEndDate", event.target.value)
                 }
@@ -493,7 +522,7 @@ const Reports = ({ timezone }) => {
               className="justify-self-end"
               onClick={toggleComparison}
               loading={detailsLoading}
-              disabled={!activeLocation || exporting}
+              disabled={!ready || exporting}
             />
 
             <CustomButton
@@ -502,7 +531,7 @@ const Reports = ({ timezone }) => {
               className="justify-self-end"
               onClick={() => applyDraftParams(DATE_FIELDS)}
               loading={detailsLoading}
-              disabled={!activeLocation || Boolean(draftError) || exporting}
+              disabled={!ready || Boolean(draftError) || exporting}
             />
 
             <Popover
@@ -536,7 +565,7 @@ const Reports = ({ timezone }) => {
         </div>
       </div>
 
-      {activeLocation ? (
+      {ready && (
         <>
           {current?.error && <p role="alert">{current.error}</p>}
 
@@ -619,8 +648,6 @@ const Reports = ({ timezone }) => {
             })}
           </div>
         </>
-      ) : (
-        <p>Select a location to compare performance.</p>
       )}
 
       <dialog
@@ -631,7 +658,7 @@ const Reports = ({ timezone }) => {
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 id="report-daily-points-title" className="text-lg font-semibold">
-            {dailyPoints?.label} daily points
+            {visibleDailyPoints?.label} daily points
           </h2>
           <CustomButton
             type="button"
@@ -640,10 +667,12 @@ const Reports = ({ timezone }) => {
             onClick={() => dailyPointsDialogRef.current.close()}
           />
         </div>
-        {dailyPoints && (
+        {visibleDailyPoints && (
           <DataTable
-            tableHeading={dailyPoints.headings.map((label) => ({ label }))}
-            tableBody={dailyPoints.rows.map((cells) => ({ cells }))}
+            tableHeading={visibleDailyPoints.headings.map((label) => ({
+              label,
+            }))}
+            tableBody={visibleDailyPoints.rows.map((cells) => ({ cells }))}
           />
         )}
       </dialog>
@@ -651,10 +680,4 @@ const Reports = ({ timezone }) => {
   );
 };
 
-export default function LocationReports() {
-  return (
-    <LocationTimezoneGate>
-      {(timezone, id) => <Reports key={`${id}:${timezone}`} timezone={timezone} />}
-    </LocationTimezoneGate>
-  );
-}
+export default Reports;

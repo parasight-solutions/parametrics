@@ -14,6 +14,8 @@ export default function CustomSelect({
   disabled = false,
   required = false,
   onBlur,
+  optionPageSize,
+  "aria-label": ariaLabel,
   ...props
 }) {
   const selectedItem =
@@ -56,6 +58,8 @@ export default function CustomSelect({
         required={required}
         className={className}
         onBlur={onBlur}
+        optionPageSize={optionPageSize}
+        ariaLabel={ariaLabel}
       />
 
       <select
@@ -75,15 +79,17 @@ export default function CustomSelect({
           </option>
         )}
 
-        {options.map((option) => (
-          <option
-            key={option.value}
-            value={option.value}
-            disabled={option.disabled}
-          >
-            {option.label}
-          </option>
-        ))}
+        {(optionPageSize ? (selectedItem ? [selectedItem] : []) : options).map(
+          (option) => (
+            <option
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+            >
+              {option.label}
+            </option>
+          ),
+        )}
       </select>
     </div>
   );

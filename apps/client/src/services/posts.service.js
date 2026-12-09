@@ -21,7 +21,7 @@ export function buildCreatePostFormData(body) {
 export const postsEndpoints = {
   getPosts: (params, signal) => api.get("/posts", { params, signal }),
 
-  getPost: (postId) => api.get(`/posts/${postId}`),
+  getPost: (postId, signal) => api.get(`/posts/${postId}`, { signal }),
 
   syncPosts: (params) => api.post("/posts/sync", params),
 

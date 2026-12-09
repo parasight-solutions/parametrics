@@ -11,6 +11,7 @@ import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
 
 import useApi from "../../hooks/useApi";
 import useListParams from "../../hooks/useListParams";
+import { useLocation } from "../../context/location/useLocation";
 
 import { recurrenceEndpoints } from "../../services/recurrence.service";
 
@@ -31,7 +32,8 @@ const AI_STATUS = {
   error: { text: "AI generation failed", variant: "red" },
 };
 
-export default function RecurringPosts({ locationId, refreshKey, timezone }) {
+export default function RecurringPosts({ refreshKey }) {
+  const { activeLocation: locationId, timezone } = useLocation();
   const { callApi } = useApi();
   const { params, changeParams } = useListParams(DEFAULT_PARAMS);
 
@@ -48,6 +50,7 @@ export default function RecurringPosts({ locationId, refreshKey, timezone }) {
   const data = current?.data;
 
   useEffect(() => {
+    if (!locationId) return;
     const controller = new AbortController();
     const { signal } = controller;
     const request = { locationId, params, refreshKey, revision };
@@ -151,7 +154,11 @@ export default function RecurringPosts({ locationId, refreshKey, timezone }) {
                         size={15}
                         className="shrink-0"
                       />
-                      {timezone && formatDateInAlphaNumericWithTime(post.planned_for, timezone)}
+                      {timezone &&
+                        formatDateInAlphaNumericWithTime(
+                          post.planned_for,
+                          timezone,
+                        )}
                     </time>
                   )}
 

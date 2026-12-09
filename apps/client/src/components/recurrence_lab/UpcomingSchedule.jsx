@@ -10,6 +10,7 @@ import {
 } from "../../utils/dateAndTime";
 
 import useApi from "../../hooks/useApi";
+import { useLocation } from "../../context/location/useLocation";
 
 import { recurrenceEndpoints } from "../../services/recurrence.service";
 
@@ -33,17 +34,22 @@ const RULE_STATUS = {
   needs_dates: { text: "Dates required", variant: "yellow" },
 };
 
-export default function UpcomingSchedule({ locationId, refreshKey }) {
+export default function UpcomingSchedule({ refreshKey }) {
+  const { activeLocation: locationId, timezone } = useLocation();
   const { callApi } = useApi();
   const [result, setResult] = useState(null);
   const current =
-    result?.locationId === locationId && result.refreshKey === refreshKey
+    timezone &&
+    result?.locationId === locationId &&
+    result.timezone === timezone &&
+    result.refreshKey === refreshKey
       ? result
       : null;
   const schedule = current?.data;
   const status = RULE_STATUS[schedule?.status];
 
   useEffect(() => {
+    if (!locationId || !timezone) return;
     const controller = new AbortController();
     const { signal } = controller;
     callApi(
@@ -52,12 +58,14 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
       {
         loading: false,
         onSuccess: ({ data }) => {
-          if (!signal.aborted) setResult({ locationId, refreshKey, data });
+          if (!signal.aborted)
+            setResult({ locationId, timezone, refreshKey, data });
         },
         onError: (error) => {
           if (!signal.aborted)
             setResult({
               locationId,
+              timezone,
               refreshKey,
               error: error?.message || "Unable to load the upcoming schedule.",
             });
@@ -65,7 +73,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
       },
     );
     return () => controller.abort();
-  }, [callApi, locationId, refreshKey]);
+  }, [callApi, locationId, timezone, refreshKey]);
 
   return (
     <section className="space-y-4 rounded-xl border border-gray-300 p-5">
@@ -75,7 +83,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
         {status && <Badge {...status} />}
       </div>
 
-      {!current && (
+      {locationId && timezone && !current && (
         <div role="status" aria-label="Loading schedule">
           <Skeleton active />
         </div>
@@ -93,8 +101,8 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
       {schedule?.status === "active" && (
         <>
           <p>
-            Today ({schedule.timezone}): {schedule.today.scheduledCount}{" "}
-            scheduled, {schedule.today.generatedCount} generated
+            Today ({timezone}): {schedule.today.scheduledCount} scheduled,{" "}
+            {schedule.today.generatedCount} generated
           </p>
 
           {schedule.nextSlot && (
@@ -102,7 +110,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
               Next post:{" "}
               {formatDateInAlphaNumericWithTime(
                 schedule.nextSlot.plannedFor,
-                schedule.timezone,
+                timezone,
               )}
             </p>
           )}
@@ -115,10 +123,7 @@ export default function UpcomingSchedule({ locationId, refreshKey }) {
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
                 >
                   <time dateTime={plannedFor}>
-                    {formatDateInAlphaNumericWithTime(
-                      plannedFor,
-                      schedule.timezone,
-                    )}
+                    {formatDateInAlphaNumericWithTime(plannedFor, timezone)}
                   </time>
 
                   <Badge

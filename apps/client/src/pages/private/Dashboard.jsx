@@ -18,14 +18,15 @@ const MetricGraph = lazy(
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
-import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
 import CustomRadioButtons from "../../components/ui/CustomRadioButtons";
 
 import {
-  formatDateToISO,
+  calendarRangeStart,
   formatDateInAlphaNumericWithTime,
+  locationCalendarToday,
+  parseCalendarDate,
 } from "../../utils/dateAndTime";
 
 import { integrationsEndpoints } from "../../services/integrations.service";
@@ -54,72 +55,93 @@ const EXPORT_OPTIONS = [
   { type: "PDF", icon: pdfLogo },
 ];
 
-const Dashboard = ({ timezone }) => {
-  const { activeLocation } = useLocation();
+const Dashboard = () => {
+  const { activeLocation, timezone } = useLocation();
 
-  const today = dayjs().tz(timezone);
+  const today = locationCalendarToday(timezone);
+  const ready = Boolean(activeLocation && timezone);
   const { loading, callApi } = useApi();
-
-  const detailsLoading = loading?.detailsLoading;
 
   const graphRef = useRef();
 
-  const [details, setDetails] = useState(null);
-  const [lastUpdated, setLastUpdated] = useState(null);
-
-  const metrics = details?.metrics ?? [];
-  const skeletonCount = metrics?.length || 2;
-
-  const getRangeForStartDate = (days) =>
-    today.subtract(days - 1, "day").format("YYYY-MM-DD");
-
-  const [range, setRange] = useState(DEFAULT_RANGE);
-  const { params, getParams, changeParams } = useListParams(
-    {
-      startDate: getRangeForStartDate(DEFAULT_RANGE),
-      endDate: today.format("YYYY-MM-DD"),
-    },
+  const [result, setResult] = useState(null);
+  const { params, changeParams, bulkUpdateParams } = useListParams(
+    { startDate: undefined, endDate: undefined },
     { syncWithUrl: true, urlKeys: ["startDate", "endDate"] },
   );
 
-  const { startDate, endDate } = params || {};
+  const startDate = ready
+    ? (params.startDate ?? calendarRangeStart(today, DEFAULT_RANGE))
+    : "";
+  const endDate = ready ? (params.endDate ?? today) : "";
+  const start = parseCalendarDate(startDate);
+  const end = parseCalendarDate(endDate);
+  const validRange = Boolean(
+    start &&
+    end &&
+    startDate <= endDate &&
+    endDate <= today &&
+    end.diff(start, "day") < 366,
+  );
+  const requestKey =
+    ready && validRange
+      ? JSON.stringify([activeLocation, timezone, startDate, endDate])
+      : null;
+  const current = requestKey && result?.key === requestKey ? result : null;
+  const details = current?.data;
+  const lastUpdated = current?.updatedAt;
+  const detailsLoading = Boolean(
+    requestKey && !current?.error && (loading.detailsLoading || !current),
+  );
 
-  const graphName = `Parametrics Dashboard metrics form ${params.startDate} to ${params.endDate} on ${formatDateInAlphaNumericWithTime(lastUpdated, timezone)}`;
+  const metrics = details?.metrics ?? [];
+  const skeletonCount = metrics.length || 2;
+  const range =
+    validRange && endDate === today ? end.diff(start, "day") + 1 : "";
+  const graphName = `Parametrics Dashboard metrics from ${startDate} to ${endDate} on ${formatDateInAlphaNumericWithTime(lastUpdated, timezone)}`;
 
   const handleRangeSelection = (range) => {
-    if (!RANGE_OPTIONS.some((option) => option.value === range)) {
+    if (!ready || !RANGE_OPTIONS.some((option) => option.value === range)) {
       return;
     }
 
-    setRange(range);
-    changeParams("startDate", getRangeForStartDate(range));
-    changeParams("endDate", today.format("YYYY-MM-DD"));
+    bulkUpdateParams({
+      startDate: calendarRangeStart(today, range),
+      endDate: today,
+    });
   };
 
   const performanceRequest = useRef(null);
   const fetchPerformanceSeries = useCallback(() => {
-    if (!activeLocation) return;
+    if (!requestKey) return;
     performanceRequest.current?.abort();
     const controller = new AbortController();
     performanceRequest.current = controller;
 
-    const apiParams = {
-      locationId: activeLocation,
-      ...getParams(),
-    };
+    const apiParams = { locationId: activeLocation, startDate, endDate };
 
     callApi(
       "detailsLoading",
-      () => integrationsEndpoints.getPerformanceSeries(apiParams, controller.signal),
+      () =>
+        integrationsEndpoints.getPerformanceSeries(
+          apiParams,
+          controller.signal,
+        ),
       {
         onSuccess: ({ data }) => {
           if (controller.signal.aborted) return;
-          setDetails(data);
-          setLastUpdated(dayjs());
+          setResult({ key: requestKey, data, updatedAt: dayjs() });
+        },
+        onError: (error) => {
+          if (!controller.signal.aborted)
+            setResult({
+              key: requestKey,
+              error: error?.message || "Unable to load performance.",
+            });
         },
       },
     );
-  }, [callApi, activeLocation, getParams, setDetails, setLastUpdated]);
+  }, [callApi, activeLocation, requestKey, startDate, endDate]);
 
   const handleExport = async (type) => {
     if (detailsLoading || !details?.metrics?.length) return;
@@ -157,7 +179,7 @@ const Dashboard = ({ timezone }) => {
   useEffect(() => {
     fetchPerformanceSeries();
     return () => performanceRequest.current?.abort();
-  }, [fetchPerformanceSeries, activeLocation, startDate, endDate]);
+  }, [fetchPerformanceSeries]);
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -177,42 +199,39 @@ const Dashboard = ({ timezone }) => {
             id="range"
             value={range}
             options={RANGE_OPTIONS}
+            disabled={!ready}
             onChange={(value) => handleRangeSelection(value)}
           />
         </FormField>
 
         <FormField
           id="startDate"
-          label={`Start date (${timezone})`}
+          label={timezone ? `Start date (${timezone})` : "Start date"}
           colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
           <CustomDatepicker
             id="startDate"
-            max={formatDateToISO(endDate)}
+            max={endDate > today ? today : endDate || today}
             value={startDate}
-            onChange={(e) => {
-              changeParams("startDate", e.target.value);
-              setRange("");
-            }}
+            disabled={!ready}
+            onChange={(event) => changeParams("startDate", event.target.value)}
           />
         </FormField>
 
         <FormField
           id="endDate"
-          label={`End date (${timezone})`}
+          label={timezone ? `End date (${timezone})` : "End date"}
           colSpan="col-span-12 sm:col-span-6 xl:col-span-4"
           required
         >
           <CustomDatepicker
             id="endDate"
-            min={formatDateToISO(startDate)}
-            max={today.format("YYYY-MM-DD")}
+            min={startDate}
+            max={today}
             value={endDate}
-            onChange={(e) => {
-              changeParams("endDate", e.target.value);
-              setRange("");
-            }}
+            disabled={!ready}
+            onChange={(event) => changeParams("endDate", event.target.value)}
           />
         </FormField>
 
@@ -230,6 +249,7 @@ const Dashboard = ({ timezone }) => {
             name="Refresh"
             onClick={fetchPerformanceSeries}
             loading={detailsLoading}
+            disabled={!requestKey}
           />
 
           <Popover
@@ -265,6 +285,13 @@ const Dashboard = ({ timezone }) => {
       </div>
 
       {/* Graph */}
+      {ready && !validRange && (
+        <p role="alert">
+          Choose an ordered date range of at most 366 days ending by today in
+          the location timezone.
+        </p>
+      )}
+      {current?.error && <p role="alert">{current.error}</p>}
       <div ref={graphRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {detailsLoading && !metrics?.length ? (
           <MetricGraphSkeleton count={skeletonCount} />
@@ -284,10 +311,4 @@ const Dashboard = ({ timezone }) => {
   );
 };
 
-export default function LocationDashboard() {
-  return (
-    <LocationTimezoneGate>
-      {(timezone, id) => <Dashboard key={`${id}:${timezone}`} timezone={timezone} />}
-    </LocationTimezoneGate>
-  );
-}
+export default Dashboard;

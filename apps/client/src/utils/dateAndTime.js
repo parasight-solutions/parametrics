@@ -13,6 +13,18 @@ function parseCalendarDate(value) {
   return date.isValid() ? date : null;
 }
 
+function locationCalendarToday(timezone) {
+  return timezone ? dayjs().tz(timezone).format("YYYY-MM-DD") : "";
+}
+
+function calendarRangeStart(endDate, days) {
+  return (
+    parseCalendarDate(endDate)
+      ?.subtract(days - 1, "day")
+      .format("YYYY-MM-DD") ?? ""
+  );
+}
+
 const getTimeDiff = (dateString) => {
   const diffInSeconds = Math.floor(
     dayjs().diff(dayjs(dateString), "second", true),
@@ -61,4 +73,6 @@ export {
   formatDateInAlphaNumeric,
   formatDateInAlphaNumericWithTime,
   parseCalendarDate,
+  locationCalendarToday,
+  calendarRangeStart,
 };

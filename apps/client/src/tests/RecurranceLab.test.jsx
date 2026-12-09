@@ -33,10 +33,10 @@ const button = (label) => [...container.querySelectorAll("button")].find(({ text
 const generate = () => button("Generate Today's Posts");
 const field = (id) => container.querySelector(`#${id}`);
 
-function show(locationId = "loc") {
+function show(locationId = "loc", timezone = "Asia/Kolkata") {
   return act(async () => root.render(
     <MemoryRouter>
-      <LocationContext.Provider value={{ activeLocation: locationId, timezone: "Asia/Kolkata" }}>
+      <LocationContext.Provider value={{ activeLocation: locationId, timezone }}>
         <NotificationContext.Provider value={{ notify }}>
           <RecurranceLab />
         </NotificationContext.Provider>
@@ -86,6 +86,7 @@ test("renders calendar fields, live unsaved summary, mode guidance, and saved pr
   expect(field("rule-end-date").value).toBe("2026-12-31");
   expect(container.textContent).toContain("Posts per week");
   expect(container.textContent).toContain("Saved configuration:");
+  expect(container.textContent).toContain("Schedule timezone: Asia/Kolkata (set in AI Profile)");
   expect(container.textContent).toContain("published on Google");
   expect(container.textContent).toContain("2 scheduled, 1 generated");
   expect(container.textContent).toContain("04 Dec, 2026, 03:00 PM");
@@ -99,8 +100,22 @@ test("renders calendar fields, live unsaved summary, mode guidance, and saved pr
   expect(recurrenceEndpoints.saveRule).toHaveBeenCalledWith({ locationId: "loc" }, expect.objectContaining({
     startDate: "2026-11-01", endDate: "2026-12-31", frequency: "yearly", mode: "manual", expectedRevision: 3,
   }));
+  expect(recurrenceEndpoints.saveRule.mock.lastCall[1]).not.toHaveProperty("timezone");
   expect(recurrenceEndpoints.getSchedule).toHaveBeenCalledTimes(2);
   expect(recurrenceEndpoints.getPosts).toHaveBeenCalledTimes(2);
+});
+
+test("keeps the rule and planned posts visible while timezone-dependent operations are unavailable", async () => {
+  await show("loc", null);
+  expect(field("rule-start-date").value).toBe("2026-11-01");
+  expect(container.textContent).toContain("Schedule timezone: Unavailable");
+  expect(container.textContent).toContain("Planned posts");
+  expect(button("Save rule").disabled).toBe(true);
+  expect(generate().disabled).toBe(true);
+  await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true })));
+  expect(recurrenceEndpoints.saveRule).not.toHaveBeenCalled();
+  expect(recurrenceEndpoints.generateToday).not.toHaveBeenCalled();
+  expect(recurrenceEndpoints.getSchedule).not.toHaveBeenCalled();
 });
 
 test("unchanged saves show an informational message without refreshing schedule or posts", async () => {

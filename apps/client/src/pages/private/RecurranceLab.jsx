@@ -8,7 +8,6 @@ import UpcomingSchedule from "../../components/recurrence_lab/UpcomingSchedule";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
-import LocationTimezoneGate from "../../components/LocationTimezoneGate";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomButton from "../../components/ui/CustomButton";
@@ -34,7 +33,7 @@ const defaultRule = {
   mode: "manual",
   frequency: "weekly",
   count: 1,
- windowStart: "10:00",
+  windowStart: "10:00",
   windowEnd: "18:00",
   startDate: "",
   endDate: "",
@@ -65,12 +64,18 @@ function showTime(value) {
   return dayjs.utc(value, "HH:mm", true).format("h:mm A");
 }
 
-const RecurranceLab = ({ timezone }) => {
+const RecurranceLab = () => {
   const { notify } = useNotify();
-  const { activeLocation } = useLocation();
+  const { activeLocation, timezone, timezoneLoading } = useLocation();
 
   const { loading, callApi } = useApi();
-  const [savedRule, setSavedRule] = useState(null);
+  const [ruleResult, setRuleResult] = useState(null);
+  const savedRule =
+    ruleResult &&
+    ruleResult.locationId === activeLocation &&
+    ruleResult.timezone === timezone
+      ? ruleResult.rule
+      : null;
   const [scheduleRefreshKey, setScheduleRefreshKey] = useState(0);
   const [message, setMessage] = useState("");
 
@@ -89,7 +94,7 @@ const RecurranceLab = ({ timezone }) => {
   const end = parseCalendarDate(draft.endDate);
 
   useEffect(() => {
-    if (!activeLocation) return;
+    if (!activeLocation || timezoneLoading) return;
     const controller = new AbortController();
     const { signal } = controller;
 
@@ -110,14 +115,14 @@ const RecurranceLab = ({ timezone }) => {
             mode: rule.mode ?? defaultRule.mode,
             frequency: rule.frequency ?? defaultRule.frequency,
             count: rule.count ?? defaultRule.count,
-           windowStart: rule.window_start || defaultRule.windowStart,
+            windowStart: rule.window_start || defaultRule.windowStart,
             windowEnd: rule.window_end || defaultRule.windowEnd,
             startDate: rule.start_date || "",
             endDate: rule.end_date || "",
             summary: rule.template_summary || "",
           });
 
-          setSavedRule(rule);
+          setRuleResult({ locationId: activeLocation, timezone, rule });
         },
         onError: (error) => {
           if (!signal.aborted)
@@ -127,9 +132,10 @@ const RecurranceLab = ({ timezone }) => {
     );
 
     return () => controller.abort();
-  }, [callApi, activeLocation, reset]);
+  }, [callApi, activeLocation, reset, timezone, timezoneLoading]);
 
   const saveRule = (rule) => {
+    if (!activeLocation || !timezone || !savedRule) return;
     setMessage("");
     return callApi(
       "savingRule",
@@ -140,7 +146,11 @@ const RecurranceLab = ({ timezone }) => {
         ),
       {
         onSuccess: ({ data, message }) => {
-          setSavedRule(data.rule);
+          setRuleResult({
+            locationId: activeLocation,
+            timezone,
+            rule: data.rule,
+          });
           reset(rule);
           if (data.unchanged) {
             notify.msgInfo(message || "Recurrence rule is already up to date.");
@@ -157,7 +167,13 @@ const RecurranceLab = ({ timezone }) => {
   };
 
   const generateToday = () => {
-    if (loading.generatingToday) return;
+    if (
+      !activeLocation ||
+      !timezone ||
+      !savedRule?.enabled ||
+      loading.generatingToday
+    )
+      return;
     setMessage("");
     return callApi(
       "generatingToday",
@@ -196,7 +212,7 @@ const RecurranceLab = ({ timezone }) => {
         subHeading="Plan recurring Google Business Profile posts"
       />
 
-      {activeLocation ? (
+      {activeLocation && (
         <div className="space-y-5 text-sm">
           {message && <p role="status">{message || "Loading recurrence…"}</p>}
 
@@ -253,7 +269,10 @@ const RecurranceLab = ({ timezone }) => {
                 />
               </FormField>
 
-              <p className="col-span-2 text-sm">Schedule timezone: {timezone} (set in AI Profile).</p>
+              <p className="col-span-2 text-sm">
+                Schedule timezone:{" "}
+                {timezone ? `${timezone} (set in AI Profile)` : "Unavailable"}
+              </p>
 
               {/* Start Date */}
               <FormField
@@ -433,7 +452,7 @@ const RecurranceLab = ({ timezone }) => {
                     between {showTime(draft.windowStart)} and{" "}
                     {showTime(draft.windowEnd)}, from{" "}
                     {start.format("D MMMM YYYY")} to {end.format("D MMMM YYYY")}{" "}
-                    ({timezone}).
+                    {timezone ? `(${timezone}).` : "."}
                   </p>
                 )}
 
@@ -449,7 +468,7 @@ const RecurranceLab = ({ timezone }) => {
                 type="submit"
                 name="Save rule"
                 loading={loading.savingRule}
-                disabled={locked || !savedRule}
+                disabled={locked || !savedRule || !timezone}
               />
 
               <CustomButton
@@ -459,6 +478,7 @@ const RecurranceLab = ({ timezone }) => {
                 loading={loading.generatingToday}
                 disabled={
                   locked ||
+                  !timezone ||
                   !savedRule?.enabled ||
                   !savedRule.start_date ||
                   !savedRule.end_date
@@ -468,28 +488,12 @@ const RecurranceLab = ({ timezone }) => {
             </div>
           </form>
 
-          <UpcomingSchedule
-            locationId={activeLocation}
-            refreshKey={scheduleRefreshKey}
-          />
-
-          <RecurringPosts
-            timezone={timezone}
-            locationId={activeLocation}
-            refreshKey={scheduleRefreshKey}
-          />
+          <UpcomingSchedule refreshKey={scheduleRefreshKey} />
+          <RecurringPosts refreshKey={scheduleRefreshKey} />
         </div>
-      ) : (
-        <p role="status">Select a location to manage recurrence.</p>
       )}
     </div>
   );
 };
 
-export default function LocationRecurranceLab() {
-  return (
-    <LocationTimezoneGate>
-      {(timezone, id) => <RecurranceLab key={`${id}:${timezone}`} timezone={timezone} />}
-    </LocationTimezoneGate>
-  );
-}
+export default RecurranceLab;

@@ -9,6 +9,7 @@ import { recurrenceEndpoints } from "../../services/recurrence.service";
 import { useAuth } from "../auth/useAuth";
 
 import { getActiveLocationId, setActiveLocationId } from "../../session";
+import { isLocationTimezone } from "../../utils/locationTimezones";
 
 export const LocationProvider = ({ children }) => {
   const { isAuthenticated, user } = useAuth();
@@ -20,26 +21,42 @@ export const LocationProvider = ({ children }) => {
   const [activeLocation, setActiveLocation] = useState(getActiveLocationId());
   const [revision, setRevision] = useState(0);
   const userId = user?.id;
-  const currentScope = isAuthenticated && locationScope?.userId === userId ? locationScope : null;
+  if (locationScope && (!isAuthenticated || locationScope.userId !== userId)) {
+    setLocationScope(null);
+  }
+  const currentScope =
+    isAuthenticated && locationScope?.userId === userId ? locationScope : null;
   const scopeLoaded = Boolean(currentScope?.locations);
   const scopeError = currentScope?.error || "";
   const [timezoneRevision, setTimezoneRevision] = useState(0);
   const [timezoneResult, setTimezoneResult] = useState(null);
   const selectedLocation = isAuthenticated && scopeLoaded ? activeLocation : "";
-  const timezoneKey = JSON.stringify([userId, selectedLocation, revision, timezoneRevision]);
-  const currentTimezone = timezoneResult?.key === timezoneKey ? timezoneResult : null;
-  const refreshTimezone = useCallback(() => setTimezoneRevision((current) => current + 1), []);
+  const timezoneKey = JSON.stringify([
+    userId,
+    selectedLocation,
+    revision,
+    timezoneRevision,
+  ]);
+  const currentTimezone =
+    timezoneResult?.key === timezoneKey ? timezoneResult : null;
+  const refreshTimezone = useCallback(
+    () => setTimezoneRevision((current) => current + 1),
+    [],
+  );
 
   const refreshLocations = () => {
     setLocationScope(null);
     setRevision((current) => current + 1);
   };
 
-  const handleLocationChange = useCallback((value) => {
-    setActiveLocation(value);
-    setActiveLocationId(value);
-    refreshTimezone();
-  }, [refreshTimezone]);
+  const handleLocationChange = useCallback(
+    (value) => {
+      setActiveLocation(value);
+      setActiveLocationId(value);
+      refreshTimezone();
+    },
+    [refreshTimezone],
+  );
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -76,7 +93,11 @@ export const LocationProvider = ({ children }) => {
         onError: (error) => {
           if (controller.signal.aborted) return;
 
-          setLocationScope({ userId, error: error.message || "Unable to load selected account locations." });
+          setLocationScope({
+            userId,
+            error:
+              error.message || "Unable to load selected account locations.",
+          });
         },
       },
     );
@@ -88,15 +109,36 @@ export const LocationProvider = ({ children }) => {
     if (!selectedLocation) return;
     const controller = new AbortController();
     const { signal } = controller;
-    callApi("locationTimezone", () => recurrenceEndpoints.getProfile({ locationId: selectedLocation }, signal), {
-      loading: false,
-      onSuccess: ({ data }) => {
-        if (!signal.aborted) setTimezoneResult({ key: timezoneKey, timezone: data.timezone, error: "" });
+    callApi(
+      "locationTimezone",
+      () =>
+        recurrenceEndpoints.getProfile(
+          { locationId: selectedLocation },
+          signal,
+        ),
+      {
+        loading: false,
+        onSuccess: ({ data }) => {
+          if (!signal.aborted) {
+            setTimezoneResult({
+              key: timezoneKey,
+              profile: data.profile ?? null,
+              timezone: isLocationTimezone(data.timezone)
+                ? data.timezone
+                : null,
+              error: "",
+            });
+          }
+        },
+        onError: (error) => {
+          if (!signal.aborted)
+            setTimezoneResult({
+              key: timezoneKey,
+              error: error?.message || "Could not load the location timezone.",
+            });
+        },
       },
-      onError: (error) => {
-        if (!signal.aborted) setTimezoneResult({ key: timezoneKey, error: error?.message || "Could not load the location timezone." });
-      },
-    });
+    );
     return () => controller.abort();
   }, [callApi, selectedLocation, timezoneKey]);
 
@@ -108,6 +150,7 @@ export const LocationProvider = ({ children }) => {
         handleLocationChange,
         activeLocation: selectedLocation,
         timezone: currentTimezone?.timezone ?? null,
+        locationProfile: currentTimezone?.profile ?? null,
         timezoneLoading: Boolean(selectedLocation && !currentTimezone),
         timezoneError: currentTimezone?.error || "",
         refreshTimezone,
