@@ -366,7 +366,7 @@ const Posts = () => {
       </PageHeader>
 
       {/* Filters */}
-      <div className="p-6 grid grid-cols-12 gap-6 border border-gray-300 rounded-xl">
+      <div className="p-5 grid grid-cols-12 gap-5 border border-gray-300 rounded-xl">
         {/* Post Status Options */}
         <FormField
           id="status"

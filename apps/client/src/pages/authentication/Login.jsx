@@ -57,7 +57,7 @@ const Login = () => {
 
   return (
     <main className="min-h-screen bg-[#F7F9FB] flex items-center justify-center p-6">
-      <div className="w-full max-w-md p-7 flex flex-col gap-6 rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
+      <div className="w-full max-w-md p-8 flex flex-col gap-5 rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Sign in</h1>
           <p className="mt-1 text-sm text-gray-500">

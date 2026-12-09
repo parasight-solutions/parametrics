@@ -288,7 +288,7 @@ const Integrations = () => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-6">
       <PageHeader
         heading="Integrations"
         subHeading="Manage your Google Business Profile account"
@@ -323,7 +323,7 @@ const Integrations = () => {
         )}
       </PageHeader>
 
-      <section className="rounded-xl border border-gray-300 bg-white p-4 text-sm sm:p-6">
+      <section className="p-5 rounded-xl border border-gray-300 bg-white text-sm">
         <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">

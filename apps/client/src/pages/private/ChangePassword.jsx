@@ -56,7 +56,7 @@ const ChangePassword = () => {
         <form onSubmit={handleSubmit(changePassword)} noValidate>
           <fieldset
             disabled={isSubmitting}
-            className="grid grid-cols-2 gap-5 rounded-xl border border-gray-300 p-6"
+            className="p-5 grid grid-cols-2 gap-5 rounded-xl border border-gray-300"
           >
             {/* Current Password */}
             <FormField

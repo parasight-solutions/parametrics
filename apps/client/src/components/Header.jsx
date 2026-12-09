@@ -17,7 +17,7 @@ const Header = ({ onClick }) => {
     <div className="z-10 h-15 px-5 flex items-center justify-between md:justify-end gap-3 shadow-sm">
       <Menu size={22} onClick={onClick} className="shrink-0 md:hidden" />
 
-      <div className="min-w-0 w-70 md:w-120">
+      <div className="min-w-0 w-70 md:w-80">
         <CustomSelect
           id="locationId"
           icon={MapPin}

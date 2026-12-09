@@ -110,6 +110,7 @@ const UserProfile = () => {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader heading="My Profile" />
+
       {!profileResult ? (
         <p role="status">Loading your profile…</p>
       ) : profileResult.error ? (
@@ -121,7 +122,7 @@ const UserProfile = () => {
           <form onSubmit={handleSubmit(saveProfile)} noValidate>
             <fieldset
               disabled={isSubmitting}
-              className="grid sm:grid-cols-2 gap-5 rounded-xl border border-gray-300 p-6"
+              className="p-5 grid sm:grid-cols-2 gap-5 rounded-xl border border-gray-300"
             >
               {/* First Name */}
               <FormField

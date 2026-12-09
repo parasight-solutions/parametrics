@@ -335,9 +335,9 @@ const Reports = () => {
       />
 
       {/* Filters */}
-      <div className="flex flex-col gap-6 rounded-xl border border-gray-300 p-6">
+      <div className="p-5 flex flex-col gap-5 rounded-xl border border-gray-300">
         {/* Range 1 */}
-        <div className="grid grid-cols-12 gap-6">
+        <div className="grid grid-cols-12 gap-5">
           {isComparing && (
             <p className="-mb-2 col-span-12 font-semibold">Range 1</p>
           )}
@@ -396,7 +396,7 @@ const Reports = () => {
 
         {/* Range 2 */}
         {isComparing && (
-          <div className="grid grid-cols-12 gap-6">
+          <div className="grid grid-cols-12 gap-5">
             <p className="-mb-2 col-span-12 font-semibold">Range 2</p>
 
             <FormField
@@ -461,7 +461,7 @@ const Reports = () => {
         )}
 
         {/* Action Buttons */}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-5">
           <div className="flex items-center justify-start gap-3">
             <CustomButton
               name="Graph"
