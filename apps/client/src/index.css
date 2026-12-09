@@ -9,3 +9,7 @@ body {
     cursor: pointer;
   }
 }
+
+.ant-message {
+  font-family: "Poppins", sans-serif;
+}

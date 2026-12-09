@@ -11,9 +11,9 @@ import dayjs from "dayjs";
 import { Download, RefreshCcw } from "lucide-react";
 import { Popover } from "antd";
 
-import DashboardGraphSkeleton from "../../components/dashboard/DashboardGraphSkeleton";
-const DashboardGraphs = lazy(
-  () => import("../../components/dashboard/DashboardGraphs"),
+import MetricGraphSkeleton from "../../components/dashboard/MetricGraphSkeleton";
+const MetricGraph = lazy(
+  () => import("../../components/dashboard/MetricGraph"),
 );
 
 import FormField from "../../components/ui/FormField";
@@ -260,11 +260,11 @@ const Dashboard = () => {
       {/* Graph */}
       <div ref={graphRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {detailsLoading && !metrics?.length ? (
-          <DashboardGraphSkeleton count={skeletonCount} />
+          <MetricGraphSkeleton count={skeletonCount} />
         ) : (
-          <Suspense fallback={<DashboardGraphSkeleton count={skeletonCount} />}>
+          <Suspense fallback={<MetricGraphSkeleton count={skeletonCount} />}>
             {metrics?.map((metrics, idx) => (
-              <DashboardGraphs
+              <MetricGraph
                 key={metrics?.metric || idx}
                 metrics={metrics}
                 idx={idx}

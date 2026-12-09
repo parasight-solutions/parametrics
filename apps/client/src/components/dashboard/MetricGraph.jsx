@@ -11,7 +11,7 @@ import {
 
 const CHART_COLORS = ["#4C9AFF", "#FF6B9A", "#9B9BFF", "#6EDC72", "#FFA940"];
 
-const DashboardGraphs = ({ metrics, idx }) => {
+const MetricGraph = ({ metrics, idx }) => {
   const { metric, total, points } = metrics || {};
 
   return (
@@ -81,4 +81,4 @@ const DashboardGraphs = ({ metrics, idx }) => {
   );
 };
 
-export default DashboardGraphs;
+export default MetricGraph;

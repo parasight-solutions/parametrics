@@ -163,7 +163,7 @@ const AccountPopover = ({ onClose, onToggle, isExpanded }) => {
   const { logout } = useAuth();
 
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="p-2 flex flex-col gap-1.5">
       {ACCOUNT_MENU.map((menu) => {
         return (
           <NavItem
@@ -256,6 +256,7 @@ const SideBar = ({ isOpen, onClose }) => {
                 isExpanded={isMenuExpanded}
               />
             }
+            styles={{ container: { padding: 0 } }}
             placement="rightTop"
             trigger="click"
           >

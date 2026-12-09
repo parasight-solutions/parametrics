@@ -13,7 +13,10 @@ export function formatDailyPoints(metrics = [], missingPoint = "") {
     ["Date", ...metricNames],
     ...[...byDate.keys()].sort().map((date) => {
       const values = byDate.get(date);
-      return [date, ...metricNames.map((metric) => values.get(metric) ?? missingPoint)];
+      return [
+        date,
+        ...metricNames.map((metric) => values.get(metric) ?? missingPoint),
+      ];
     }),
   ];
 }

@@ -12,37 +12,38 @@ import {
 } from "lucide-react";
 import { Empty, Popover } from "antd";
 
-import DashboardGraphSkeleton from "../../components/dashboard/DashboardGraphSkeleton";
-const DashboardGraphs = lazy(
-  () => import("../../components/dashboard/DashboardGraphs"),
+import MetricGraphSkeleton from "../../components/dashboard/MetricGraphSkeleton";
+const MetricGraph = lazy(
+  () => import("../../components/dashboard/MetricGraph"),
 );
+
+import DataTable from "../../components/DataTable";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
 import CustomButton from "../../components/ui/CustomButton";
+import ActionButton from "../../components/ui/ActionButton";
 import CustomDatepicker from "../../components/ui/CustomDatepicker";
+import CustomRadioButtons from "../../components/ui/CustomRadioButtons";
 
 import {
   formatDateInAlphaNumeric,
   formatDateToISO,
   parseCalendarDate,
 } from "../../utils/dateAndTime";
+import { formatDailyPoints } from "../../utils/formatDailyPoints";
 
 import { reportsEndpoints } from "../../services/reports.service";
-import { formatDailyPoints } from "../../utils/formatDailyPoints";
 
 import useApi from "../../hooks/useApi";
 import useListParams from "../../hooks/useListParams";
 
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
-import CustomRadioButtons from "../../components/ui/CustomRadioButtons";
-import DataTable from "../../components/DataTable";
 
 import pdfLogo from "../../assets/pdf.svg";
 import imageLogo from "../../assets/image-logo.png";
 import excelLogo from "../../assets/microsoft-excel.svg";
-import ActionButton from "../../components/ui/ActionButton";
 
 const DEFAULT_RANGE = 30;
 
@@ -263,16 +264,19 @@ const Reports = () => {
             fileName,
           );
           break;
+
         case "Excel":
           exportReportComparison(
             { location, firstRange, secondRange: visibleSecondRange },
             fileName,
           );
           break;
+
         case "SVG":
         case "PNG":
           await exportToImage(graphRef, fileName, type.toLowerCase());
           break;
+
         case "PDF":
           await exportToPDF(graphRef, fileName);
           break;
@@ -332,6 +336,7 @@ const Reports = () => {
 
       {/* Filters */}
       <div className="flex flex-col gap-6 rounded-xl border border-gray-300 p-6">
+        {/* Range 1 */}
         <div className="grid grid-cols-12 gap-6">
           {isComparing && (
             <p className="-mb-2 col-span-12 font-semibold">Range 1</p>
@@ -389,6 +394,7 @@ const Reports = () => {
           </FormField>
         </div>
 
+        {/* Range 2 */}
         {isComparing && (
           <div className="grid grid-cols-12 gap-6">
             <p className="-mb-2 col-span-12 font-semibold">Range 2</p>
@@ -454,6 +460,7 @@ const Reports = () => {
           </p>
         )}
 
+        {/* Action Buttons */}
         <div className="flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center justify-start gap-3">
             <CustomButton
@@ -579,16 +586,14 @@ const Reports = () => {
 
                   {isGraph &&
                     (detailsLoading ? (
-                      <DashboardGraphSkeleton count={skeletonCount} />
+                      <MetricGraphSkeleton count={skeletonCount} />
                     ) : (
                       <Suspense
-                        fallback={
-                          <DashboardGraphSkeleton count={skeletonCount} />
-                        }
+                        fallback={<MetricGraphSkeleton count={skeletonCount} />}
                       >
                         {range ? (
                           range?.metrics?.map((metrics, idx) => (
-                            <DashboardGraphs
+                            <MetricGraph
                               key={metrics?.metric || idx}
                               metrics={metrics}
                               idx={idx}

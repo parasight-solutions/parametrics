@@ -1,6 +1,6 @@
 import { Skeleton } from "antd";
 
-const DashboardGraphSkeleton = ({ count = 2 }) => {
+const MetricGraphSkeleton = ({ count = 2 }) => {
   return Array.from({ length: count }, (_, idx) => (
     <div
       key={idx}
@@ -22,4 +22,4 @@ const DashboardGraphSkeleton = ({ count = 2 }) => {
   ));
 };
 
-export default DashboardGraphSkeleton;
+export default MetricGraphSkeleton;

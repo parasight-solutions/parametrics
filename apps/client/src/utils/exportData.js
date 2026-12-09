@@ -130,6 +130,7 @@ const exportReportComparison = (
   ];
 
   const workbook = XLSX.utils.book_new();
+
   for (const [name, rows] of [
     ["Comparison", summary],
     [
@@ -151,6 +152,7 @@ const exportReportComparison = (
   ]) {
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), name);
   }
+
   XLSX.writeFile(workbook, `${formatFilename(fileName)}.xlsx`);
 };
 

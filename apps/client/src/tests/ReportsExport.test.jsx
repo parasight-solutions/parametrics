@@ -20,8 +20,8 @@ vi.mock("antd", () => ({
   Empty: () => null,
   Popover: ({ children, content }) => <>{children}{content}</>,
 }));
-vi.mock("../components/dashboard/DashboardGraphSkeleton", () => ({ default: () => null }));
-vi.mock("../components/dashboard/DashboardGraphs", () => ({ default: () => null }));
+vi.mock("../components/dashboard/MetricGraphSkeleton", () => ({ default: () => null }));
+vi.mock("../components/dashboard/MetricGraph", () => ({ default: () => null }));
 vi.mock("../services/reports.service", () => ({ reportsEndpoints: { getComparison: vi.fn() } }));
 vi.mock("../utils/exportData", () => ({
   exportReportComparison: vi.fn(),
