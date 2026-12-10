@@ -34,6 +34,7 @@ const AI_STATUS = {
 
 export default function RecurringPosts({ refreshKey }) {
   const { activeLocation: locationId, timezone } = useLocation();
+
   const { callApi } = useApi();
   const { params, changeParams } = useListParams(DEFAULT_PARAMS);
 
@@ -51,8 +52,10 @@ export default function RecurringPosts({ refreshKey }) {
 
   useEffect(() => {
     if (!locationId) return;
+
     const controller = new AbortController();
     const { signal } = controller;
+
     const request = { locationId, params, refreshKey, revision };
 
     callApi(
@@ -82,6 +85,7 @@ export default function RecurringPosts({ refreshKey }) {
         },
       },
     );
+
     return () => controller.abort();
   }, [callApi, changeParams, locationId, params, refreshKey, revision]);
 

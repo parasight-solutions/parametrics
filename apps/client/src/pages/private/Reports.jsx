@@ -336,15 +336,17 @@ const Reports = () => {
       {
         loading: false,
         onSuccess: ({ data }) => {
-          if (!controller.signal.aborted) setDetails({ key: requestKey, data });
+          if (controller.signal.aborted) return;
+
+          setDetails({ key: requestKey, data });
         },
         onError: (error) => {
-          if (!controller.signal.aborted) {
-            setDetails({
-              key: requestKey,
-              error: error?.message || "Unable to load the comparison.",
-            });
-          }
+          if (controller.signal.aborted) return;
+
+          setDetails({
+            key: requestKey,
+            error: error?.message || "Unable to load the comparison.",
+          });
         },
       },
     );

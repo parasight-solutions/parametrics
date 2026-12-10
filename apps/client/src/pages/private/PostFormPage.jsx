@@ -86,6 +86,7 @@ const PostFormPage = () => {
       {
         onSuccess: ({ data }) => {
           if (controller.signal.aborted) return;
+
           const { post } = data || {};
           const postLocation = post?.location_id || post?.locationId;
           if (!activeLocation || postLocation !== activeLocation) return;

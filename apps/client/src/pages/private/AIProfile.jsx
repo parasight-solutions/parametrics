@@ -237,6 +237,7 @@ const AIProfile = () => {
               />
             )}
           />
+
           <p className="text-xs text-gray-600">
             Used by scheduling, Dashboard and Reports for this location.
           </p>
@@ -247,10 +248,15 @@ const AIProfile = () => {
           id="language"
           label="Language"
           colSpan="col-span-2 sm:col-span-1"
+          required
+          error={errors.language_code?.message}
         >
           <Controller
             name="language_code"
             control={control}
+            rules={{
+              required: "Choose a preferred language for AI generation.",
+            }}
             render={({ field }) => (
               <CustomSelect
                 id="language"

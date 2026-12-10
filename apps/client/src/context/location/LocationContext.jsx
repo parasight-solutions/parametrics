@@ -107,8 +107,10 @@ export const LocationProvider = ({ children }) => {
 
   useEffect(() => {
     if (!selectedLocation) return;
+
     const controller = new AbortController();
     const { signal } = controller;
+
     callApi(
       "locationTimezone",
       () =>
@@ -119,23 +121,22 @@ export const LocationProvider = ({ children }) => {
       {
         loading: false,
         onSuccess: ({ data }) => {
-          if (!signal.aborted) {
-            setTimezoneResult({
-              key: timezoneKey,
-              profile: data.profile ?? null,
-              timezone: isLocationTimezone(data.timezone)
-                ? data.timezone
-                : null,
-              error: "",
-            });
-          }
+          if (signal.aborted) return;
+
+          setTimezoneResult({
+            key: timezoneKey,
+            profile: data.profile ?? null,
+            timezone: isLocationTimezone(data.timezone) ? data.timezone : null,
+            error: "",
+          });
         },
         onError: (error) => {
-          if (!signal.aborted)
-            setTimezoneResult({
-              key: timezoneKey,
-              error: error?.message || "Could not load the location timezone.",
-            });
+          if (signal.aborted) return;
+
+          setTimezoneResult({
+            key: timezoneKey,
+            error: error?.message || "Could not load the location timezone.",
+          });
         },
       },
     );

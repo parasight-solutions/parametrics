@@ -115,6 +115,7 @@ const Dashboard = () => {
   const fetchPerformanceSeries = useCallback(() => {
     if (!requestKey) return;
     performanceRequest.current?.abort();
+
     const controller = new AbortController();
     performanceRequest.current = controller;
 
@@ -130,14 +131,16 @@ const Dashboard = () => {
       {
         onSuccess: ({ data }) => {
           if (controller.signal.aborted) return;
+
           setResult({ key: requestKey, data, updatedAt: dayjs() });
         },
         onError: (error) => {
-          if (!controller.signal.aborted)
-            setResult({
-              key: requestKey,
-              error: error?.message || "Unable to load performance.",
-            });
+          if (controller.signal.aborted) return;
+
+          setResult({
+            key: requestKey,
+            error: error?.message || "Unable to load performance.",
+          });
         },
       },
     );
@@ -178,6 +181,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchPerformanceSeries();
+
     return () => performanceRequest.current?.abort();
   }, [fetchPerformanceSeries]);
 

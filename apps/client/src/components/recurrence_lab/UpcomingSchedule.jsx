@@ -36,8 +36,10 @@ const RULE_STATUS = {
 
 export default function UpcomingSchedule({ refreshKey }) {
   const { activeLocation: locationId, timezone } = useLocation();
+
   const { callApi } = useApi();
   const [result, setResult] = useState(null);
+
   const current =
     timezone &&
     result?.locationId === locationId &&
@@ -45,33 +47,39 @@ export default function UpcomingSchedule({ refreshKey }) {
     result.refreshKey === refreshKey
       ? result
       : null;
+
   const schedule = current?.data;
   const status = RULE_STATUS[schedule?.status];
 
   useEffect(() => {
     if (!locationId || !timezone) return;
+
     const controller = new AbortController();
     const { signal } = controller;
+
     callApi(
       "loadingSchedule",
       () => recurrenceEndpoints.getSchedule({ locationId }, signal),
       {
         loading: false,
         onSuccess: ({ data }) => {
-          if (!signal.aborted)
-            setResult({ locationId, timezone, refreshKey, data });
+          if (signal.aborted) return;
+
+          setResult({ locationId, timezone, refreshKey, data });
         },
         onError: (error) => {
-          if (!signal.aborted)
-            setResult({
-              locationId,
-              timezone,
-              refreshKey,
-              error: error?.message || "Unable to load the upcoming schedule.",
-            });
+          if (signal.aborted) return;
+
+          setResult({
+            locationId,
+            timezone,
+            refreshKey,
+            error: error?.message || "Unable to load the upcoming schedule.",
+          });
         },
       },
     );
+
     return () => controller.abort();
   }, [callApi, locationId, timezone, refreshKey]);
 

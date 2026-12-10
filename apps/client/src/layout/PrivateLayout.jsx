@@ -78,6 +78,7 @@ const PrivateLayout = () => {
               {notice.error || notice.text}
             </p>
           )}
+
           <Outlet key={needsLocationScope ? activeLocation : undefined} />
         </div>
       </div>
