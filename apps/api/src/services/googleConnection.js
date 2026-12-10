@@ -1,4 +1,5 @@
 import { col, withMongoTransaction } from "../lib/mongo.js";
+import { googleLocationInWorkspace, legacyGoogleWorkspaces, writeGoogleWorkspaceSelection } from "./googleSelection.js";
 
 export const GOOGLE_DISCONNECTED = "google_disconnected";
 export const connectionEpoch = (document) => document?.connection_epoch ?? 0;
@@ -20,7 +21,7 @@ export async function disconnectGoogle({ userId, integrationId, expectedVersion,
   if (typeof integrationId !== "string" || !integrationId.trim()) {
     throw fail("invalid_google_integration", "integrationId is required.", 400);
   }
-  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) throw conflict();
+  if (expectedVersion != null && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1)) throw conflict();
   const [preferences, integrations, locations, posts, syncState] = await Promise.all(
     ["google_user_preferences", "integrations", "locations", "posts", "review_sync_state"].map(collection),
   );
@@ -28,21 +29,19 @@ export async function disconnectGoogle({ userId, integrationId, expectedVersion,
   return transaction(async (session) => {
     const selection = await preferences.findOne({ user_id: userId }, { session });
     const integration = await integrations.findOne({ user_id: userId, provider: "google", id: integrationId }, { session });
-    if (!selection || selection.integration_id !== integrationId || !integration?.provider_subject ||
-        integration.provider_subject !== selection.provider_subject || !/^accounts\/\d+$/.test(selection.provider_account_name)) {
-      throw fail("google_identity_selection_mismatch", "Select and verify the Google account before disconnecting.");
+    if (!integration?.provider_subject) throw fail("invalid_google_integration", "Google identity not found.", 404);
+    const version = selection?.version ?? null;
+    if (integration.connection_status === "disconnected") {
+      if (version !== expectedVersion && version !== (expectedVersion ?? 0) + 1) throw conflict();
+      return { connected: false, selectionStatus: "disconnected", version,
+        ...(integration.disconnect_summary || selection?.disconnect_summary) };
     }
-    if (selection.disconnected_at && integration.connection_status === "disconnected" &&
-        selection.version === expectedVersion + 1) {
-      return { connected: false, selectionStatus: "disconnected", version: selection.version, ...selection.disconnect_summary };
-    }
-    if (selection.version !== expectedVersion || selection.disconnected_at || integration.active === false ||
-        !selection.validated_at || !Number.isFinite(new Date(selection.validated_at).getTime())) throw conflict();
+    if (version !== (expectedVersion ?? null) || integration.active === false) throw conflict();
+    const workspaces = await legacyGoogleWorkspaces(selection, locations, { session });
 
     const epoch = connectionEpoch(integration) + 1;
     const scope = {
       user_id: userId, provider: "google", integration_id: integrationId,
-      provider_account_name: selection.provider_account_name,
     };
     const matchedLocations = await locations.find(scope, { session, projection: { id: 1, google_suspension: 1 } }).toArray();
     const ids = matchedLocations.map((row) => row.id);
@@ -81,25 +80,27 @@ export async function disconnectGoogle({ userId, integrationId, expectedVersion,
     await syncState.updateMany({ ...postScope, status: { $in: ["queued", "running"] } }, {
       $set: { status: "paused", paused_reason: GOOGLE_DISCONNECTED }, $unset: { last_run_id: "" },
     }, { session });
+    const summary = { locationsSuspended: suspended.modifiedCount, postsPaused: paused.modifiedCount, publishUncertain: potentiallySent.modifiedCount };
     const integrationWrite = await integrations.updateOne({
       _id: integration._id, connection_epoch: epochFilter(epoch - 1),
     }, {
-      $set: { connection_status: "disconnected", connection_epoch: epoch, active: false, is_active: false, disconnected_at: now, updated_at: now },
+      $set: { connection_status: "disconnected", connection_epoch: epoch, active: false, is_active: false,
+        disconnected_at: now, disconnect_summary: summary, updated_at: now },
       $unset: { secrets_json: "", needs_reauth: "", reauth_details: "", reauth_reason: "" },
     }, { session });
-    const summary = { locationsSuspended: suspended.modifiedCount, postsPaused: paused.modifiedCount, publishUncertain: potentiallySent.modifiedCount };
-    const preferenceWrite = await preferences.updateOne({ user_id: userId, version: expectedVersion }, {
-      $set: { disconnected_at: now, disconnect_summary: summary },
-      $unset: { validated_at: "", configuration_hash: "" }, $inc: { version: 1 },
-    }, { session });
-    if (integrationWrite.matchedCount !== 1 || preferenceWrite.matchedCount !== 1) throw conflict();
-    return { connected: false, selectionStatus: "disconnected", version: expectedVersion + 1, ...summary };
+    if (integrationWrite.matchedCount !== 1) throw conflict();
+    const current = await writeGoogleWorkspaceSelection(preferences, selection, userId, {
+      integration_id: selection?.integration_id ?? null,
+      ...(selection?.integration_id === integrationId && { validated_at: null, configuration_hash: null }),
+      workspaces: workspaces.map((row) => row.integration_id === integrationId ? { ...row, validated_at: null } : row),
+    }, session);
+    return { connected: false, selectionStatus: "disconnected", version: current.version, ...summary };
   });
 }
 
 // A write to the selection serializes a local operation with disconnect, account changes,
 // and configuration. Provider calls run outside MongoDB transactions and are never replayed by them.
-export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction, selectionVersion, requireTransaction = false } = {}) {
+export function googleWorkFence(location, { collection = col, transaction = withMongoTransaction, selectionVersion, requireTransaction = false, background = false } = {}) {
   const { user_id, id, integration_id, provider_account_name, provider_location_name } = location;
   const epoch = locationEpoch(location);
   const locationFilter = {
@@ -118,17 +119,15 @@ export function googleWorkFence(location, { collection = col, transaction = with
     };
     const integration = await integrations.findOne(integrationFilter, { session });
     if (!integration?.provider_subject || !await locations.findOne(locationFilter, { session })) throw disconnectedError();
-    const preferenceFilter = {
-      user_id, integration_id, provider_account_name, provider_subject: integration.provider_subject,
-      disconnected_at: null, validated_at: { $ne: null },
-      ...(selectionVersion !== undefined && { version: selectionVersion }),
-    };
+    const preference = await preferences.findOne({ user_id }, { session });
+    if ((selectionVersion !== undefined && preference?.version !== selectionVersion) ||
+        !googleLocationInWorkspace(preference, integration, location, { background })) throw disconnectedError();
     if (!lock) {
-      if (!await preferences.findOne(preferenceFilter, { session }) ||
-          !await integrations.findOne(integrationFilter, { session })) throw disconnectedError();
-      return;
+      if (!await integrations.findOne(integrationFilter, { session })) throw disconnectedError();
+      return preference;
     }
-    const result = await preferences.updateOne(preferenceFilter, { $inc: { google_work_fence: 1 } }, { session });
+    const result = await preferences.updateOne({ user_id, version: preference.version },
+      { $inc: { google_work_fence: 1 } }, { session });
     if (result.matchedCount !== 1) throw disconnectedError();
   }
   return {
@@ -143,12 +142,15 @@ export function googleWorkFence(location, { collection = col, transaction = with
         // Legacy standalone development databases cannot perform a disconnect.
         // Preserve their existing operations only for pre-lifecycle records.
         if (requireTransaction || epoch !== 0 || !isStandaloneTransactionError(error)) throw error;
-        await validate();
+        const preference = await validate();
+        if (Array.isArray(preference.workspaces)) throw error;
         return work(undefined);
       }
     },
   };
 }
+
+export const backgroundGoogleWorkFence = (location, options = {}) => googleWorkFence(location, { ...options, background: true });
 
 export function fenceGoogleWrites(collection, fence) {
   if (!fence) return collection;

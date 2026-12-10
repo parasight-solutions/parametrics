@@ -60,7 +60,7 @@ const App = () => {
             <Route path="integrations" element={<Integrations />} />
             <Route
               path="integrations/google/connected"
-              element={<Navigate to="/integrations" replace />}
+              element={<Integrations />}
             />
             <Route path="posts">
               <Route index element={<Posts />} />

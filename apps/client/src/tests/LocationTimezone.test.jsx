@@ -14,12 +14,13 @@ let container;
 let root;
 
 function LocationDisplay() {
-  const { timezone, activeLocation, timezoneLoading, handleLocationChange, refreshTimezone } = useLocation();
+  const { timezone, activeLocation, timezoneLoading, handleLocationChange, refreshTimezone, refreshLocations } = useLocation();
   return (
     <>
       <output>{activeLocation}:{timezoneLoading ? "loading" : timezone ?? "configure"}</output>
       <button onClick={() => handleLocationChange("b")}>Switch location</button>
       <button onClick={refreshTimezone}>Refresh timezone</button>
+      <button onClick={refreshLocations}>Switch workspace</button>
     </>
   );
 }
@@ -44,6 +45,26 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+});
+
+test("switching workspaces clears the old timezone and uses the server's remembered location", async () => {
+  let resolveOld;
+  vi.spyOn(integrationsEndpoints, "getSelectedLocations")
+    .mockResolvedValueOnce({ data: { scope: "selected", selectionVersion: 1, locations: [{ id: "a" }] } })
+    .mockResolvedValueOnce({ data: { scope: "selected", selectionVersion: 2, lastLocationId: "b",
+      locations: [{ id: "c" }, { id: "b" }] } });
+  const profiles = vi.spyOn(recurrenceEndpoints, "getProfile")
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
+    .mockResolvedValueOnce({ data: { timezone: "America/New_York" } });
+  const remember = vi.spyOn(integrationsEndpoints, "rememberLocation").mockResolvedValue({ data: {} });
+  await show("owner");
+  expect(container.querySelector("output").textContent).toBe("a:loading");
+  await act(async () => container.querySelectorAll("button")[2].click());
+  expect(profiles.mock.calls[0][1].aborted).toBe(true);
+  await act(async () => resolveOld({ data: { timezone: "Asia/Kolkata" } }));
+  expect(container.querySelector("output").textContent).toBe("b:America/New_York");
+  await act(async () => container.querySelector("button").click());
+  expect(remember).toHaveBeenCalledWith({ locationId: "b", expectedVersion: 2 });
 });
 
 afterEach(async () => {
@@ -137,7 +158,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
   let timezone = "US/Eastern";
   const getProfile = vi.spyOn(recurrenceEndpoints, "getProfile").mockImplementation(async ({ locationId }) => {
     if (locationId === "b") return { data: { timezone: "Custom", profile: { timezone: "Custom", name: "Location B" } } };
-    return { data: { timezone, profile: { timezone, name: "Location A", industry: "Retail" } } };
+    return { data: { timezone, profile: { timezone, name: "Location A", industry: "Retail", language_code: "en-US" } } };
   });
   const saveProfile = vi.spyOn(recurrenceEndpoints, "saveProfile")
     .mockRejectedValueOnce({ errors: [{ code: "timezone_confirmation_required" }] })

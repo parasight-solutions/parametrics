@@ -4,7 +4,7 @@ import { Worker } from "bullmq";
 import { col } from "../lib/mongo.js";
 import { makeQueue } from "../lib/queues.js";
 import { processPostGenerationJob } from "../services/postGenerate.js";
-import { googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
+import { backgroundGoogleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { requireUserLocationAccess } from "../services/ownership.js";
 
 const q = makeQueue("post-generate");
@@ -43,7 +43,7 @@ async function enqueue(postId, location) {
       if (state === "completed" || state === "failed") await existing.remove().catch(() => {});
       else return;
     }
-    await googleWorkFence(location).check();
+    await backgroundGoogleWorkFence(location).check();
     await q.add("generate", { postId, ...(epoch && { connectionEpoch: epoch }) }, {
       jobId,
       removeOnComplete: 1000,
@@ -71,7 +71,7 @@ async function requeuePendingFromDb({ limit = 500 } = {}) {
     if (!id) continue;
     try {
       const location = await requireUserLocationAccess(post.user_id, post.location_id, {
-        provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
+        provider: "google", requireProviderBinding: true, requireCanonicalSelection: true, backgroundGoogleWork: true,
       });
       await enqueue(id, location);
       count += 1;

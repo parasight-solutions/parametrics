@@ -11,6 +11,7 @@ export async function requireDomainLocationAccess(params = {}, dependencies = {}
     provider: params.provider || "google",
     requireProviderBinding: true,
     requireCanonicalSelection: true,
+    ...(params.background && { backgroundGoogleWork: true }),
   });
   return { location, membership: null, authorizationMode: "user_location" };
 }

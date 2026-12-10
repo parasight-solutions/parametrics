@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import { col } from "../lib/mongo.js";
-import { fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch } from "./googleConnection.js";
+import { fenceGoogleWrites, GOOGLE_DISCONNECTED, backgroundGoogleWorkFence, locationEpoch } from "./googleConnection.js";
 import { requireAiRecurrenceLocationAccess } from "./locationAiProfile.js";
 import { assertRecurrenceTimezone, requireLocationTimezone } from "./locationTimezone.js";
 import { buildRecurrencePostDocument, insertPlannedPost } from "./recurrencePlanning.js";
@@ -206,7 +206,7 @@ export async function materializeRecurrenceSlots({
 
 export async function tickScheduledRecurrence({
   now = new Date(), getCollection = col, requireAccess = requireAiRecurrenceLocationAccess,
-  enqueue, env = process.env, logger = console, createFence = getCollection === col ? googleWorkFence : undefined,
+  enqueue, env = process.env, logger = console, createFence = getCollection === col ? backgroundGoogleWorkFence : undefined,
   readTimezone = getCollection === col ? requireLocationTimezone : null,
 } = {}) {
   const value = Number(env.RECURRENCE_GENERATION_LEAD_MINUTES || 30);
@@ -231,7 +231,7 @@ export async function tickScheduledRecurrence({
         if (slot.plannedFor > now) slots.push(slot);
       }
       if (slots.length) {
-        const { location } = await requireAccess({ userId: rule.user_id, locationId: rule.location_id, provider: "google" });
+        const { location } = await requireAccess({ userId: rule.user_id, locationId: rule.location_id, provider: "google", background: true });
         if (readTimezone) assertRecurrenceTimezone(rule, await readTimezone(location));
         const counts = await materializeRecurrenceSlots({ rule, location, slots, now, rules, posts, enqueue, createFence });
         if (counts.writeFailures) throw Object.assign(new Error("Some recurrence slots could not be saved"), { code: "recurrence_slot_write_failed" });

@@ -86,6 +86,13 @@ export async function listGoogleIntegrations(userId, { session } = {}) {
     .toArray();
 }
 
+export async function listGoogleConnections(userId) {
+  const integrations = await col(COLLECTION);
+  return integrations.find({ user_id: userId, provider: "google", provider_subject: { $type: "string" } }, {
+    projection: { _id: 0, id: 1, provider_email: 1, active: 1, connection_status: 1, needs_reauth: 1 },
+  }).sort({ provider_email: 1, id: 1 }).toArray();
+}
+
 export async function setActiveGoogleIntegration(userId, integrationId) {
   const c = await col(COLLECTION);
 
@@ -104,26 +111,40 @@ export async function setActiveGoogleIntegration(userId, integrationId) {
   return value;
 }
 
-export async function upsertGoogleIntegration(userId, payload, { selectionVersion } = {}) {
+export async function upsertGoogleIntegration(userId, payload, { selectionVersion, restoreWorkspaces } = {}) {
   const integrations = await col(COLLECTION);
   if (selectionVersion !== undefined) {
     const preferences = await col("google_user_preferences");
     const save = async (session) => {
       const current = await preferences.findOne({ user_id: userId }, { session });
       if ((current?.version ?? null) !== selectionVersion) throw disconnectedError();
-      if (current && session) await preferences.updateOne({ user_id: userId, version: selectionVersion },
-        { $inc: { google_work_fence: 1 } }, { session });
+      if (current && session) {
+        const lock = await preferences.updateOne({ user_id: userId, version: selectionVersion },
+          { $inc: { google_work_fence: 1 } }, { session });
+        if (lock.matchedCount !== 1) throw disconnectedError();
+      }
       if (!session && (current?.disconnected_at || await integrations.findOne({
         user_id: userId, provider: "google", connection_epoch: { $gt: 0 },
       }))) throw disconnectedError();
-      return writeGoogleIntegration(integrations, userId, {
+      const existingIdentity = await integrations.findOne({ user_id: userId, provider: "google" }, { session });
+      const saved = await writeGoogleIntegration(integrations, userId, {
         ...payload, oauth_selection_version: selectionVersion,
       }, session);
+      if (!current && session) {
+        await preferences.insertOne({
+          user_id: userId, version: 1, ...(!existingIdentity && { workspaces: [] }),
+          integration_id: existingIdentity ? null : saved.id,
+          provider_subject: existingIdentity ? null : saved.provider_subject,
+          provider_account_name: null, validated_at: null,
+        }, { session });
+      }
+      if (session && restoreWorkspaces) await restoreWorkspaces(current, saved, session);
+      return saved;
     };
     try {
       return await withMongoTransaction(save);
     } catch (error) {
-      if (!isStandaloneTransactionError(error)) throw error;
+      if (restoreWorkspaces || !isStandaloneTransactionError(error)) throw error;
       return save();
     }
   }
@@ -143,6 +164,18 @@ async function writeGoogleIntegration(integrations, userId, payload, session) {
   }
 
   const filter = { user_id: userId, provider, provider_subject };
+  if (payload.secrets_json) {
+    const previous = await integrations.findOne(filter, { session });
+    const secrets = decJson(payload.secrets_json);
+    if (!secrets.refresh_token) {
+      let refreshToken;
+      if (previous?.active !== false && previous?.secrets_json) {
+        refreshToken = decJson(previous.secrets_json).refresh_token;
+      }
+      if (!refreshToken) throw Object.assign(new Error("Google did not return offline credentials."), { code: "google_offline_access_required" });
+      payload = { ...payload, secrets_json: encJson({ ...secrets, refresh_token: refreshToken }) };
+    }
+  }
 
   // Only auto-activate when there is no usable default connection yet.
   const existingActive = await integrations.findOne(

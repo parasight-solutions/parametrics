@@ -337,25 +337,12 @@ export async function ensureIndexes() {
   const locations = await col("locations");
 
   const desiredLocKey = { user_id: 1, provider: 1, provider_location_name: 1 };
-  const legacyGlobalKey = {
-    provider: 1,
-    provider_account_name: 1,
-    provider_location_name: 1,
-  };
-
-  const locIdx = await listIdx(locations);
-  const legacyGlobal = locIdx.find((ix) => keyEq(ix.key, legacyGlobalKey));
-  if (legacyGlobal) {
-    console.warn(
-      "[indexes] dropping legacy global unique index on locations:",
-      legacyGlobal.name
-    );
-    await dropIndexIfExists(locations, legacyGlobal.name);
-  }
-
   await ensureIndex(locations, desiredLocKey, {
     unique: true,
     name: "uniq_location_per_user_provider_location",
+  });
+  await ensureIndex(locations, { provider: 1, provider_location_name: 1 }, {
+    name: "idx_location_provider_resource",
   });
 
   await ensureIndex(locations, { user_id: 1, updated_at: -1 }, {

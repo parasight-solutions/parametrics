@@ -15,33 +15,18 @@ function keyStr(k) {
 export async function ensureGoogleIntegrationIndexes() {
   const now = Date.now();
   if (now - lastRunAt < MIN_INTERVAL_MS) return;
-  lastRunAt = now;
 
   const c = await col("integrations");
   const indexes = await c.indexes();
 
-  // 1) Drop legacy UNIQUE index on { user_id, provider } (this breaks multi-account)
-  for (const idx of indexes) {
-    if (!idx?.unique) continue;
-    if (idx?.name === "_id_") continue;
-
-    if (keyStr(idx.key) === KEY_USER_PROVIDER) {
-      try {
-        await c.dropIndex(idx.name);
-        console.warn("[integrations.indexes] dropped legacy unique index:", idx.name);
-      } catch (e) {
-        // if it's already gone or another process raced, ignore
-        console.warn("[integrations.indexes] dropIndex failed:", idx.name, e?.message || e);
-      }
-    }
+  if (indexes.some((idx) => idx.unique && keyStr(idx.key) === KEY_USER_PROVIDER)) {
+    throw Object.assign(new Error("A legacy unique Google integration index requires operator review."),
+      { code: "google_legacy_index_requires_review" });
   }
-
-  // refresh list after potential drop
-  const fresh = await c.indexes();
 
   // 2) Ensure unique index on (user_id, provider, provider_subject) exists
   // IMPORTANT: do NOT specify "name" to avoid IndexOptionsConflict.
-  const hasUserProviderSubject = fresh.some(
+  const hasUserProviderSubject = indexes.some(
     (i) => i?.unique && keyStr(i.key) === KEY_USER_PROVIDER_SUBJECT
   );
 
@@ -57,7 +42,7 @@ export async function ensureGoogleIntegrationIndexes() {
   }
 
   // 3) Ensure "only one default connection" unique partial exists
-  const hasUserProviderIsActive = fresh.some(
+  const hasUserProviderIsActive = indexes.some(
     (i) => i?.unique && keyStr(i.key) === KEY_USER_PROVIDER_IS_ACTIVE
   );
 
@@ -71,4 +56,5 @@ export async function ensureGoogleIntegrationIndexes() {
     );
     console.warn("[integrations.indexes] created index: user_id+provider+is_active unique partial");
   }
+  lastRunAt = now;
 }

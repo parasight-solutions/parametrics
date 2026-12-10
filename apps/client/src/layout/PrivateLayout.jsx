@@ -31,7 +31,15 @@ const PrivateLayout = () => {
       notice = { text: "Loading selected account locations…" };
     else if (!activeLocation)
       notice = {
-        text: "Select a location to continue with location-specific work.",
+        text: (
+          <>
+            Select a location or{" "}
+            <Link className="underline" to="/integrations">
+              configure a Google workspace
+            </Link>
+            .
+          </>
+        ),
       };
     else if (pathname !== "/ai-profile") {
       if (timezoneError) notice = { error: timezoneError };

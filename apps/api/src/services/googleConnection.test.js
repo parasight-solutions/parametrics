@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { connection } from "../lib/queues.js";
 import { publishPostNow } from "../routes/posts.js";
-import { disconnectGoogle, googleWorkFence } from "./googleConnection.js";
-import { saveGoogleConfiguration } from "./googleConfiguration.js";
+import { backgroundGoogleWorkFence, disconnectGoogle, googleWorkFence } from "./googleConnection.js";
+import { restoreGoogleWorkspaces, saveGoogleConfiguration, switchGoogleIdentity } from "./googleConfiguration.js";
 import { resolveCanonicalGoogleIntegration } from "./googleSelection.js";
 import { recoverGoogleWork } from "./googleWorkRecovery.js";
 import { runReviewSyncJob } from "./reviewSync.js";
 import { runManualPostSync } from "./manualPostSync.js";
 import { requireUserLocationAccess } from "./ownership.js";
+import { applyGoogleWorkspaceMigration, inspectGoogleWorkspaceMigration } from "./googleWorkspaceMigration.js";
 
 after(() => connection.disconnect());
 
@@ -92,6 +93,7 @@ function store(data) {
           toArray: async () => structuredClone(filterRows(query).slice(0, limit)) };
       },
       updateOne: async (query, patch) => update(query, patch, 1),
+      insertOne: async (document) => { (rows[name] ??= []).push(structuredClone(document)); },
       updateMany: async (query, patch) => update(query, patch),
       findOneAndUpdate: async (query, patch) => ({ value: update(query, patch, 1).row }),
     };
@@ -146,28 +148,28 @@ const configure = (db, integration = get(db, "integrations", integrationId)) => 
   accountName: account, locations: [{ name: "locations/100" }],
 }, { ...db, listIntegrations: list(db) });
 
-test("disconnect atomically clears only the selected credentials and leases, preserves history and permits exact replay", async () => {
+test("disconnect atomically suspends every account of the requested identity, preserves history and permits exact replay", async () => {
   const db = fixture();
   get(db, "integrations", integrationId).needs_reauth = true;
   const operation = await disconnect(db);
   assert.deepEqual(operation, { connected: false, selectionStatus: "disconnected", version: 4,
-    locationsSuspended: 2, postsPaused: 3, publishUncertain: 0 });
+    locationsSuspended: 3, postsPaused: 3, publishUncertain: 0 });
   assert.deepEqual(await disconnect(db), operation);
   assert.equal(get(db, "integrations", integrationId).secrets_json, undefined);
   assert.equal(get(db, "integrations", "integration-b").secrets_json, "second-fixture");
-  assert.equal(get(db, "locations", "other-account").google_suspension, undefined);
+  assert.equal(get(db, "locations", "other-account").google_suspension.reason, "google_disconnected");
   assert.equal(get(db, "locations", "other-user").google_suspension, undefined);
   assert.equal(get(db, "posts", "old").status, "published");
   assert.equal(get(db, "posts", "other").paused_reason, undefined);
   assert.deepEqual(get(db, "locations", "loc-a").post_sync, { last_success_at: past });
   assert.deepEqual(db.rows("review_sync_state")[0].last_synced_at, past);
   assert.equal(db.rows("review_sync_state")[0].status, "paused");
-  await assert.rejects(disconnect(db, { integrationId: "integration-b" }), { code: "google_identity_selection_mismatch" });
-  await assert.rejects(disconnect(db, { userId: "unrelated" }), { code: "google_identity_selection_mismatch" });
+  await assert.rejects(disconnect(db, { integrationId: "integration-b" }), { code: "google_disconnect_conflict" });
+  await assert.rejects(disconnect(db, { userId: "unrelated" }), { code: "invalid_google_integration" });
   await assert.rejects(disconnect(db, { expectedVersion: 2 }), { code: "google_disconnect_conflict" });
   const unselected = fixture();
   unselected.rows("google_user_preferences").length = 0;
-  await assert.rejects(disconnect(unselected), { code: "google_identity_selection_mismatch" });
+  await assert.rejects(disconnect(unselected), { code: "google_disconnect_conflict" });
   assert.equal(get(unselected, "integrations", integrationId).active, true);
 });
 
@@ -188,7 +190,7 @@ test("OAuth alone and a replacement identity cannot revive work; configuration r
   const pref = db.rows("google_user_preferences")[0];
   assert.equal(resolveCanonicalGoogleIntegration(db.rows("integrations"), pref).status, "disconnected");
   get(db, "integrations", "integration-b").oauth_selection_version = 4;
-  await assert.rejects(configure(db, get(db, "integrations", "integration-b")), { code: "google_location_binding_conflict" });
+  await assert.rejects(configure(db, get(db, "integrations", "integration-b")), { code: "google_identity_selection_mismatch" });
   delete get(db, "integrations", "integration-b").oauth_selection_version;
   Object.assign(get(db, "integrations", integrationId), { active: true, connection_status: "connected", oauth_selection_version: 4 });
   await assert.rejects(googleWorkFence(prior, db).check(), { code: "google_disconnected" });
@@ -290,7 +292,7 @@ test("verifying a different GBP account under the same identity leaves the previ
     userId, integration, expectedVersion: 4, accountName: "accounts/20",
     locations: [{ name: "locations/300" }],
   }, { ...db, listIntegrations: list(db) });
-  assert.equal(result.recoveryPending, undefined);
+  assert.equal(result.recoveryPending, true);
   assert.equal(get(db, "locations", "other-account").google_connection_epoch, 1);
   assert.equal(get(db, "locations", "loc-a").google_suspension.reason, "google_disconnected");
   assert.equal(get(db, "posts", "future").paused_reason, "google_disconnected");
@@ -321,4 +323,82 @@ test("a lost create response remains held after reconnect even when its schedule
   await assert.rejects(publishPostNow("future", { userId, connectionEpoch: 1 }, dependencies), { code: "post_publish_not_claimed" });
   assert.equal(get(db, "posts", "future").paused_reason, "google_publish_uncertain");
   assert.equal(providerCalls, 1);
+});
+
+test("switches preserve A's background authorization and restore each identity's last workspace", async () => {
+  const db = fixture();
+  const preferences = () => db.rows("google_user_preferences")[0];
+  const identities = () => db.rows("integrations");
+  await configure(db);
+  await saveGoogleConfiguration({
+    userId, integration: get(db, "integrations", integrationId), expectedVersion: 4,
+    accountName: "accounts/20", locations: [{ name: "locations/300" }],
+  }, { ...db, listIntegrations: list(db) });
+  preferences().workspaces[0].last_location_id = "other-account";
+  const beforeSwitch = structuredClone({ integrations: identities(), posts: db.rows("posts") });
+  const switched = await switchGoogleIdentity({ userId, integrationId: "integration-b", expectedVersion: 5 }, db);
+  assert.equal(switched.selectionStatus, "unselected");
+  assert.deepEqual({ integrations: identities(), posts: db.rows("posts") }, beforeSwitch);
+  const attempts = await Promise.allSettled([
+    saveGoogleConfiguration({
+      userId, integration: get(db, "integrations", "integration-b"), expectedVersion: 6,
+      accountName: "accounts/30", locations: [{ name: "locations/500" }],
+    }, { ...db, listIntegrations: list(db) }),
+    switchGoogleIdentity({ userId, integrationId, expectedVersion: 6 }, db),
+  ]);
+  assert.equal(attempts[0].status, "fulfilled");
+  assert.equal(attempts[1].reason.code, "selection_version_conflict");
+  const a = get(db, "locations", "loc-a");
+  const b = db.rows("locations").find((row) => row.provider_location_name === "locations/500");
+  await assert.rejects(googleWorkFence(a, db).check(), { code: "google_disconnected" });
+  await backgroundGoogleWorkFence(a, db).check();
+  await googleWorkFence(b, db).check();
+  const accessOptions = {
+    locationsCollection: db.collection("locations"), integrationsCollection: db.collection("integrations"),
+    preferencesCollection: db.collection("google_user_preferences"),
+    provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
+  };
+  await assert.rejects(requireUserLocationAccess(userId, a.id, accessOptions), { code: "canonical_google_selection_mismatch" });
+  await requireUserLocationAccess(userId, a.id, { ...accessOptions, backgroundGoogleWork: true });
+  await assert.rejects(requireUserLocationAccess("unrelated", a.id, { ...accessOptions, backgroundGoogleWork: true }), { code: "not_found" });
+
+  const restored = await switchGoogleIdentity({ userId, integrationId, expectedVersion: 7 }, db);
+  assert.equal(restored.providerAccountName, "accounts/20");
+  assert.equal(restored.lastLocationId, "other-account");
+  assert.deepEqual(restored.selectedLocationNames, ["locations/300"]);
+  await switchGoogleIdentity({ userId, integrationId: "integration-b", expectedVersion: 8 }, db);
+  await disconnect(db, { expectedVersion: 9 });
+  assert.equal(preferences().integration_id, "integration-b");
+  assert.equal(get(db, "locations", "other-account").google_suspension.reason, "google_disconnected");
+  await assert.rejects(backgroundGoogleWorkFence(a, db).check(), { code: "google_disconnected" });
+  await googleWorkFence(b, db).check();
+
+  const linkedA = get(db, "integrations", integrationId);
+  Object.assign(linkedA, { active: true, connection_status: "connected" });
+  await db.transaction((session) => restoreGoogleWorkspaces(preferences(), linkedA, new Map([
+    ["accounts/10", new Set(["locations/100"])], ["accounts/20", new Set(["locations/300"])],
+  ]), session, db.collection));
+  assert.equal(preferences().integration_id, "integration-b");
+  const recoveredA = get(db, "locations", "loc-a");
+  assert.equal(recoveredA.google_connection_epoch, 1);
+  await backgroundGoogleWorkFence(recoveredA, db).check();
+  await googleWorkFence(b, db).check();
+});
+
+test("migration preserves the validated legacy workspace and stages historical bindings without granting access", async () => {
+  const storeDb = fixture();
+  const db = { databaseName: "fixture", collection: storeDb.collection };
+  const before = structuredClone(storeDb.rows("locations"));
+  const audit = await inspectGoogleWorkspaceMigration(db, userId);
+  assert.equal(audit.status, "ready");
+  assert.equal(audit.summary.requiresGoogleVerification, 1);
+  assert.equal(storeDb.rows("google_user_preferences")[0].workspaces, undefined);
+  const applied = await storeDb.transaction((session) => applyGoogleWorkspaceMigration(db, userId, audit.digest, session));
+  assert.equal(applied.version, 4);
+  assert.deepEqual(storeDb.rows("locations"), before);
+  assert.deepEqual(await inspectGoogleWorkspaceMigration(db, userId), { status: "already_migrated" });
+  const blocked = fixture();
+  get(blocked, "locations", "other-user").provider_location_name = "locations/100";
+  assert.equal((await inspectGoogleWorkspaceMigration({ ...db, collection: blocked.collection }, userId)).reason,
+    "ambiguous_google_location_binding");
 });

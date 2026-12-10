@@ -49,7 +49,7 @@ export const LocationProvider = ({ children }) => {
     setRevision((current) => current + 1);
   };
 
-  const handleLocationChange = useCallback(
+  const selectLocation = useCallback(
     (value) => {
       setActiveLocation(value);
       setActiveLocationId(value);
@@ -57,6 +57,23 @@ export const LocationProvider = ({ children }) => {
     },
     [refreshTimezone],
   );
+
+  const handleLocationChange = (value) => {
+    if (value && !currentScope?.locations?.some(({ id }) => id === value))
+      return;
+    selectLocation(value);
+    if (value && currentScope?.selectionVersion) {
+      void callApi(
+        "rememberLocation",
+        () =>
+          integrationsEndpoints.rememberLocation({
+            locationId: value,
+            expectedVersion: currentScope.selectionVersion,
+          }),
+        { loading: false },
+      );
+    }
+  };
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -76,13 +93,15 @@ export const LocationProvider = ({ children }) => {
             );
 
           const rows = data.locations || [];
-          const saved = getActiveLocationId();
-          const current = rows.some(({ id }) => id === saved) ? saved : "";
-
-          handleLocationChange(saved ? current : rows[0]?.id || "");
+          const saved = data.lastLocationId || getActiveLocationId();
+          const current = rows.some(({ id }) => id === saved)
+            ? saved
+            : rows[0]?.id || "";
+          selectLocation(current);
 
           setLocationScope({
             userId,
+            selectionVersion: data.selectionVersion,
             locations: rows.map((row) => ({
               ...row,
               value: row.id,
@@ -103,7 +122,7 @@ export const LocationProvider = ({ children }) => {
     );
 
     return () => controller.abort();
-  }, [callApi, handleLocationChange, isAuthenticated, revision, userId]);
+  }, [callApi, selectLocation, isAuthenticated, revision, userId]);
 
   useEffect(() => {
     if (!selectedLocation) return;

@@ -1,5 +1,5 @@
 import { col } from "../lib/mongo.js";
-import { GOOGLE_DISCONNECTED, googleWorkFence } from "./googleConnection.js";
+import { GOOGLE_DISCONNECTED, backgroundGoogleWorkFence } from "./googleConnection.js";
 import { requireUserLocationAccess } from "./ownership.js";
 
 export function resumePostUpdate(post, now) {
@@ -12,7 +12,7 @@ export function resumePostUpdate(post, now) {
   return { $set: { status: "draft", paused_reason: "google_schedule_missed", updated_at: now } };
 }
 
-export async function recoverGoogleWork({ now = new Date(), collection = col, createFence = googleWorkFence,
+export async function recoverGoogleWork({ now = new Date(), collection = col, createFence = backgroundGoogleWorkFence,
   requireLocation = requireUserLocationAccess } = {}) {
   const locations = await collection("locations");
   const posts = await collection("posts");
@@ -65,7 +65,7 @@ export async function recoverGoogleWork({ now = new Date(), collection = col, cr
       paused_reason: "google_publish_uncertain", "publish_dispatch.attempt_id": post.publish_dispatch.attempt_id };
     try {
       const location = await requireLocation(post.user_id, post.location_id, {
-        provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
+        provider: "google", requireProviderBinding: true, requireCanonicalSelection: true, backgroundGoogleWork: true,
       });
       const fields = post.publish_dispatch.acknowledged;
       if (!fields.provider_post_name.startsWith(`${location.provider_account_name}/${location.provider_location_name}/localPosts/`)) continue;

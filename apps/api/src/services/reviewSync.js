@@ -4,7 +4,7 @@ import { col } from "../lib/mongo.js";
 import { listReviews } from "../integrations/google.js";
 import { ensureAccessToken, getGoogleIntegrationById } from "../integrations/google.store.js";
 import { buildReviewSyncDocument } from "./reviewSyncDocument.js";
-import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence } from "./googleConnection.js";
+import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, backgroundGoogleWorkFence } from "./googleConnection.js";
 import { canonicalReviewFilter, validateGoogleReviewIdentity } from "./googleReviewIdentity.js";
 import {
   buildDomainLocationScope,
@@ -110,7 +110,7 @@ export async function runReviewSyncJob(job, {
   now = () => new Date(),
   logger = console,
   env = process.env,
-  createFence = getCollection === col ? googleWorkFence : undefined,
+  createFence = getCollection === col ? backgroundGoogleWorkFence : undefined,
 } = {}) {
   const userId = String(job?.data?.userId || "");
   const locationId = String(job?.data?.locationId || "");
@@ -122,7 +122,7 @@ export async function runReviewSyncJob(job, {
   let access;
   try {
     access = await requireDomainLocationAccess({
-      domain: "reviews", userId, locationId, provider: "google",
+      domain: "reviews", userId, locationId, provider: "google", background: true,
     }, {
       env,
       userAccessOptions: {

@@ -11,7 +11,7 @@ function authorizationError(code) {
 }
 
 export async function authorizePostForPublishing(
-  { postId, userId, env = process.env },
+  { postId, userId, env = process.env, background = false },
   {
     posts,
     requireUserAccess,
@@ -31,6 +31,7 @@ export async function authorizePostForPublishing(
     userId: normalizedUserId,
     locationId: post.location_id,
     provider: "google",
+    background,
   }, {
     env,
     ...(requireUserAccess ? { requireUserAccess } : {}),

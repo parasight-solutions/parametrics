@@ -2,6 +2,7 @@
 import { col } from "../lib/mongo.js";
 import { normalizeApiError, sendError } from "../utils/apiResponse.js";
 import { connectionEpoch, disconnectedError } from "./googleConnection.js";
+import { googleLocationInWorkspace } from "./googleSelection.js";
 
 function cleanStr(value, max = 500) {
     const v = String(value ?? "").trim();
@@ -68,23 +69,16 @@ export async function requireUserLocationAccess(userId, locationId, options = {}
             (integration && connectionEpoch(integration) !== (location.google_connection_epoch ?? 0))) {
             throw disconnectedError();
         }
-        if (!integration || integration.active === false || integration.needs_reauth === true) {
+        if (!integration?.provider_subject || integration.active === false || integration.needs_reauth === true) {
             throw makeError(409, "invalid_provider_binding", "location provider binding is invalid");
         }
 
         if (options.requireCanonicalSelection) {
             const preferences = options.preferencesCollection || await col("google_user_preferences");
             const preference = await preferences.findOne({ user_id: uid });
-            const validatedAt = preference?.validated_at instanceof Date
-                ? preference.validated_at
-                : new Date(preference?.validated_at || Number.NaN);
-            const validSelection = preference &&
-                !preference.disconnected_at &&
-                preference.integration_id === integrationId &&
-                preference.provider_account_name === accountName &&
-                preference.provider_subject === integration.provider_subject &&
-                Number.isSafeInteger(Number(preference.version)) && Number(preference.version) >= 1 &&
-                !Number.isNaN(validatedAt.getTime());
+            const validSelection = googleLocationInWorkspace(preference, integration, location, {
+                background: options.backgroundGoogleWork === true,
+            });
             if (!validSelection) {
                 throw makeError(409, "canonical_google_selection_mismatch", "location does not match the canonical Google selection");
             }
@@ -108,6 +102,11 @@ export function assertResourceMatchesUserLocation(resource, location, entityName
     const gotLocationId = cleanStr(resource.location_id, 200);
     if (!expectedUserId || !expectedLocationId || gotUserId !== expectedUserId || gotLocationId !== expectedLocationId) {
         throw makeError(409, "scope_mismatch", `${entityName} does not match user/location scope`);
+    }
+    for (const field of ["integration_id", "provider_account_name", "provider_location_name"]) {
+        if (resource[field] && location[field] && resource[field] !== location[field]) {
+            throw makeError(409, "scope_mismatch", `${entityName} has a different Google binding`);
+        }
     }
     return resource;
 }

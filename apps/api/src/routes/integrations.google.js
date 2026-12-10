@@ -1,13 +1,12 @@
 // apps/api/src/routes/integrations.google.js
 import { Router } from 'express'
-import crypto from 'crypto'
 import { signJwt, verifyJwt } from '../lib/jwt.js'
-import { col, withMongoTransaction } from '../lib/mongo.js'
-import { encJson, decJson } from '../lib/crypto.js'
+import { col } from '../lib/mongo.js'
+import { encJson } from '../lib/crypto.js'
 import {
   listGoogleIntegrations,
+  listGoogleConnections,
   assertCurrentGoogleIntegration,
-  getGoogleIntegrationBySubject,
   upsertGoogleIntegration,
   ensureAccessToken,
   getGoogleIntegrationById
@@ -21,9 +20,13 @@ import { mutationRateLimit, oauthRateLimit, syncRateLimit } from '../middleware/
 import { ensureGoogleIntegrationIndexes } from "../integrations/google.indexes.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
-import { disconnectGoogle, connectionEpoch, disconnectedError, isStandaloneTransactionError } from "../services/googleConnection.js";
+import { disconnectGoogle, connectionEpoch } from "../services/googleConnection.js";
 import {
   getGoogleSelection,
+  googleWorkspace,
+  lastGoogleWorkspace,
+  legacyGoogleWorkspaces,
+  validGoogleDate,
   resolveCanonicalGoogleIntegration,
   saveGoogleSelection,
   toSelectionState,
@@ -31,8 +34,11 @@ import {
 import {
   googleConfigurationError,
   resolveConfigurationLocations,
+  restoreGoogleWorkspaces,
   saveGoogleConfiguration,
+  switchGoogleIdentity,
   validateLocationNames,
+  workspacesForIdentitySwitch,
 } from "../services/googleConfiguration.js";
 
 const router = Router()
@@ -213,20 +219,29 @@ export async function previewGoogleLocations(userId, accountName, {
   resolveAccount = resolvePreviewAccount,
   fetchLocations = listLocations,
   collection = col,
+  integrationId,
 } = {}) {
-  const { integration, access_token } = await resolveAccount(userId, accountName);
+  const { integration, access_token } = await resolveAccount(userId, accountName, integrationId);
   const { locations } = await fetchLocations(access_token, accountName, fetchLocations === listLocations
     ? { beforeRequest: () => assertCurrentGoogleIntegration(integration) } : undefined);
   const available = (locations || []).map(normalizeLocation).filter(({ name }) => /^locations\/\d+$/.test(name));
   const imported = await (await collection("locations")).find({
-    user_id: userId,
     provider: "google",
-    integration_id: integration.id,
-    provider_account_name: accountName,
     provider_location_name: { $in: available.map(({ name }) => name) },
-  }, { projection: { provider_location_name: 1 } }).toArray();
-  const importedNames = new Set(imported.map(({ provider_location_name }) => provider_location_name));
-  return available.map((location) => ({ ...location, imported: importedNames.has(location.name) }));
+  }, { projection: { provider_location_name: 1, user_id: 1, integration_id: 1, provider_account_name: 1 } }).toArray();
+  const selection = await (await collection("google_user_preferences")).findOne({ user_id: userId });
+  const workspace = googleWorkspace(selection, integration, accountName);
+  const byName = new Map();
+  for (const row of imported) {
+    const boundHere = row.user_id === userId && row.integration_id === integration.id && row.provider_account_name === accountName;
+    byName.set(row.provider_location_name, byName.has(row.provider_location_name) || !boundHere ? "conflict" : "imported");
+  }
+  return available.map((location) => ({
+    ...location,
+    imported: byName.get(location.name) === "imported",
+    selected: workspace ? workspace.location_names.includes(location.name) : byName.get(location.name) === "imported",
+    ...(byName.get(location.name) === "conflict" && { bindingConflict: true }),
+  }));
 }
 
 function configurationFailure(res, error, operation) {
@@ -253,7 +268,7 @@ function configurationFailure(res, error, operation) {
 router.get("/locations/preview", authenticate, syncRateLimit, async (req, res) => {
   try {
     const accountName = normalizeSelectedAccountResourceName(req.query.accountName);
-    const locations = await previewGoogleLocations(req.user.user_id, accountName);
+    const locations = await previewGoogleLocations(req.user.user_id, accountName, { integrationId: req.query.integrationId });
     return sendSuccess(res, { data: { locations }, message: "Google locations loaded" });
   } catch (error) {
     return configurationFailure(res, error, "locations/preview");
@@ -315,7 +330,7 @@ export async function resolveSelectedLocationScope(userId, suppliedAccountName, 
   if (!(accounts?.accounts || []).some((account) => account?.name === selection.provider_account_name)) {
     throw Object.assign(new Error("Selected Google account is no longer accessible"), { status: 409, code: "google_selection_revalidation_required" });
   }
-  return { accountName: selection.provider_account_name, integrationId: integration.id, access_token, integ: integration };
+  return { accountName: selection.provider_account_name, integrationId: integration.id, access_token, integ: integration, selection };
 }
 
 export function selectProviderLocationsForImport(providerLocations, body) {
@@ -362,10 +377,9 @@ router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
     const state = {
       ...toSelectionState(selection, canonical),
       identityEmail: canonical.integration?.provider_email || selectedIntegration?.provider_email || null,
-      canDisconnect: Boolean(selection && selectedIntegration && !selection.disconnected_at &&
-        Number.isFinite(new Date(selection.validated_at || NaN).getTime())),
+      canDisconnect: Boolean(canonical.integration || selectedIntegration),
     };
-    if (selection && state.selectionStatus === "valid") {
+    if (selection && !Array.isArray(selection.workspaces) && state.selectionStatus === "valid") {
       try {
         const { access_token } = await ensureAccessToken(canonical.integration);
         const accounts = await listAccounts(access_token,
@@ -402,6 +416,57 @@ router.get("/selection", authenticate, syncRateLimit, async (req, res) => {
   }
 });
 
+router.get("/connections", authenticate, syncRateLimit, async (req, res) => {
+  try {
+    const userId = req.user.user_id;
+    const [identities, selection] = await Promise.all([listGoogleConnections(userId), getGoogleSelection(userId)]);
+    return sendSuccess(res, {
+      data: { connections: identities.map((item) => ({
+        id: item.id, email: item.provider_email || null,
+        status: item.connection_status === "disconnected" || item.active === false ? "disconnected"
+          : item.needs_reauth ? "reauth_required" : "connected",
+        savedAccountCount: selection?.workspaces?.filter((row) => row.integration_id === item.id).length ??
+          Number(selection?.integration_id === item.id && Boolean(selection.provider_account_name)),
+      })), activeIntegrationId: selection?.integration_id ?? null, version: selection?.version ?? null },
+      message: "Google identities loaded",
+    });
+  } catch {
+    return googleError(res, 500, "google_connections_load_failed", "Unable to load Google identities.");
+  }
+});
+
+router.put("/active", authenticate, mutationRateLimit, async (req, res) => {
+  try {
+    const { integrationId, expectedVersion } = req.body ?? {};
+    if (typeof integrationId !== "string" || !integrationId.trim()) {
+      return googleError(res, 400, "invalid_google_integration", "integrationId is required.");
+    }
+    const userId = req.user.user_id;
+    const current = await getGoogleSelection(userId);
+    const verifiedAccounts = new Map();
+    const workspaces = (current?.version ?? null) === (expectedVersion ?? null)
+      ? await workspacesForIdentitySwitch(current, userId)
+      : [];
+    const remembered = lastGoogleWorkspace(workspaces, integrationId);
+    if (remembered?.location_names.length && !validGoogleDate(remembered.validated_at)) {
+      const integration = await getGoogleIntegrationById(userId, integrationId);
+      if (integration?.provider_subject === remembered.provider_subject && !integration.needs_reauth) {
+        const { access_token } = await ensureAccessToken(integration);
+        const options = { beforeRequest: () => assertCurrentGoogleIntegration(integration) };
+        const { accounts } = await listAccounts(access_token, options);
+        if ((accounts || []).some(({ name }) => name === remembered.provider_account_name)) {
+          const { locations } = await listLocations(access_token, remembered.provider_account_name, options);
+          verifiedAccounts.set(remembered.provider_account_name, new Set((locations || []).map(({ name }) => name)));
+        }
+      }
+    }
+    const selection = await switchGoogleIdentity({ userId, integrationId, expectedVersion, verifiedAccounts });
+    return sendSuccess(res, { data: selection, message: "Active Google identity updated" });
+  } catch (error) {
+    return configurationFailure(res, error, "active");
+  }
+});
+
 router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
   try {
     const userId = String(req.user?.user_id || "").trim();
@@ -411,7 +476,7 @@ router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
       return googleError(res, 400, "bad_request", "integrationId and providerAccountName are required");
     }
     const { canonical, selection: currentSelection } = await selectionContext(userId);
-    if (currentSelection?.disconnected_at || connectionEpoch(canonical.integration)) {
+    if (currentSelection?.disconnected_at) {
       return googleError(res, 409, "google_configuration_required", "Save verified locations through Google configuration.");
     }
     if (canonical.status === "migration_required") {
@@ -428,6 +493,19 @@ router.put("/selection", authenticate, mutationRateLimit, async (req, res) => {
     const accounts = await listAccounts(access_token, { beforeRequest: () => assertCurrentGoogleIntegration(integration) });
     if (!(accounts?.accounts || []).some((account) => account?.name === accountName)) {
       return googleError(res, 403, "google_account_not_accessible", "Google account is not accessible through this identity");
+    }
+    if (Array.isArray(currentSelection?.workspaces)) {
+      const workspace = googleWorkspace(currentSelection, integration, accountName);
+      if (!workspace?.location_names.length) {
+        return googleError(res, 409, "google_configuration_required", "Save locations for the Google business account first.");
+      }
+      const { locations } = await listLocations(access_token, accountName,
+        { beforeRequest: () => assertCurrentGoogleIntegration(integration) });
+      const configured = await saveGoogleConfiguration({
+        userId, accountName, integration, expectedVersion: req.body?.expectedVersion,
+        locations: resolveConfigurationLocations((locations || []).map(normalizeLocation), workspace.location_names),
+      });
+      return sendSuccess(res, { data: configured.selection, message: "Google account selection saved" });
     }
     const selection = await saveGoogleSelection({
       userId,
@@ -477,8 +555,25 @@ router.get('/start', authenticate, oauthRateLimit, async (req, res) => {
   const ru = computeRedirectUri(req);
 
   // Put redirect_uri inside state so callback uses the same value (prevents port/host mismatch)
-  const selection = await getGoogleSelection(u.user_id);
-  const state = signJwt({ uid: u.user_id, ru, gv: selection?.version ?? null, purpose: "gbp_connect" }, { expiresIn: '10m' });
+  const identityId = req.query.integrationId;
+  let selection;
+  let identity;
+  try {
+    selection = await getGoogleSelection(u.user_id);
+    if (identityId !== undefined) {
+      if (typeof identityId !== "string" || !identityId) {
+        return googleError(res, 400, "invalid_google_integration", "Invalid Google identity.");
+      }
+      identity = await (await col("integrations")).findOne({
+        user_id: u.user_id, provider: "google", id: identityId, provider_subject: { $type: "string" },
+      }, { projection: { provider_subject: 1, provider_email: 1 } });
+      if (!identity) return googleError(res, 404, "invalid_google_integration", "Google identity not found.");
+    }
+  } catch {
+    return googleError(res, 503, "google_connection_unavailable", "Unable to start the Google connection. Try again shortly.");
+  }
+  const state = signJwt({ uid: u.user_id, ru, gv: selection?.version ?? null,
+    ...(identity && { subToReconnect: identity.provider_subject }), purpose: "gbp_connect" }, { expiresIn: '10m' });
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -486,10 +581,11 @@ router.get('/start', authenticate, oauthRateLimit, async (req, res) => {
     response_type: 'code',
     scope: SCOPES,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: identity ? 'consent' : 'consent select_account',
     include_granted_scopes: 'true',
     state,
   });
+  if (identity?.provider_email) params.set("login_hint", identity.provider_email);
 
   auditSuccess(req, "google.oauth.start", {
     actor_user_id: u.user_id,
@@ -519,12 +615,14 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
 
     let ru;
     let selectionVersion;
+    let subToReconnect;
     try {
       const st = verifyJwt(String(state));
       if (st?.purpose !== "gbp_connect" || !(st.gv === null || Number.isSafeInteger(st.gv))) throw new Error("bad_state");
       uid = st?.uid;
       ru = st?.ru;
       selectionVersion = st.gv;
+      subToReconnect = st.subToReconnect;
     } catch {
       await auditFailure(req, "google.oauth.callback", {
         target_type: "integration",
@@ -583,7 +681,7 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
 
     const tok = await tokRes.json();
 
-    if (!tok.id_token) {
+    if (!tok.id_token || !tok.access_token) {
       console.error('[integrations.google/callback] missing id_token');
       await auditFailure(req, "google.oauth.callback", {
         actor_user_id: uid,
@@ -613,19 +711,16 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
       return res.redirect(`${postConnectRedirect()}?google=fail&reason=bad_id_token`);
     }
 
-    // Preserve refresh_token for SAME identity
-    let prev = {};
-    try {
-      const existing = await getGoogleIntegrationBySubject(uid, sub);
-      if (existing?.secrets_json) prev = decJson(existing.secrets_json || "{}") || {};
-    } catch { }
+    if (subToReconnect && subToReconnect !== sub) {
+      return res.redirect(`${postConnectRedirect()}?google=fail&reason=identity_mismatch`);
+    }
 
     const expiresInSec = Number(tok.expires_in || 3600);
     const expiryDateSec = Math.floor(Date.now() / 1000) + expiresInSec;
 
     const secrets = {
       access_token: tok.access_token,
-      refresh_token: tok.refresh_token || prev.refresh_token || null,
+      refresh_token: tok.refresh_token || null,
 
       // Store in SECONDS to match ensureAccessToken()
       expiry_date: expiryDateSec,
@@ -633,42 +728,50 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
       scope: tok.scope,
       token_type: tok.token_type || 'Bearer',
       id_token: tok.id_token,
-      email: email || prev.email || null,
-      sub: sub || prev.sub || null,
+      email,
+      sub,
     };
 
     await ensureGoogleIntegrationIndexes();
 
-    let savedIntegration = null;
-    try {
-      savedIntegration = await upsertGoogleIntegration(uid, {
+    const previousIdentity = await (await col("integrations")).findOne({
+      user_id: uid, provider: "google", provider_subject: sub, connection_status: "disconnected",
+    }, { projection: { id: 1 } });
+    const verifiedAccounts = new Map();
+    if (previousIdentity) {
+      const workspaces = (await legacyGoogleWorkspaces(selection, await col("locations")))
+        .filter((row) => row.integration_id === previousIdentity.id && row.provider_subject === sub && row.location_names.length);
+      if (workspaces.length) {
+        try {
+          const { accounts } = await listAccounts(tok.access_token);
+          for (const workspace of workspaces) {
+            const account = workspace.provider_account_name;
+            if (!(accounts || []).some(({ name }) => name === account)) continue;
+            try {
+              const { locations } = await listLocations(tok.access_token, account);
+              verifiedAccounts.set(account, new Set((locations || []).map(({ name }) => name)));
+            } catch {
+              // Leave this account suspended if Google could not verify the saved locations.
+            }
+          }
+        } catch {
+          // Keep the linked identity available for explicit revalidation in Integrations.
+        }
+      }
+    }
+    const savedIntegration = await upsertGoogleIntegration(uid, {
         provider: "google",
-        provider_email: email || prev.email || null,
-        provider_subject: sub || prev.sub || null,
+        provider_email: email,
+        provider_subject: sub,
         needs_reauth: false,
         revoked_at: null,
         reauth_reason: null,
         scopes: (tok.scope || "").split(" ").filter(Boolean),
-        secrets_json: encJson({ ...prev, ...secrets }),
-      }, { selectionVersion });
-    } catch (e) {
-      if (e?.code === 11000 && e?.keyPattern?.user_id === 1 && e?.keyPattern?.provider === 1) {
-        console.warn("[integrations.google/callback] duplicate on {user_id,provider}; fixing indexes and retrying once");
-        await ensureGoogleIntegrationIndexes();
-        savedIntegration = await upsertGoogleIntegration(uid, {
-          provider: "google",
-          provider_email: email || prev.email || null,
-          provider_subject: sub || prev.sub || null,
-          needs_reauth: false,
-          revoked_at: null,
-          reauth_reason: null,
-          scopes: (tok.scope || "").split(" ").filter(Boolean),
-          secrets_json: encJson({ ...prev, ...secrets }),
-        }, { selectionVersion });
-      } else {
-        throw e;
-      }
-    }
+        secrets_json: encJson(secrets),
+      }, {
+        selectionVersion,
+        restoreWorkspaces: (current, integration, session) => restoreGoogleWorkspaces(current, integration, verifiedAccounts, session),
+      });
 
     await auditSuccess(req, "google.oauth.callback", {
       actor_user_id: uid,
@@ -687,7 +790,10 @@ router.get('/callback', oauthRateLimit, async (req, res) => {
       provider: "google",
       metadata: { reason: e?.code || "server_error" },
     });
-    return res.redirect(`${postConnectRedirect()}?google=fail&reason=server_error`);
+    const reason = e?.code === "google_disconnected" || e?.code === 11000 ? "selection_changed" :
+      e?.code === "google_legacy_index_requires_review" ? "legacy_index_requires_review" :
+      e?.code === "google_offline_access_required" ? "offline_access_required" : "server_error";
+    return res.redirect(`${postConnectRedirect()}?google=fail&reason=${reason}`);
   }
 });
 
@@ -731,7 +837,7 @@ router.get('/accounts', authenticate, syncRateLimit, async (req, res) => {
   {
     try {
       const { canonical } = await selectionContext(uid);
-      if (canonical.status !== "connected") {
+      if (canonical.status !== "connected" || (req.query.integrationId && req.query.integrationId !== canonical.integration.id)) {
         return googleError(res, 409, canonical.status === "migration_required"
           ? "google_identity_migration_required" : "google_selection_revalidation_required",
         "A canonical Google identity is required");
@@ -804,81 +910,21 @@ router.post('/locations/import', authenticate, syncRateLimit, async (req, res) =
     const selectedScope = await resolveSelectedLocationScope(req.user.user_id, accountName, integrationId);
     accountName = selectedScope.accountName || accountName;
     const { access_token, integ } = selectedScope;
-    if (connectionEpoch(integ)) {
-      return googleError(res, 409, "google_configuration_required", "Save verified locations through Google configuration.");
-    }
-    if (!integ) {
-      await auditFailure(req, "google.locations.import", {
-        target_type: "location",
-        provider: "google",
-        metadata: { accountName, reason: "no_integration" },
-      });
-      return googleError(res, 404, 'no_integration', 'Google connection not found')
-    }
-
     const data = await listLocations(access_token, accountName,
       { beforeRequest: () => assertCurrentGoogleIntegration(integ) });
-
-    const list = selectProviderLocationsForImport(data.locations, req.body)
-    const locations = await col('locations')
-    const preferences = await col("google_user_preferences");
-    const filter = { user_id: req.user.user_id, integration_id: integ.id, provider_subject: integ.provider_subject,
-      provider_account_name: accountName, disconnected_at: null, validated_at: { $ne: null } };
-    const importLocations = async (session) => {
-      let inserted = 0
-      let updated = 0
-      let conflicted = 0
-
-      for (const loc of list) {
-        const norm = normalizeLocation(loc)
-
-        const doc = {
-          user_id: req.user.user_id,
-          provider: 'google',
-          provider_account_name: accountName,     // accounts/xxx
-          provider_location_name: norm.name,      // locations/yyy
-          status: 'active',
-
-          title: norm.title,
-          storeCode: norm.storeCode,
-          websiteUri: norm.websiteUri,
-          primaryPhone: norm.primaryPhone,
-          address: norm.address,
-          mapsUri: norm.mapsUri,
-          placeId: norm.placeId,
-
-          updated_at: new Date(),
-          integration_id: integ.id,
-        }
-
-        const identity = { user_id: req.user.user_id, provider: 'google', provider_location_name: doc.provider_location_name };
-        {
-          const outcome = await upsertSelectedLocationAtomic({
-            collection: locations,
-            identity,
-            document: doc,
-            newId: crypto.randomUUID(),
-            session,
-          });
-          if (outcome === "inserted") inserted++;
-          else if (outcome === "updated") updated++;
-          else conflicted++;
-        }
-      }
-      return { inserted, updated, conflicted };
-    };
-    let responseData;
-    try {
-      responseData = await withMongoTransaction(async (session) => {
-        const locked = await preferences.updateOne(filter, { $inc: { google_work_fence: 1 } }, { session });
-        if (locked.matchedCount !== 1) throw disconnectedError();
-        return importLocations(session);
-      });
-    } catch (error) {
-      if (!isStandaloneTransactionError(error)) throw error;
-      if (!await preferences.findOne(filter)) throw disconnectedError();
-      responseData = await importLocations();
-    }
+    const requested = selectProviderLocationsForImport(data.locations, req.body).map(normalizeLocation);
+    const workspaces = await legacyGoogleWorkspaces(selectedScope.selection, await col("locations"));
+    const workspace = googleWorkspace({ workspaces }, integ, accountName);
+    const names = validateLocationNames([...new Set([
+      ...(workspace?.location_names ?? []),
+      ...requested.map(({ name }) => name),
+    ])]);
+    const configuration = await saveGoogleConfiguration({
+      userId: req.user.user_id, integration: integ, accountName,
+      expectedVersion: req.body?.expectedVersion ?? selectedScope.selection.version,
+      locations: resolveConfigurationLocations((data.locations || []).map(normalizeLocation), names),
+    });
+    const responseData = { ...configuration.imports, conflicted: 0 };
 
     await auditSuccess(req, "google.locations.import", {
       target_type: "location",

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import Integrations from "../pages/private/Integrations";
@@ -14,6 +15,8 @@ vi.mock("../services/integrations.service", () => ({
   googleConnectUrl: "/google/connect",
   integrationsEndpoints: {
     getSelection: vi.fn(),
+    getConnections: vi.fn(),
+    switchIdentity: vi.fn(),
     getAccounts: vi.fn(),
     getAccountLocations: vi.fn(),
     saveConfiguration: vi.fn(),
@@ -47,7 +50,7 @@ const checkboxes = () => [...container.querySelectorAll("[type=checkbox]")];
 
 async function render(selection = savedAccount) {
   endpoints.getSelection.mockResolvedValue({ data: selection });
-  await act(async () => root.render(<Integrations />));
+  await act(async () => root.render(<MemoryRouter><Integrations /></MemoryRouter>));
 }
 
 async function changeAccount(accountName) {
@@ -69,6 +72,9 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   useNotify.mockReturnValue({ notify });
   useLocation.mockReturnValue({ refreshLocations });
+  endpoints.getConnections.mockResolvedValue({ data: { connections: [
+    { id: "canonical", email: "owner@example.test", status: "connected", savedAccountCount: 1 },
+  ] } });
   endpoints.getAccounts.mockResolvedValue({ data: { accounts } });
   endpoints.getAccountLocations.mockResolvedValue({ data: { locations } });
   container = document.createElement("div");
@@ -90,7 +96,7 @@ test("loads locations before the first save and sends only the checked locations
   expect(container.textContent).toContain("owner@example.test");
   expect(endpoints.getAccountLocations).not.toHaveBeenCalled();
   await changeAccount("accounts/1");
-  expect(endpoints.getAccountLocations).toHaveBeenCalledWith({ accountName: "accounts/1" }, expect.any(AbortSignal));
+  expect(endpoints.getAccountLocations).toHaveBeenCalledWith({ accountName: "accounts/1", integrationId: "canonical" }, expect.any(AbortSignal));
   expect(button("Save Configuration").disabled).toBe(true);
   expect(refreshLocations).not.toHaveBeenCalled();
   await click(checkboxes()[1]);
@@ -100,7 +106,7 @@ test("loads locations before the first save and sends only the checked locations
   expect(endpoints.saveConfiguration).toHaveBeenCalledExactlyOnceWith({
     integrationId: "canonical", providerAccountName: "accounts/1", locationNames: ["locations/2"],
   });
-  expect(endpoints.getSelection).toHaveBeenCalledTimes(2);
+  expect(endpoints.getSelection).toHaveBeenCalledTimes(1);
   expect(refreshLocations).toHaveBeenCalledTimes(1);
   expect(notify.msgSuccess).toHaveBeenCalledTimes(1);
   expect(checkboxes()[1].closest("label").textContent).toContain("Imported");
@@ -155,9 +161,9 @@ test("preserves checked locations on provider errors and refreshes the version a
   await click(button("Save Configuration"));
   expect(notify.msgWarning).toHaveBeenCalledTimes(1);
   expect(container.textContent).toContain("Saved account Account Two");
-  expect(checkboxes().map(({ checked }) => checked)).toEqual([true, true]);
+  expect(checkboxes().map(({ checked }) => checked)).toEqual([true, false]);
   expect(notify.msgSuccess).not.toHaveBeenCalled();
-  expect(refreshLocations).not.toHaveBeenCalled();
+  expect(refreshLocations).toHaveBeenCalledOnce();
 });
 
 test("confirms disconnect, disables repeated submits and reloads account and location state", async () => {
@@ -182,7 +188,7 @@ test("confirms disconnect, disables repeated submits and reloads account and loc
   endpoints.getSelection.mockResolvedValue({ data: disconnected });
   await act(async () => pending.resolve({ data: disconnected, message: "Disconnected" }));
   expect(dialog.open).toBe(false);
-  expect(button("Connect Google")).toBeDefined();
+  expect(button("Connect another Google identity")).toBeDefined();
   expect(checkboxes()).toHaveLength(0);
   expect(endpoints.getSelection).toHaveBeenCalledTimes(2);
   expect(refreshLocations).toHaveBeenCalledOnce();
@@ -207,8 +213,37 @@ test("handles a reauth-required connection, allows retry and reloads a conflict 
   expect(refreshLocations).toHaveBeenCalledOnce();
 });
 
-test("does not offer disconnect for ambiguous identities or claim recovery before completion", async () => {
+test("allows explicit identity choice when there is no migrated active selection", async () => {
   await render({ connected: false, canDisconnect: false, selectionStatus: "migration_required" });
-  expect(container.querySelector("section").textContent).not.toContain("Disconnect Google");
-  expect(button("Connect Google")).toBeUndefined();
+  expect(container.textContent).toContain("Choose the Google identity you want to use");
+  expect(button("Use identity")).toBeDefined();
+  expect(button("Connect another Google identity")).toBeDefined();
+});
+
+test("restores each identity's saved account and checks only saved, nonconflicting locations", async () => {
+  endpoints.getConnections.mockResolvedValue({ data: { connections: [
+    { id: "canonical", email: "owner@example.test", status: "connected", savedAccountCount: 1 },
+    { id: "second", email: "another@example.test", status: "connected", savedAccountCount: 1 },
+  ] } });
+  const second = { connected: true, integrationId: "second", providerAccountName: "accounts/2", version: 2 };
+  endpoints.switchIdentity.mockResolvedValueOnce({ data: second })
+    .mockResolvedValueOnce({ data: { ...savedAccount, version: 3 } });
+  endpoints.getAccountLocations.mockImplementation(async ({ integrationId }) => ({
+    data: { locations: integrationId === "second" ? [
+      { name: "locations/3", title: "Saved B", imported: true, selected: true },
+      { name: "locations/2", title: "Already bound", bindingConflict: true },
+    ] : locations },
+  }));
+  await render();
+  await click(button("Use identity"));
+  expect(endpoints.switchIdentity).toHaveBeenNthCalledWith(1, { integrationId: "second", expectedVersion: 1 });
+  expect(container.querySelector("#google-account").value).toBe("accounts/2");
+  expect(checkboxes().map(({ checked, disabled }) => [checked, disabled])).toEqual([[true, false], [false, true]]);
+  expect(container.textContent).not.toContain("Cafe");
+  await click(button("Use identity"));
+  expect(endpoints.switchIdentity).toHaveBeenNthCalledWith(2, { integrationId: "canonical", expectedVersion: 2 });
+  expect(container.querySelector("#google-account").value).toBe("accounts/1");
+  expect(container.textContent).toContain("Cafe");
+  expect(endpoints.disconnectGoogle).not.toHaveBeenCalled();
+  expect(refreshLocations).toHaveBeenCalledTimes(2);
 });

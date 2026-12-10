@@ -36,7 +36,7 @@ test("preview validates the canonical identity and requested account independent
   await assert.rejects(resolvePreviewAccount("user-1", "accounts/3", null, dependencies), { code: "google_account_not_accessible" });
 });
 
-test("preview only reads local imported status from the previewed account and user", async () => {
+test("preview distinguishes selected locations from claimed bindings without exposing another identity", async () => {
   const response = await previewGoogleLocations("user-1", "accounts/2", {
     resolveAccount: async () => ({ integration, access_token: "token" }),
     fetchLocations: async (token, account) => {
@@ -48,14 +48,19 @@ test("preview only reads local imported status from the previewed account and us
       ] };
     },
     collection: async (name) => {
+      if (name === "google_user_preferences") return { findOne: async () => ({
+        workspaces: [{ integration_id: "int-1", provider_subject: "sub-1", provider_account_name: "accounts/2", location_names: [] }],
+      }) };
       assert.equal(name, "locations");
       return {
         find: (filter) => {
           assert.deepEqual(filter, {
-            user_id: "user-1", provider: "google", integration_id: "int-1",
-            provider_account_name: "accounts/2", provider_location_name: { $in: ["locations/1", "locations/2"] },
+            provider: "google", provider_location_name: { $in: ["locations/1", "locations/2"] },
           });
-          return { toArray: async () => [{ provider_location_name: "locations/2" }] };
+          return { toArray: async () => [
+            { provider_location_name: "locations/1", user_id: "other-user", integration_id: "other-identity", provider_account_name: "accounts/999" },
+            { provider_location_name: "locations/2", user_id: "user-1", integration_id: "int-1", provider_account_name: "accounts/2" },
+          ] };
         },
       };
     },
@@ -64,6 +69,9 @@ test("preview only reads local imported status from the previewed account and us
     { title: "One", address: "Pune", imported: false },
     { title: "Two", address: null, imported: true },
   ]);
+  assert.equal(response[0].bindingConflict, true);
+  assert.equal(response[1].selected, false);
+  assert.equal(JSON.stringify(response).includes("other-identity"), false);
 });
 
 test("configure accepts only unique, accessible locations and rejects the entire invalid selection", () => {
@@ -82,10 +90,10 @@ function configurationStore({ rows = [], failInsert, integrations = [integration
     collection: async (name) => name === "google_user_preferences" ? {
       findOne: async ({ user_id }, { session }) => session.selection?.user_id === user_id ? session.selection : null,
       insertOne: async (selection, { session }) => { session.selection = selection; },
-      findOneAndUpdate: async ({ user_id, version }, { $set, $inc }, { session }) => {
-        if (session.selection?.user_id !== user_id || session.selection?.version !== version) return { value: null };
-        session.selection = { ...session.selection, ...$set, version: version + $inc.version };
-        return { value: session.selection };
+      updateOne: async ({ user_id, version }, { $set }, { session }) => {
+        if (session.selection?.user_id !== user_id || session.selection?.version !== version) return { matchedCount: 0 };
+        session.selection = { ...session.selection, ...$set };
+        return { matchedCount: 1 };
       },
     } : {
       find: ({ provider, provider_location_name }, { session }) => ({

@@ -50,7 +50,7 @@ import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
 import { checkRecurringPublication, recurrenceWorkIsCurrent } from "../services/scheduledRecurrence.js";
 import { assertScheduleTimezone, requireLocationTimezone } from "../services/locationTimezone.js";
-import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
+import { assertJobEpoch, backgroundGoogleWorkFence, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   assertDomainResourceScope,
@@ -220,13 +220,13 @@ export async function publishPostNow(
   { userId = null, attemptId = crypto.randomUUID(), connectionEpoch, env = process.env } = {},
   {
     posts: suppliedPosts, authorize = authorizePostForPublishing,
-    checkRecurrence = checkRecurringPublication, createFence = googleWorkFence,
+    checkRecurrence = checkRecurringPublication, createFence = backgroundGoogleWorkFence,
     getIntegration = getGoogleIntegrationById, ensureToken = ensureAccessToken, createPost = createLocalPost,
   } = {},
 ) {
   const posts = suppliedPosts || await col("posts");
   const { post: existing, location: loc } = await authorize(
-    { postId, userId, env },
+    { postId, userId, env, background: true },
     { posts },
   );
   assertJobEpoch(loc, connectionEpoch);

@@ -6,7 +6,7 @@ import { generateGbpPost } from "./postAi.js";
 import { requireLocationAiProfile } from "./locationAiProfile.js";
 import { requireUserLocationAccess } from "./ownership.js";
 import { recurrenceWorkIsCurrent, supersededRecurrencePatch } from "./scheduledRecurrence.js";
-import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence } from "./googleConnection.js";
+import { assertJobEpoch, fenceGoogleWrites, GOOGLE_DISCONNECTED, backgroundGoogleWorkFence } from "./googleConnection.js";
 
 function isQuotaError(message) {
   return message.includes("You exceeded your current quota")
@@ -22,14 +22,14 @@ export async function processPostGenerationJob(data = {}, dependencies = {}) {
   const attemptId = (dependencies.randomId || crypto.randomUUID)();
   const claimedAt = dependencies.now ? dependencies.now() : new Date();
   const requireLocation = dependencies.requireLocation || requireUserLocationAccess;
-  const locationAccess = { provider: "google", requireProviderBinding: true, requireCanonicalSelection: true };
+  const locationAccess = { provider: "google", requireProviderBinding: true, requireCanonicalSelection: true, backgroundGoogleWork: true };
   const candidate = await posts.findOne({ id: postId });
   if (candidate?.status !== "draft" || candidate.ai_status !== "pending" || candidate.paused_reason) return { status: "not_claimed" };
   let fence;
   try {
     const location = await requireLocation(candidate.user_id, candidate.location_id, locationAccess);
     assertJobEpoch(location, data.connectionEpoch);
-    const createFence = dependencies.createFence ?? (dependencies.posts ? null : googleWorkFence);
+    const createFence = dependencies.createFence ?? (dependencies.posts ? null : backgroundGoogleWorkFence);
     fence = createFence?.(location);
     posts = fenceGoogleWrites(posts, fence);
   } catch (error) {

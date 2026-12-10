@@ -5,9 +5,9 @@ import { col } from "../lib/mongo.js";
 import { makeQueue } from "../lib/queues.js";
 import { checkRecurringPublication, tickScheduledRecurrence } from "../services/scheduledRecurrence.js";
 import { enqueueGenerate } from "../services/recurrencePlanner.js";
-import { fenceGoogleWrites, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
+import { fenceGoogleWrites, backgroundGoogleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { recoverGoogleWork } from "../services/googleWorkRecovery.js";
-import { requireUserLocationAccess } from "../services/ownership.js";
+import { assertResourceMatchesUserLocation, requireUserLocationAccess } from "../services/ownership.js";
 
 const q = makeQueue("post-publish");
 const JOB_ID = (postId) => `publish_${postId}`;
@@ -38,49 +38,65 @@ async function enqueuePublication(post, location) {
   // worker's publish claim or replacing an existing BullMQ job.
   if (q.opts.connection.status !== "ready") return;
   const epoch = locationEpoch(location);
-  await googleWorkFence(location).check();
+  await backgroundGoogleWorkFence(location).check();
   return q.add("scheduled-publish", { postId: post.id, userId: post.user_id, ...(epoch && { connectionEpoch: epoch }) }, {
     jobId: scopedJobId(JOB_ID(post.id), epoch), attempts: 5, backoff: { type: "exponential", delay: 2000 },
     removeOnComplete: 1000, removeOnFail: 1000,
   }).catch((error) => console.error("[scheduler] recurrence publish enqueue failed", { postId: post.id, code: error?.code }));
 }
 
-function publishingLocation(post) {
-  return requireUserLocationAccess(post.user_id, post.location_id, {
-    provider: "google", requireProviderBinding: true, requireCanonicalSelection: true,
+async function publishingLocation(post) {
+  const location = await requireUserLocationAccess(post.user_id, post.location_id, {
+    provider: "google", requireProviderBinding: true, requireCanonicalSelection: true, backgroundGoogleWork: true,
   });
+  assertResourceMatchesUserLocation(post, location, "post");
+  return location;
 }
 
 cron.schedule("* * * * *", runRecurrenceTick);
 void runRecurrenceTick();
+
+// Historical or deselected work may stay due. Advance past it so one
+// workspace's ineligible rows cannot monopolize the scheduler's bounded scan.
+const publicationCursor = { queued: null, scheduled: null };
+
+async function scanDuePublications(posts, status, now) {
+  const cursor = publicationCursor[status];
+  const filter = {
+    status, paused_reason: null, scheduled_at: { $type: "date", $lte: now },
+    $and: [aiReady, ...(cursor ? [{ $or: [
+      { scheduled_at: { $gt: cursor.scheduled_at } },
+      { scheduled_at: cursor.scheduled_at, _id: { $gt: cursor._id } },
+    ] }] : [])],
+  };
+  const rows = await posts.find(filter).sort({ scheduled_at: 1, _id: 1 }).limit(50).toArray();
+  publicationCursor[status] = rows.length === 50 ? rows.at(-1) : null;
+  return rows;
+}
 
 // Every minute: scheduled -> queued (ONLY if AI is done)
 cron.schedule("* * * * *", async () => {
   try {
     const posts = await col("posts");
     const now = new Date();
-    const recovering = await posts.find({
-      status: "queued", paused_reason: null, scheduled_at: { $type: "date", $lte: now }, ...aiReady,
-    }).sort({ scheduled_at: 1 }).limit(50).toArray();
+    const recovering = await scanDuePublications(posts, "queued", now);
     for (const post of recovering) {
       try {
         const location = await publishingLocation(post);
-        const fence = googleWorkFence(location);
+        const fence = backgroundGoogleWorkFence(location);
         if (await checkRecurringPublication(fenceGoogleWrites(posts, fence), post, now)) await enqueuePublication(post, location);
       } catch (error) {
         if (!error.status) console.error("[scheduler] queued publish check failed", error?.code || error?.name);
       }
     }
 
-    const due = await posts.find({
-      status: "scheduled", paused_reason: null, scheduled_at: { $lte: now }, ...aiReady,
-    }).sort({ scheduled_at: 1 }).limit(50).toArray();
+    const due = await scanDuePublications(posts, "scheduled", now);
 
     for (const post of due) {
       if (typeof post.id !== "string" || !post.id.trim() || typeof post.user_id !== "string" || !post.user_id.trim()) continue;
       try {
         const location = await publishingLocation(post);
-        const fence = googleWorkFence(location);
+        const fence = backgroundGoogleWorkFence(location);
         if (!await checkRecurringPublication(fenceGoogleWrites(posts, fence), post, now) || q.opts.connection.status !== "ready") continue;
         const jobId = scopedJobId(JOB_ID(post.id), locationEpoch(location));
         const existing = await q.getJob(jobId);
