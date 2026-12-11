@@ -23,6 +23,11 @@ import UserProfile from "./pages/private/UserProfile";
 import ChangePassword from "./pages/private/ChangePassword";
 
 import { useAuth } from "./context/auth/useAuth";
+import PrivacyPolicy from "./pages/global/PrivacyPolicy";
+import TermsofService from "./pages/global/TermsofService";
+import UserDataDeletion from "./pages/global/UserDataDeletion";
+import GuestLayout from "./layout/GuestLayout";
+import HomePage from "./pages/global/HomePage";
 
 const GuestWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();
@@ -49,30 +54,36 @@ const App = () => {
   return (
     <BrowserRouter>
       <Routes>
+        <Route element={<GuestLayout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms-of-service" element={<TermsofService />} />
+          <Route path="/user-data" element={<UserDataDeletion />} />
+        </Route>
+
         <Route element={<GuestWrapper />}>
           <Route path="/login" element={<Login />} />
         </Route>
 
         <Route element={<PrivateWrapper />}>
-          <Route path="/" element={<PrivateLayout />}>
-            <Route index element={<Dashboard />} />
-            <Route path="dashboard" element={<Dashboard />} />
-            <Route path="integrations" element={<Integrations />} />
+          <Route element={<PrivateLayout />}>
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/integrations" element={<Integrations />} />
             <Route
-              path="integrations/google/connected"
+              path="/integrations/google/connected"
               element={<Integrations />}
             />
-            <Route path="posts">
+            <Route path="/posts">
               <Route index element={<Posts />} />
               <Route path="add" element={<PostFormPage />} />
               <Route path=":postId/edit" element={<PostFormPage />} />
             </Route>
-            <Route path="reviews" element={<Reviews />} />
-            <Route path="reports" element={<Reports />} />
-            <Route path="ai-profile" element={<AIProfile />} />
-            <Route path="account/profile" element={<UserProfile />} />
-            <Route path="account/security" element={<ChangePassword />} />
-            <Route path="recurrence" element={<RecurranceLab />} />
+            <Route path="/reviews" element={<Reviews />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/ai-profile" element={<AIProfile />} />
+            <Route path="/account/profile" element={<UserProfile />} />
+            <Route path="/account/security" element={<ChangePassword />} />
+            <Route path="/recurrence" element={<RecurranceLab />} />
           </Route>
         </Route>
 
