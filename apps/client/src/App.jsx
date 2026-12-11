@@ -22,12 +22,13 @@ import PostFormPage from "./pages/private/PostFormPage";
 import UserProfile from "./pages/private/UserProfile";
 import ChangePassword from "./pages/private/ChangePassword";
 
-import { useAuth } from "./context/auth/useAuth";
+import HomePage from "./pages/global/HomePage";
+import GuestLayout from "./layout/GuestLayout";
 import PrivacyPolicy from "./pages/global/PrivacyPolicy";
 import TermsofService from "./pages/global/TermsofService";
 import UserDataDeletion from "./pages/global/UserDataDeletion";
-import GuestLayout from "./layout/GuestLayout";
-import HomePage from "./pages/global/HomePage";
+
+import { useAuth } from "./context/auth/useAuth";
 
 const GuestWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();

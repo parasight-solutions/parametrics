@@ -10,10 +10,16 @@ function scheduleInstants(value, timezone) {
   if (!wallTime.isValid()) return [];
   const naive = wallTime.valueOf();
   // Observe offsets on both sides of any nearby transition and round-trip each candidate.
-  const offsets = new Set([-48, -24, 0, 24, 48].map((hours) =>
-    dayjs.utc(naive + hours * HOUR).tz(timezone).utcOffset(),
-  ));
-  return [...offsets].map((offset) => dayjs.utc(naive - offset * 60_000))
+  const offsets = new Set(
+    [-48, -24, 0, 24, 48].map((hours) =>
+      dayjs
+        .utc(naive + hours * HOUR)
+        .tz(timezone)
+        .utcOffset(),
+    ),
+  );
+  return [...offsets]
+    .map((offset) => dayjs.utc(naive - offset * 60_000))
     .filter((instant) => instant.tz(timezone).format(FORMAT) === value);
 }
 
@@ -21,9 +27,15 @@ function getSchedule(value, { timezone, now = Date.now() } = {}) {
   if (!value) return { instant: null };
   if (!timezone) return { error: "Set the location timezone in AI Profile." };
   const matches = scheduleInstants(value, timezone);
-  if (!matches.length) return { error: "Select a valid date and time in the location timezone." };
-  if (matches.length > 1) return { error: "This time occurs twice in the location timezone. Choose a different time." };
-  if (matches[0].valueOf() <= now) return { error: "Schedule must be in the future!" };
+  if (!matches.length)
+    return { error: "Select a valid date and time in the location timezone." };
+  if (matches.length > 1)
+    return {
+      error:
+        "This time occurs twice in the location timezone. Choose a different time.",
+    };
+  if (matches[0].valueOf() <= now)
+    return { error: "Schedule must be in the future!" };
   return { instant: matches[0] };
 }
 

@@ -1,6 +1,7 @@
 import { Link, NavLink, useNavigate } from "react-router-dom";
 
 import CustomButton from "./ui/CustomButton";
+import { useAuth } from "../context/auth/useAuth";
 
 const links = [
   { to: "/", label: "Home", end: true },
@@ -10,6 +11,8 @@ const links = [
 ];
 
 export default function GuestHeader() {
+  const { isAuthenticated } = useAuth();
+
   const navigate = useNavigate();
 
   return (
@@ -40,11 +43,14 @@ export default function GuestHeader() {
             </NavLink>
           ))}
 
-          <CustomButton
-            to="/login"
-            name="Sign in"
-            onClick={() => navigate("/login")}
-          />
+          {isAuthenticated ? (
+            <CustomButton
+              name="Dashboard"
+              onClick={() => navigate("/dashboard")}
+            />
+          ) : (
+            <CustomButton name="Sign in" onClick={() => navigate("/login")} />
+          )}
         </nav>
       </div>
     </header>

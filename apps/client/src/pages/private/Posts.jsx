@@ -26,14 +26,6 @@ import {
   formatDateInAlphaNumericWithTime,
   parseCalendarDate,
 } from "../../utils/dateAndTime";
-import {
-  isProviderPostUrl,
-  openProviderPost,
-} from "../../utils/providerPostUrl";
-import {
-  getPostDeleteErrorMessage,
-  isPostDeleteDisabled,
-} from "../../utils/postDeleteUi";
 
 import useApi from "../../hooks/useApi";
 import useListParams from "../../hooks/useListParams";
@@ -61,6 +53,31 @@ const STATUS_OPTIONS = [
   { label: "Published", value: "published" },
   { label: "Failed", value: "failed" },
 ];
+
+function isProviderPostUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    return new URL(value.trim()).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function openProviderPost(
+  value,
+  openWindow = globalThis.window?.open?.bind(globalThis.window),
+) {
+  if (!isProviderPostUrl(value) || typeof openWindow !== "function")
+    return false;
+
+  const url = value.trim();
+  openWindow(url, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+function isPostDeleteDisabled({ status, postId, deletingPostIds }) {
+  return status === "publishing" || deletingPostIds?.has(postId) === true;
+}
 
 const Posts = () => {
   const { notify } = useNotify();
@@ -160,11 +177,19 @@ const Posts = () => {
         notify.msgSuccess("Post deleted!");
       },
       onError: (error) => {
-        const message = getPostDeleteErrorMessage(error);
+        const message = Number.isInteger(error?.statusCode)
+          ? error?.message || error?.errors?.[0]?.message
+          : null;
+
+        const errorMessage =
+          typeof message === "string" && message.trim()
+            ? message.trim()
+            : "Failed to delete post. Please try again.";
+
         setPostToDelete((target) =>
-          target?.id === postId ? { ...target, error: message } : target,
+          target?.id === postId ? { ...target, error: errorMessage } : target,
         );
-        notify.msgError(message);
+        notify.msgError(errorMessage);
       },
       atLast: () => {
         deletingPostIdsRef.current.delete(postId);
