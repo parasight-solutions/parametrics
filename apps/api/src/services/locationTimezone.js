@@ -35,6 +35,25 @@ export async function requireLocationTimezone(location, { collection = col, sess
   return profile.timezone;
 }
 
+export async function groupLocationsByTimezone(userId, locationIds, { collection = col } = {}) {
+  const groups = new Map();
+  if (!locationIds.length) return groups;
+  const profiles = await collection("location_ai_profiles");
+  const rows = await profiles.find({
+    user_id: userId,
+    location_id: { $in: locationIds },
+    schema_version: LOCATION_AI_PROFILE_SCHEMA_VERSION,
+  }, { projection: { location_id: 1, timezone: 1 } }).toArray();
+  const zones = new Map(rows.map(({ location_id, timezone }) => [location_id, timezone]));
+  for (const id of locationIds) {
+    const timezone = zones.get(id);
+    if (!isLocationTimezone(timezone)) throw timezoneConfigurationRequired();
+    if (!groups.has(timezone)) groups.set(timezone, []);
+    groups.get(timezone).push(id);
+  }
+  return groups;
+}
+
 export async function assertScheduleTimezone(location, timezone, session) {
   if (timezone !== undefined && timezone !== await requireLocationTimezone(location, { session })) {
     throw Object.assign(new Error("The location timezone changed. Reload the post form and choose the time again."), {

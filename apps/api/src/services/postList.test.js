@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { listDateBounds, readListDateRange } from "./listDateRange.js";
 import {
   buildPostListFilter,
   normalizePostListQuery,
@@ -87,4 +88,27 @@ test("Google post fields preserve the resource name and public search URL", () =
       provider_post_url: null,
     },
   );
+});
+test("list date ranges accept optional strict calendar dates", () => {
+  assert.equal(readListDateRange({ startDate: "", endDate: "" }), null);
+  assert.deepEqual(readListDateRange({ startDate: "2028-02-29" }), { start: "2028-02-29", end: null });
+  assert.deepEqual(readListDateRange({ endDate: "2026-03-08" }), { start: null, end: "2026-03-08" });
+  for (const value of ["2026-02-29", "2028-02-30", "2026-1-01", " 2026-01-01", "2026-01-01T00:00:00Z", ["2026-01-01"]]) {
+    assert.throws(() => readListDateRange({ startDate: value }), { status: 400, code: "bad_request" });
+  }
+  assert.throws(() => readListDateRange({ startDate: "2026-01-02", endDate: "2026-01-01" }), /on or before/);
+});
+
+test("inclusive end uses the next local date across DST and fractional offsets", () => {
+  const equalDay = (date, zone, start, end) => {
+    const result = listDateBounds({ start: date, end: date }, zone);
+    assert.equal(result.start.toISOString(), start);
+    assert.equal(result.end.toISOString(), end);
+  };
+  equalDay("2026-03-08", "America/New_York", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z");
+  equalDay("2026-11-01", "America/New_York", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z");
+  equalDay("2026-11-01", "America/Havana", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z");
+  equalDay("2026-03-08", "Asia/Kathmandu", "2026-03-07T18:15:00.000Z", "2026-03-08T18:15:00.000Z");
+  assert.deepEqual(listDateBounds({ start: "2026-03-08", end: null }, "UTC"), { start: new Date("2026-03-08"), end: null });
+  assert.deepEqual(listDateBounds({ start: null, end: "2026-03-08" }, "UTC"), { start: null, end: new Date("2026-03-09") });
 });

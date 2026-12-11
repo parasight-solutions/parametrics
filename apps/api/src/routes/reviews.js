@@ -18,6 +18,8 @@ import {
   normalizeReviewListQuery,
   readReviewListFacet,
 } from "../services/reviewList.js";
+import { listDateBounds, readListDateRange } from "../services/listDateRange.js";
+import { requireLocationTimezone } from "../services/locationTimezone.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
   generateReviewReplySuggestion,
@@ -192,10 +194,14 @@ export async function getReviews(req, res, {
     });
 
     const query = normalizeReviewListQuery(req.query);
+    const range = readListDateRange(req.query);
+    const dateBounds = range && listDateBounds(range,
+      await requireLocationTimezone(loc, { collection: getCollection }));
     const c = await getCollection("reviews");
     const facetResult = await c.aggregate(buildReviewListPipeline({
       baseFilter: reviewScope(loc, { provider: "google" }, env),
       query,
+      dateBounds,
     })).toArray();
     const list = readReviewListFacet(facetResult, query);
 

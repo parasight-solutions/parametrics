@@ -166,6 +166,7 @@ export const LocationProvider = ({ children }) => {
     <LocationContext.Provider
       value={{
         locations: currentScope?.locations ?? [],
+        selectionVersion: currentScope?.selectionVersion,
         locationsLoading: !scopeLoaded && !scopeError,
         handleLocationChange,
         activeLocation: selectedLocation,

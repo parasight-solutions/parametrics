@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Empty } from "antd";
-import { RefreshCcw, Search } from "lucide-react";
+import { Download, RefreshCcw, Search } from "lucide-react";
 
 import ReviewCard from "../../components/reviews/ReviewCard";
 import ReviewCardSkeleton from "../../components/reviews/ReviewCardSkeleton";
+import ListDateFilters from "../../components/ListDateFilters";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
@@ -14,10 +15,13 @@ import CustomSelect from "../../components/ui/CustomSelect";
 import CustomButton from "../../components/ui/CustomButton";
 
 import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
+import { reviewsCsvColumns } from "../../utils/listCsvColumns";
+import { listDateRangeError } from "../../utils/listDateFilters";
 
 import { reviewsEndpoints } from "../../services/reviews.service";
 
 import useApi from "../../hooks/useApi";
+import useCsvExport from "../../hooks/useCsvExport";
 import useListParams from "../../hooks/useListParams";
 
 import { useNotify } from "../../context/notification/useNotify";
@@ -26,6 +30,8 @@ import { useLocation } from "../../context/location/useLocation";
 const DEFAULT_PARAMS = {
   keyword: null,
   status: "all",
+  startDate: "",
+  endDate: "",
   page: 1,
   perPage: 5,
 };
@@ -38,7 +44,13 @@ const STATUS_OPTIONS = [
 
 const Reviews = () => {
   const { notify } = useNotify();
-  const { activeLocation, timezone, setDisbledLocationUpdate } = useLocation();
+  const {
+    activeLocation,
+    timezone,
+    locations,
+    selectionVersion,
+    setDisbledLocationUpdate,
+  } = useLocation();
 
   const { loading, callApi } = useApi();
 
@@ -54,9 +66,28 @@ const Reviews = () => {
     changeParams,
     changeDraftParam,
     applyDraftParams,
+    bulkUpdateParams,
   } = useListParams(DEFAULT_PARAMS, {
     syncWithUrl: true,
-    urlKeys: ["keyword", "status", "page"],
+    urlKeys: ["keyword", "status", "startDate", "endDate", "page"],
+  });
+  const dateError = listDateRangeError(params, activeLocation, timezone);
+  const locationName = locations?.find(
+    ({ id }) => id === activeLocation,
+  )?.title;
+  const {
+    exportCsv,
+    exporting,
+    label: exportLabel,
+  } = useCsvExport({
+    fetchPage: reviewsEndpoints.getReviews,
+    params,
+    locationId: activeLocation,
+    timezone,
+    scopeVersion: selectionVersion,
+    recordsKey: "reviews",
+    columns: reviewsCsvColumns(locationName),
+    onError: notify.msgError,
   });
 
   const fetchReviews = useCallback(() => {
@@ -117,7 +148,7 @@ const Reviews = () => {
   };
 
   useEffect(() => {
-    if (!activeLocation) return;
+    if (!activeLocation || dateError) return;
     const request = { locationId: activeLocation };
     listRequest.current = request;
     fetchReviews();
@@ -126,7 +157,7 @@ const Reviews = () => {
       request.controller?.abort();
       listRequest.current = null;
     };
-  }, [activeLocation, fetchReviews, params]);
+  }, [activeLocation, dateError, fetchReviews, params]);
 
   return (
     <div className="flex flex-col gap-6 text-sm">
@@ -134,14 +165,24 @@ const Reviews = () => {
         heading="Reviews"
         subHeading="Sync Google Business Profile reviews and reply"
       >
-        <CustomButton
-          icon={RefreshCcw}
-          variant="purple_white"
-          name="Sync Reviews"
-          onClick={syncReviews}
-          loading={loading?.syncingReviews}
-          disabled={!activeLocation}
-        />
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <CustomButton
+            icon={Download}
+            variant="purple_white"
+            name={exportLabel}
+            onClick={exportCsv}
+            loading={exporting}
+            disabled={!activeLocation || Boolean(dateError)}
+          />
+          <CustomButton
+            icon={RefreshCcw}
+            variant="purple_white"
+            name="Sync Reviews"
+            onClick={syncReviews}
+            loading={loading?.syncingReviews}
+            disabled={!activeLocation}
+          />
+        </div>
       </PageHeader>
 
       {/* Filters */}
@@ -176,6 +217,14 @@ const Reviews = () => {
           />
         </div>
 
+        <ListDateFilters
+          params={params}
+          changeParams={changeParams}
+          clearDates={() => bulkUpdateParams({ startDate: "", endDate: "" })}
+          error={dateError}
+          help="Dates are inclusive in the selected location’s timezone and use the date the review was created on Google."
+        />
+
         <div className="col-span-12 border-b border-gray-300"></div>
 
         <div className="col-span-12 sm:col-span-6 self-center">
@@ -189,14 +238,15 @@ const Reviews = () => {
       </div>
 
       <div className="flex flex-col gap-3">
-        {loading?.syncingReviews || (activeLocation && !currentResult) ? (
+        {!dateError &&
+        (loading?.syncingReviews || (activeLocation && !currentResult)) ? (
           <div role="status" className="flex flex-col gap-3">
             <span className="sr-only">Loading reviews</span>
             {Array.from({ length: params.perPage }, (_, index) => (
               <ReviewCardSkeleton key={index} />
             ))}
           </div>
-        ) : reviews?.length ? (
+        ) : !dateError && reviews?.length ? (
           reviews?.map((review) => (
             <ReviewCard
               key={review?.id}
@@ -211,7 +261,7 @@ const Reviews = () => {
 
       <Pagination
         currentPage={params?.page}
-        totalPages={pagination?.totalPages ?? 0}
+        totalPages={dateError ? 0 : (pagination?.totalPages ?? 0)}
         onPageChange={(currentPage) => changeParams("page", currentPage)}
       />
     </div>

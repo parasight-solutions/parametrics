@@ -1,3 +1,5 @@
+import { dateRangeMatch, storedInstant } from "./listDateRange.js";
+
 export const REVIEW_LIST_DEFAULT_PER_PAGE = 10;
 export const REVIEW_LIST_MAX_PER_PAGE = 100;
 
@@ -108,9 +110,10 @@ export function buildReviewReplyExpression() {
   };
 }
 
-function matchingStage(query) {
+function matchingStage(query, dateBounds) {
   const conditions = [];
   const replied = buildReviewReplyExpression();
+  if (dateBounds) conditions.push(dateRangeMatch(storedInstant("$createTime"), dateBounds));
 
   if (query.status === "replied") conditions.push({ $expr: replied });
   if (query.status === "unreplied") {
@@ -132,8 +135,8 @@ function matchingStage(query) {
   return [{ $match: conditions.length === 1 ? conditions[0] : { $and: conditions } }];
 }
 
-export function buildReviewListPipeline({ baseFilter, query }) {
-  const match = matchingStage(query);
+export function buildReviewListPipeline({ baseFilter, query, dateBounds }) {
+  const match = matchingStage(query, dateBounds);
   const replied = buildReviewReplyExpression();
   const skip = (query.page - 1) * query.perPage;
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
 import {
+  Download,
   ExternalLink,
   FilePenLine,
   LoaderCircle,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 
 import DataTable from "../../components/DataTable";
+import ListDateFilters from "../../components/ListDateFilters";
 
 import Badge from "../../components/ui/Badge";
 import FormField from "../../components/ui/FormField";
@@ -22,12 +24,16 @@ import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import ActionButton from "../../components/ui/ActionButton";
 
+import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
 import {
-  formatDateInAlphaNumericWithTime,
-  parseCalendarDate,
-} from "../../utils/dateAndTime";
+  isProviderPostUrl,
+  postPublicationInstant,
+  postsCsvColumns,
+} from "../../utils/listCsvColumns";
+import { listDateRangeError } from "../../utils/listDateFilters";
 
 import useApi from "../../hooks/useApi";
+import useCsvExport from "../../hooks/useCsvExport";
 import useListParams from "../../hooks/useListParams";
 
 import { postsEndpoints } from "../../services/posts.service";
@@ -40,6 +46,8 @@ import { BADGE_STATUS_COLORS } from "../../constant";
 const DEFAULT_PARAMS = {
   keyword: null,
   status: "all",
+  startDate: "",
+  endDate: "",
   page: 1,
   perPage: 5,
 };
@@ -53,15 +61,6 @@ const STATUS_OPTIONS = [
   { label: "Published", value: "published" },
   { label: "Failed", value: "failed" },
 ];
-
-function isProviderPostUrl(value) {
-  if (typeof value !== "string" || !value.trim()) return false;
-  try {
-    return new URL(value.trim()).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 
 function openProviderPost(
   value,
@@ -81,7 +80,12 @@ function isPostDeleteDisabled({ status, postId, deletingPostIds }) {
 
 const Posts = () => {
   const { notify } = useNotify();
-  const { activeLocation, timezone, setDisbledLocationUpdate } = useLocation();
+  const {
+    activeLocation,
+    timezone,
+    selectionVersion,
+    setDisbledLocationUpdate,
+  } = useLocation();
 
   const navigate = useNavigate();
 
@@ -118,9 +122,25 @@ const Posts = () => {
     changeParams,
     changeDraftParam,
     applyDraftParams,
+    bulkUpdateParams,
   } = useListParams(DEFAULT_PARAMS, {
     syncWithUrl: true,
-    urlKeys: ["keyword", "status", "page"],
+    urlKeys: ["keyword", "status", "startDate", "endDate", "page"],
+  });
+  const dateError = listDateRangeError(params, activeLocation, timezone);
+  const {
+    exportCsv,
+    exporting,
+    label: exportLabel,
+  } = useCsvExport({
+    fetchPage: postsEndpoints.getPosts,
+    params,
+    locationId: activeLocation,
+    timezone,
+    scopeVersion: selectionVersion,
+    recordsKey: "posts",
+    columns: postsCsvColumns,
+    onError: notify.msgError,
   });
 
   const fetchPosts = useCallback(() => {
@@ -241,7 +261,7 @@ const Posts = () => {
   };
 
   useEffect(() => {
-    if (!activeLocation) return;
+    if (!activeLocation || dateError) return;
     const request = { locationId: activeLocation };
     listRequest.current = request;
     fetchPosts();
@@ -255,7 +275,7 @@ const Posts = () => {
       request.controller?.abort();
       listRequest.current = null;
     };
-  }, [activeLocation, fetchPosts, params]);
+  }, [activeLocation, dateError, fetchPosts, params]);
 
   const tableHeading = [
     { label: "Summary" },
@@ -292,17 +312,7 @@ const Posts = () => {
     const { title } = location || {};
 
     const isPublished = status === "published";
-    const postedAt =
-      isPublished &&
-      [post.published_at, post.provider_created_at].find(
-        (value) =>
-          typeof value === "string" &&
-          /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):.*(?:Z|[+-]\d{2}:\d{2})$/i.test(
-            value,
-          ) &&
-          parseCalendarDate(value.slice(0, 10)) &&
-          Number.isFinite(Date.parse(value)),
-      );
+    const postedAt = postPublicationInstant(post);
     const isFailed = status === "failed";
     const publishUncertain = paused_reason === "google_publish_uncertain";
     const pauseMessage = {
@@ -415,7 +425,15 @@ const Posts = () => {
         heading="Posts"
         subHeading="Create and publish Google Business Profile updates"
       >
-        <div className="flex items-center justify-end gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <CustomButton
+            icon={Download}
+            variant="purple_white"
+            name={exportLabel}
+            onClick={exportCsv}
+            loading={exporting}
+            disabled={!activeLocation || Boolean(dateError)}
+          />
           <CustomButton
             icon={RefreshCcw}
             variant="purple_white"
@@ -465,6 +483,14 @@ const Posts = () => {
           />
         </div>
 
+        <ListDateFilters
+          params={params}
+          changeParams={changeParams}
+          clearDates={() => bulkUpdateParams({ startDate: "", endDate: "" })}
+          error={dateError}
+          help="Dates are inclusive in each location’s timezone. Published posts use the publish confirmation or Google creation date. Scheduled posts use the scheduled date. Other posts use the record creation date. Posts without the relevant date are excluded."
+        />
+
         <div className="col-span-12 border-b border-gray-300"></div>
 
         <div className="col-span-12 sm:col-span-6 self-center">
@@ -478,14 +504,14 @@ const Posts = () => {
       </div>
 
       <DataTable
-        loading={Boolean(activeLocation && !currentResult)}
+        loading={Boolean(activeLocation && !currentResult && !dateError)}
         tableHeading={tableHeading}
-        tableBody={tableBody}
+        tableBody={dateError ? [] : tableBody}
       />
 
       <Pagination
         currentPage={params?.page}
-        totalPages={pagination?.totalPages ?? 0}
+        totalPages={dateError ? 0 : (pagination?.totalPages ?? 0)}
         onPageChange={(currentPage) => changeParams("page", currentPage)}
       />
 

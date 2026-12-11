@@ -1,3 +1,5 @@
+import { dateRangeMatch, storedInstant } from "./listDateRange.js";
+
 export const POST_LIST_DEFAULT_PER_PAGE = 10;
 export const POST_LIST_MAX_PER_PAGE = 100;
 
@@ -99,4 +101,14 @@ export function buildPostListFilter({
   }
 
   return filter;
+}
+export function postDateMatch(bounds) {
+  return dateRangeMatch({ $switch: {
+    branches: [
+      { case: { $eq: ["$status", "published"] },
+        then: { $ifNull: [storedInstant("$published_at"), storedInstant("$provider_created_at")] } },
+      { case: { $eq: ["$status", "scheduled"] }, then: storedInstant("$scheduled_at") },
+    ],
+    default: storedInstant("$created_at"),
+  } }, bounds);
 }

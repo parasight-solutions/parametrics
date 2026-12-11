@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { MongoClient } from "mongodb";
 
 import { getPosts, listAuthorizedPostLocations } from "./posts.js";
+import { getReviews } from "./reviews.js";
+import { LOCATION_AI_PROFILE_SCHEMA_VERSION } from "../services/locationAiProfile.js";
 
 function response() {
   return {
@@ -161,4 +165,80 @@ test("location-first all-mode uses owned locations and does not consult organiza
     },
   });
   assert.deepEqual(locations.map((item) => item.id), ["loc-owned"]);
+});
+
+test("bounded Posts and Reviews queries use authorized location days before paging in MongoDB", {
+  skip: process.env.LIST_DATE_MONGO_TEST !== "1",
+}, async () => {
+  const client = new MongoClient("mongodb://127.0.0.1:27031", { serverSelectionTimeoutMS: 3000 });
+  const db = client.db(`list_dates_${randomUUID().replaceAll("-", "")}`);
+  const india = { id: "india", user_id: "owner", timezone: "Asia/Kolkata" };
+  const usa = { id: "usa", user_id: "owner", timezone: "America/New_York" };
+  const common = { location_id: india.id, user_id: "owner", summary: "Blue sky", created_at: new Date("2026-03-08T02:00:00Z") };
+  const published = { ...common, status: "published" };
+  const base = {
+    getCollection: async (name) => db.collection(name),
+    requireAccess: async ({ userId, locationId }) => {
+      const location = [india, usa].find((row) => row.id === locationId && row.user_id === userId);
+      if (!location) throw Object.assign(new Error("Location not found"), { status: 404, code: "not_found" });
+      return { location };
+    },
+    listAuthorizedLocations: async () => [india, usa],
+  };
+  async function list(handler, params) {
+    const res = response();
+    await handler({ user: { user_id: "owner" }, query: { startDate: "2026-03-08", endDate: "2026-03-08", ...params } }, res, base);
+    return res;
+  }
+  try {
+    await db.collection("locations").insertMany([india, usa]);
+    await db.collection("location_ai_profiles").insertMany([india, usa].map((row) => ({
+      user_id: row.user_id, location_id: row.id, timezone: row.timezone, schema_version: LOCATION_AI_PROFILE_SCHEMA_VERSION,
+    })));
+    await db.collection("posts").insertMany([
+      { ...published, id: "ack", published_at: new Date("2026-03-08T02:00:00Z"), provider_created_at: "2026-03-07T00:00:00Z" },
+      { ...published, id: "provider", published_at: "2026-02-30T00:00:00Z", provider_created_at: "2026-03-08T23:59:59.999123456+05:30" },
+      { ...published, id: "usa-on-day", location_id: usa.id, published_at: "2026-03-08T05:00:00Z" },
+      { ...published, id: "usa-outside", location_id: usa.id, published_at: "2026-03-08T02:00:00Z" },
+      { ...published, id: "unconfirmed", published_at: 1772946000000 },
+      { ...published, id: "wrong-keyword", summary: "Red sunset", published_at: common.created_at },
+      { ...published, id: "other-user", user_id: "other", published_at: common.created_at },
+      { ...published, id: "other-location", location_id: "hidden", published_at: common.created_at },
+      { ...common, id: "scheduled", status: "scheduled", scheduled_at: "2026-03-08T23:59:59+05:30" },
+      { ...common, id: "scheduled-outside", status: "scheduled", scheduled_at: "2026-03-09T00:00:00+05:30" },
+      { ...common, id: "draft", status: "draft" },
+    ]);
+    const first = await list(getPosts, { locationId: "all", status: "published", keyword: "blue", perPage: "2" });
+    assert.deepEqual(first.body.data?.pagination, { total: 3, totalPages: 2, page: 1, perPage: 2 }, JSON.stringify(first.body));
+    const second = await list(getPosts, { locationId: "all", status: "published", keyword: "blue", perPage: "2", page: "2" });
+    assert.deepEqual([...first.body.data.posts, ...second.body.data.posts].map(({ id }) => id).sort(), ["ack", "provider", "usa-on-day"]);
+    for (const status of ["scheduled", "draft"]) {
+      const res = await list(getPosts, { locationId: india.id, status });
+      assert.deepEqual(res.body.data?.posts.map(({ id }) => id), [status], JSON.stringify(res.body));
+    }
+    assert.equal((await list(getPosts, { locationId: "hidden" })).statusCode, 404);
+
+    const review = { user_id: "owner", location_id: india.id, provider: "google", comment: "Great place", updateTime: "2026-03-23T00:00:00Z" };
+    await db.collection("reviews").insertMany([
+      { ...review, id: "match", createTime: "2026-03-08T23:59:59.999999999+05:30", reviewReply: { comment: "Thanks" } },
+      { ...review, id: "wrong-status", createTime: common.created_at },
+      { ...review, id: "wrong-date", createTime: "2026-03-09T00:00:00+05:30", updateTime: common.created_at, reviewReply: { comment: "Thanks" } },
+      { ...review, id: "invalid", createTime: "2026-02-30T00:00:00Z" },
+      { ...review, id: "missing" },
+      { ...review, id: "cross-user", user_id: "other", createTime: common.created_at, reviewReply: { comment: "Thanks" } },
+    ]);
+    const reviews = await list(getReviews, { locationId: india.id, status: "replied", keyword: "great", perPage: "1" });
+    assert.deepEqual(reviews.body.data?.reviews.map(({ id }) => id), ["match"], JSON.stringify(reviews.body));
+    assert.deepEqual(reviews.body.data.pagination, { total: 1, totalPages: 1, page: 1, perPage: 1 });
+    assert.deepEqual(reviews.body.data.counts, { total: 5, replied: 2, unreplied: 3 });
+    assert.equal((await list(getReviews, { locationId: "hidden" })).statusCode, 404);
+
+    await db.collection("location_ai_profiles").deleteOne({ location_id: india.id });
+    assert.equal((await list(getReviews, { locationId: india.id })).statusCode, 409);
+    assert.equal((await list(getPosts, { locationId: "all" })).statusCode, 409);
+    assert.equal((await list(getPosts, { locationId: india.id, startDate: "", endDate: "" })).statusCode, 200);
+  } finally {
+    if (client.topology?.isConnected()) await db.dropDatabase();
+    await client.close();
+  }
 });

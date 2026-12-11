@@ -28,6 +28,7 @@ import {
   buildPostListFilter,
   createKeywordRegex,
   normalizePostListQuery,
+  postDateMatch,
   providerFieldsFromGooglePost,
   toIsoPostTimestamp,
 } from "../services/postList.js";
@@ -50,7 +51,8 @@ import { buildGoogleRecoveryIdentity, syncGooglePosts } from "../services/postSy
 import { runManualPostSync } from "../services/manualPostSync.js";
 import { parsePostScheduleAt } from "../services/postSchedule.js";
 import { checkRecurringPublication, recurrenceWorkIsCurrent } from "../services/scheduledRecurrence.js";
-import { assertScheduleTimezone, requireLocationTimezone } from "../services/locationTimezone.js";
+import { assertScheduleTimezone, groupLocationsByTimezone, requireLocationTimezone } from "../services/locationTimezone.js";
+import { listDateBounds, readListDateRange } from "../services/listDateRange.js";
 import { assertJobEpoch, backgroundGoogleWorkFence, fenceGoogleWrites, GOOGLE_DISCONNECTED, googleWorkFence, locationEpoch, scopedJobId } from "../services/googleConnection.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import {
@@ -383,6 +385,7 @@ export async function getPosts(req, res, {
     const { keyword, status, page, perPage } = normalizePostListQuery(
       req.query,
     );
+    const dateRange = readListDateRange(req.query);
     const locationId = (req.query.locationId || req.query.location_id || "")
       .toString()
       .trim();
@@ -396,6 +399,7 @@ export async function getPosts(req, res, {
     }
 
     let q;
+    let dateFilter;
     let authorizedLocationIds;
     let lastSyncedAt = null;
     if (locationId === "all") {
@@ -405,6 +409,13 @@ export async function getPosts(req, res, {
       );
       authorizedLocationIds = authorizedLocations.map((location) => location.id);
       q = { user_id: userId, location_id: { $in: authorizedLocationIds } };
+      if (dateRange && authorizedLocationIds.length) {
+        const groups = await groupLocationsByTimezone(userId, authorizedLocationIds, { collection: getCollection });
+        dateFilter = { $or: Array.from(groups, ([timezone, ids]) => ({
+          location_id: { $in: ids },
+          ...postDateMatch(listDateBounds(dateRange, timezone)),
+        })) };
+      }
     } else {
       const { location: loc } = await requireAccess({
         userId,
@@ -414,6 +425,10 @@ export async function getPosts(req, res, {
       });
       authorizedLocationIds = [loc.id];
       q = postScope(loc, {}, env);
+      if (dateRange) {
+        const timezone = await requireLocationTimezone(loc, { collection: getCollection });
+        dateFilter = postDateMatch(listDateBounds(dateRange, timezone));
+      }
       lastSyncedAt = toIsoTimestamp(loc.post_sync?.last_success_at);
     }
 
@@ -443,13 +458,14 @@ export async function getPosts(req, res, {
       status,
       matchingLocationIds,
     });
+    if (dateFilter) q = { $and: [q, dateFilter] };
 
     const skip = (page - 1) * perPage;
     const [total, rows] = await Promise.all([
       postsCol.countDocuments(q),
       postsCol
         .find(q)
-        .sort({ created_at: -1 })
+        .sort({ created_at: -1, _id: -1 })
         .skip(skip)
         .limit(perPage)
         .toArray(),
