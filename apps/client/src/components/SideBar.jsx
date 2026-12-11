@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import { Popover } from "antd";
 import {
   LogOut,
@@ -224,7 +224,9 @@ const SideBar = ({ isOpen, onClose }) => {
     <div className="h-full min-h-0 flex flex-col overflow-hidden border-r border-gray-200">
       {/* Header */}
       <header className="shrink-0 ml-5 px-2.5 py-5 flex items-center">
-        <p className="font-semibold">Parametrics</p>
+        <Link to="/" className="font-semibold hover:text-[#7851A9]">
+          Parametrics
+        </Link>
       </header>
 
       {/* Menus */}
