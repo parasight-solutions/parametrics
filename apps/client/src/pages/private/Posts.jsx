@@ -238,10 +238,10 @@ const Posts = () => {
     { label: "Status" },
     {
       label: timezone ? (
-        <p>
+        <div>
           <p>Scheduled</p>
           <p className="text-xs">({timezone})</p>
-        </p>
+        </div>
       ) : (
         "Scheduled"
       ),
