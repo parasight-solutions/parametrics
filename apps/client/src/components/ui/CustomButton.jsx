@@ -29,13 +29,20 @@ const variants = {
 };
 
 const size = {
+  large: {
+    text: "text-base",
+    icon: 18,
+    padding: "px-4.5 py-2",
+  },
   mid: {
     text: "text-sm",
     icon: 16,
+    padding: "px-4 py-1.5",
   },
   small: {
     text: "text-xs",
     icon: 14,
+    padding: "px-3 py-1",
   },
 };
 
@@ -55,8 +62,8 @@ export default function CustomButton({
   return (
     <button
       {...props}
-      className={`${className} ${size[sizeVariant].text} ${variants[variant]?.text_color} ${variants[variant]?.bg_color} ${variants[variant]?.border}
-      shrink-0 px-4 py-1.5 flex items-center justify-center gap-2 rounded-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all`}
+      className={`${className} ${size[sizeVariant].text} ${size[sizeVariant].padding} ${variants[variant]?.text_color} ${variants[variant]?.bg_color} ${variants[variant]?.border}
+      shrink-0 flex items-center justify-center gap-2 rounded-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-all`}
       disabled={loading || disabled}
     >
       {Icon && (

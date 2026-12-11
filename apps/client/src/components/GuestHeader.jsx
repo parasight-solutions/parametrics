@@ -1,4 +1,6 @@
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+
+import CustomButton from "./ui/CustomButton";
 
 const links = [
   { to: "/", label: "Home", end: true },
@@ -8,13 +10,23 @@ const links = [
 ];
 
 export default function GuestHeader() {
+  const navigate = useNavigate();
+
   return (
     <header className="border-b border-gray-200 bg-white">
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
-        <Link to="/" className="text-xl font-bold tracking-tight text-[#7851A9]" aria-label="ParaMetrics home">
+        <Link
+          to="/"
+          className="text-xl font-bold tracking-tight text-[#7851A9]"
+          aria-label="ParaMetrics home"
+        >
           ParaMetrics
         </Link>
-        <nav aria-label="Public navigation" className="flex flex-wrap items-center gap-3 text-sm sm:gap-5">
+
+        <nav
+          aria-label="Public navigation"
+          className="flex flex-wrap items-center gap-3 text-sm sm:gap-5"
+        >
           {links.map(({ to, label, end }) => (
             <NavLink
               key={to}
@@ -27,9 +39,12 @@ export default function GuestHeader() {
               {label}
             </NavLink>
           ))}
-          <Link to="/login" className="rounded-lg bg-[#7851A9] px-4 py-2 font-medium text-white hover:bg-[#674494]">
-            Sign in
-          </Link>
+
+          <CustomButton
+            to="/login"
+            name="Sign in"
+            onClick={() => navigate("/login")}
+          />
         </nav>
       </div>
     </header>

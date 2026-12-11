@@ -82,25 +82,64 @@ export default function TermsofService() {
   return (
     <article className="mx-auto max-w-4xl">
       <div className="mb-8">
-        <p className="text-sm font-semibold uppercase tracking-widest text-[#7851A9]">Legal information</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">Terms of Service</h1>
+        <p className="text-sm font-semibold uppercase tracking-widest text-[#7851A9]">
+          Legal information
+        </p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">
+          Terms of Service
+        </h1>
         <p className="mt-3 text-sm text-gray-500">Last updated: {UPDATED}</p>
-        <p className="mt-5 text-base leading-7 text-gray-700">These terms explain the responsibilities and limitations that apply when you use ParaMetrics to manage connected business accounts.</p>
+        <p className="mt-5 text-base leading-7 text-gray-700">
+          These terms explain the responsibilities and limitations that apply
+          when you use ParaMetrics to manage connected business accounts.
+        </p>
       </div>
       <div className="rounded-xl border border-gray-200 bg-white px-5 py-7 shadow-sm sm:px-9 sm:py-9">
         <div className="space-y-8">
           {sections.map(({ title, paragraphs, bullets }) => (
             <section key={title} className="space-y-3">
               <h2 className="text-lg font-semibold text-gray-900">{title}</h2>
-              {paragraphs?.map((paragraph) => <p key={paragraph} className="text-sm leading-7 text-gray-700">{paragraph}</p>)}
-              {bullets && <ul className="list-disc space-y-2 pl-5 text-sm leading-7 text-gray-700">
-                {bullets.map((point) => <li key={point}>{point}</li>)}
-              </ul>}
+              {paragraphs?.map((paragraph) => (
+                <p key={paragraph} className="text-sm leading-7 text-gray-700">
+                  {paragraph}
+                </p>
+              ))}
+              {bullets && (
+                <ul className="list-disc space-y-2 pl-5 text-sm leading-7 text-gray-700">
+                  {bullets.map((point) => (
+                    <li key={point}>{point}</li>
+                  ))}
+                </ul>
+              )}
             </section>
           ))}
           <div className="rounded-lg bg-[#F7F5FC] p-4 text-sm leading-7 text-gray-700">
-            <p>Related information: <Link to="/privacy-policy" className="font-semibold text-[#7851A9] underline underline-offset-2">Privacy Policy</Link> and <Link to="/user-data" className="font-semibold text-[#7851A9] underline underline-offset-2">User Data Deletion</Link>.</p>
-            <p className="mt-2">Questions? <a href="mailto:info@parasightsolutions.com?subject=ParaMetrics%20Terms%20Enquiry" className="font-semibold text-[#7851A9] underline underline-offset-2">info@parasightsolutions.com</a></p>
+            <p>
+              Related information:{" "}
+              <Link
+                to="/privacy-policy"
+                className="font-semibold text-[#7851A9] underline underline-offset-2"
+              >
+                Privacy Policy
+              </Link>{" "}
+              and{" "}
+              <Link
+                to="/user-data"
+                className="font-semibold text-[#7851A9] underline underline-offset-2"
+              >
+                User Data Deletion
+              </Link>
+              .
+            </p>
+            <p className="mt-2">
+              Questions?{" "}
+              <a
+                href="mailto:info@parasightsolutions.com?subject=ParaMetrics%20Terms%20Enquiry"
+                className="font-semibold text-[#7851A9] underline underline-offset-2"
+              >
+                info@parasightsolutions.com
+              </a>
+            </p>
           </div>
         </div>
       </div>
