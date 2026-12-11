@@ -1,3 +1,7 @@
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+const MOBILE_REGEX = /^(?=.*\d)\+?[\d ().-]+$/;
+
 const validateWebsite = {
   validate: (value) => {
     if (!value) return true;
@@ -14,4 +18,50 @@ const validateWebsite = {
   },
 };
 
-export { validateWebsite };
+const emailValidation = (requiredMessage = "Email is required!") => ({
+  required: requiredMessage,
+  pattern: {
+    value: EMAIL_REGEX,
+    message: "Enter a valid email address.",
+  },
+});
+
+const passwordValidation = (requiredMessage = "Password is required!") => ({
+  required: requiredMessage,
+  pattern: {
+    value: PASSWORD_REGEX,
+    message:
+      "Password must be at least 8 characters with letters, numbers, and 1 symbol.",
+  },
+});
+
+const confirmPasswordValidation = (
+  requiredMessage = "Confirm Password is required!",
+) => ({
+  required: requiredMessage,
+  validate: (value, fields) =>
+    value === fields.newPassword || "Passwords do not match.",
+});
+
+const mobileValidation = (requiredMessage = "Mobile No. is required!") => ({
+  required: requiredMessage,
+  validate: (value) =>
+    MOBILE_REGEX.test(String(value || "").trim()) ||
+    "Enter a valid mobile number.",
+});
+
+const requiredName = {
+  validate: (value) => {
+    const length = value.trim().length;
+    return length <= 100 || "Use at most 100 characters";
+  },
+};
+
+export {
+  validateWebsite,
+  emailValidation,
+  passwordValidation,
+  confirmPasswordValidation,
+  mobileValidation,
+  requiredName,
+};

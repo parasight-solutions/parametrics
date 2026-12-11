@@ -161,24 +161,42 @@ test("photo upload validates content and limit, replaces safely, and removes onl
 });
 
 test("password change verifies a local hash and atomically invalidates other sessions", async (t) => {
-  const password = await bcrypt.hash("old passphrase", 4);
+  const current = "Old1234!";
+  const first = "New1234!";
+  const second = "New5678!";
+  const password = await bcrypt.hash(current, 4);
   const { request, user } = await fixture(t, {}, { password });
   const change = (currentPassword, newPassword) => request("PATCH", "/password", { currentPassword, newPassword });
-  assert.equal((await change("wrong password", "new passphrase")).body.errors[0].code, "incorrect_current_password");
-  assert.equal((await change("old passphrase", "short")).body.errors[0].code, "invalid_new_password");
-  assert.equal((await change("old passphrase", "old passphrase")).body.errors[0].code, "password_reused");
+  assert.equal((await change("wrong password", first)).body.errors[0].code, "incorrect_current_password");
+  assert.equal((await change(current, current)).body.errors[0].code, "password_reused");
   const attempts = await Promise.all([
-    change("old passphrase", "new passphrase one"),
-    change("old passphrase", "new passphrase two"),
+    change(current, first),
+    change(current, second),
   ]);
   assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409]);
   const winner = attempts.find(({ status }) => status === 200);
   assert.deepEqual(winner.body.data, { requiresLogin: false });
-  assert.ok(await bcrypt.compare(attempts[0] === winner ? "new passphrase one" : "new passphrase two", user.password));
-  assert.doesNotMatch(JSON.stringify(winner.body), /passphrase|token_hash|session-a/);
+  assert.ok(await bcrypt.compare(attempts[0] === winner ? first : second, user.password));
+  assert.doesNotMatch(JSON.stringify(winner.body), /Old1234!|New1234!|New5678!|token_hash|session-a/);
   assert.equal((await request("GET")).status, 200);
   assert.equal((await request("GET", "", undefined, "old-other-session")).status, 401);
   assert.ok(user.password_session_version);
+});
+
+test("new password follows the form pattern and retains the bcrypt byte limit", async (t) => {
+  const currentPassword = "old passphrase";
+  const password = await bcrypt.hash(currentPassword, 4);
+  const { request } = await fixture(t, {}, { id: "password-policy-user", password });
+  const change = (newPassword) => request("PATCH", "/password", { currentPassword, newPassword });
+  for (const invalid of ["Abc12!x", "Abcdef12", "Abcdefg!", "1234567!"]) {
+    const result = await change(invalid);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.errors[0].code, "invalid_new_password");
+  }
+  const tooLong = await change("Aa1!" + "é".repeat(35));
+  assert.equal(tooLong.status, 400);
+  assert.match(tooLong.body.message, /72 UTF-8 bytes/);
+  assert.equal((await change("New1234!")).status, 200);
 });
 
 test("Google-only account cannot acquire a password through the password-change route", async (t) => {

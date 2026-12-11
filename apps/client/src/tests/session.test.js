@@ -6,7 +6,7 @@ import {
   getGoogleReauth,
   setActiveLocationId,
   setGoogleReauth,
-} from "./session";
+} from "../session";
 
 function createStorage() {
   const values = new Map();

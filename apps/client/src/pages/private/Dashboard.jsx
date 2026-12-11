@@ -295,7 +295,9 @@ const Dashboard = () => {
           the location timezone.
         </p>
       )}
+
       {current?.error && <p role="alert">{current.error}</p>}
+
       <div ref={graphRef} className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {detailsLoading && !metrics?.length ? (
           <MetricGraphSkeleton count={skeletonCount} />

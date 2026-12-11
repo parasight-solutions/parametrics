@@ -15,6 +15,7 @@ import { sendError, sendSuccess } from "../utils/apiResponse.js";
 // The multipart parser reports a limit as soon as the limit is reached.
 const uploadAvatar = createImageUploadMiddleware({ maxBytes: AVATAR_MAX_BYTES + 1, fieldName: "image", maxFields: 0 });
 const passwordRateLimit = createRateLimiter({ action: "passwordChange", max: 8, windowSeconds: 60 });
+const NEW_PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 const updatedDocument = { returnDocument: "after", includeResultMetadata: false };
 
 function fail(res, statusCode, code, message) {
@@ -158,8 +159,11 @@ export function createUsersRouter({
     if (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024) {
       return reject(400, "invalid_current_password", "Enter your current password");
     }
-    if (typeof newPassword !== "string" || Buffer.byteLength(newPassword) > 72 || [...newPassword].length < 12) {
-      return reject(400, "invalid_new_password", "Use at least 12 characters and at most 72 UTF-8 bytes");
+    if (typeof newPassword !== "string" || !NEW_PASSWORD_PATTERN.test(newPassword)) {
+      return reject(400, "invalid_new_password", "Password must be at least 8 characters with letters, numbers, and 1 symbol.");
+    }
+    if (Buffer.byteLength(newPassword) > 72) {
+      return reject(400, "invalid_new_password", "Password must be at most 72 UTF-8 bytes.");
     }
     if (!(await comparePassword(currentPassword, user.password))) {
       return reject(400, "incorrect_current_password", "Current password is incorrect");

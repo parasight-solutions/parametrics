@@ -9,20 +9,14 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import UploadUserImage from "../../components/UploadUserImage";
 
+import { mobileValidation, requiredName } from "../../utils/formValidations";
+
 import { userEndpoints } from "../../services/user.service";
 
 import useApi from "../../hooks/useApi";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
-
-const requiredName = {
-  validate: (value) => {
-    const length = value.trim().length;
-    if (!length) return "Required";
-    return length <= 100 || "Use at most 100 characters";
-  },
-};
 
 function profileFields(user) {
   const [firstName, ...lastName] = (user.full_name ?? "").trim().split(/\s+/);
@@ -68,6 +62,7 @@ const UserProfile = () => {
       loading: false,
       onSuccess: (response) => {
         if (controller.signal.aborted) return;
+
         const profile = response.data?.user;
         if (profile) {
           reset(profileFields(profile));
@@ -78,10 +73,11 @@ const UserProfile = () => {
         );
       },
       onError: (error) => {
-        if (!controller.signal.aborted)
-          setProfileResult({
-            error: error?.message || "Unable to load your profile",
-          });
+        if (controller.signal.aborted) return;
+
+        setProfileResult({
+          error: error?.message || "Unable to load your profile",
+        });
       },
     });
 
@@ -111,149 +107,144 @@ const UserProfile = () => {
     <div className="flex flex-col gap-6">
       <PageHeader heading="My Profile" />
 
-      {!profileResult ? (
-        <p role="status">Loading your profile…</p>
-      ) : profileResult.error ? (
-        <p role="alert">{profileResult.error}</p>
-      ) : (
-        <>
-          <UploadUserImage />
+      {profileResult?.error && <p role="alert">{profileResult?.error}</p>}
 
-          <form onSubmit={handleSubmit(saveProfile)} noValidate>
-            <fieldset
-              disabled={isSubmitting}
-              className="p-5 grid sm:grid-cols-2 gap-5 rounded-xl border border-gray-300"
-            >
-              {/* First Name */}
-              <FormField
-                id="first-name"
-                label="First name"
-                required
-                error={errors.first_name?.message}
-              >
-                <CustomInput
-                  id="first-name"
-                  autoComplete="given-name"
-                  {...register("first_name", requiredName)}
-                />
-              </FormField>
+      <UploadUserImage />
 
-              {/* Last Name */}
-              <FormField
-                id="last-name"
-                label="Last name"
-                required
-                error={errors.last_name?.message}
-              >
-                <CustomInput
-                  id="last-name"
-                  autoComplete="family-name"
-                  {...register("last_name", requiredName)}
-                />
-              </FormField>
+      <form onSubmit={handleSubmit(saveProfile)} noValidate>
+        <fieldset
+          disabled={isSubmitting}
+          className="p-5 grid sm:grid-cols-2 gap-5 rounded-xl border border-gray-300"
+        >
+          {/* First Name */}
+          <FormField
+            id="first-name"
+            label="First name"
+            required
+            error={errors.first_name?.message}
+          >
+            <CustomInput
+              id="first-name"
+              autoComplete="given-name"
+              {...register("first_name", {
+                required: "First name is required!",
+                ...requiredName,
+              })}
+            />
+          </FormField>
 
-              {/* Email */}
-              <FormField id="email" label="Email">
-                <CustomInput
-                  id="email"
-                  icon={Mail}
-                  type="email"
-                  value={profileResult.profile.email ?? ""}
-                  readOnly
-                />
-              </FormField>
+          {/* Last Name */}
+          <FormField
+            id="last-name"
+            label="Last name"
+            required
+            error={errors.last_name?.message}
+          >
+            <CustomInput
+              id="last-name"
+              autoComplete="family-name"
+              {...register("last_name", {
+                required: "Last name is required!",
+                ...requiredName,
+              })}
+            />
+          </FormField>
 
-              {/* Mobile No. */}
-              <FormField
-                id="mobile"
-                label="Mobile no."
-                error={errors.mobile_no?.message}
-              >
-                <CustomInput
-                  id="mobile"
-                  icon={Phone}
-                  type="tel"
-                  autoComplete="tel"
-                  maxLength={40}
-                  {...register("mobile_no", {
-                    validate: (value) =>
-                      !value.trim() ||
-                      /^(?=.*\d)\+?[\d ().-]+$/.test(value.trim()) ||
-                      "Enter a valid mobile number",
-                  })}
-                />
-              </FormField>
+          {/* Email */}
+          <FormField id="email" label="Email">
+            <CustomInput
+              id="email"
+              icon={Mail}
+              type="email"
+              value={profileResult?.profile.email ?? ""}
+              readOnly
+            />
+          </FormField>
 
-              {/* Address Line 1 */}
-              <FormField id="address-line1" label="Address line 1">
-                <CustomInput
-                  id="address-line1"
-                  autoComplete="address-line1"
-                  maxLength={200}
-                  {...register("address.line1")}
-                />
-              </FormField>
+          {/* Mobile No. */}
+          <FormField
+            id="mobile"
+            label="Mobile no."
+            error={errors.mobile_no?.message}
+          >
+            <CustomInput
+              id="mobile"
+              icon={Phone}
+              type="tel"
+              autoComplete="tel"
+              maxLength={40}
+              {...register("mobile_no", mobileValidation())}
+            />
+          </FormField>
 
-              {/* Address Line 2 */}
-              <FormField id="address-line2" label="Address line 2">
-                <CustomInput
-                  id="address-line2"
-                  autoComplete="address-line2"
-                  maxLength={200}
-                  {...register("address.line2")}
-                />
-              </FormField>
+          {/* Address Line 1 */}
+          <FormField id="address-line1" label="Address line 1">
+            <CustomInput
+              id="address-line1"
+              autoComplete="address-line1"
+              maxLength={200}
+              {...register("address.line1")}
+            />
+          </FormField>
 
-              {/* City */}
-              <FormField id="city" label="City">
-                <CustomInput
-                  id="city"
-                  autoComplete="address-level2"
-                  maxLength={100}
-                  {...register("address.city")}
-                />
-              </FormField>
+          {/* Address Line 2 */}
+          <FormField id="address-line2" label="Address line 2">
+            <CustomInput
+              id="address-line2"
+              autoComplete="address-line2"
+              maxLength={200}
+              {...register("address.line2")}
+            />
+          </FormField>
 
-              {/* State */}
-              <FormField id="state" label="State">
-                <CustomInput
-                  id="state"
-                  autoComplete="address-level1"
-                  maxLength={100}
-                  {...register("address.state")}
-                />
-              </FormField>
+          {/* City */}
+          <FormField id="city" label="City">
+            <CustomInput
+              id="city"
+              autoComplete="address-level2"
+              maxLength={100}
+              {...register("address.city")}
+            />
+          </FormField>
 
-              {/* Postal code */}
-              <FormField id="postal-code" label="Postal code">
-                <CustomInput
-                  id="postal-code"
-                  autoComplete="postal-code"
-                  maxLength={30}
-                  {...register("address.postal_code")}
-                />
-              </FormField>
+          {/* State */}
+          <FormField id="state" label="State">
+            <CustomInput
+              id="state"
+              autoComplete="address-level1"
+              maxLength={100}
+              {...register("address.state")}
+            />
+          </FormField>
 
-              {/* Country */}
-              <FormField id="country" label="Country">
-                <CustomInput
-                  id="country"
-                  autoComplete="country-name"
-                  maxLength={100}
-                  {...register("address.country")}
-                />
-              </FormField>
+          {/* Postal code */}
+          <FormField id="postal-code" label="Postal code">
+            <CustomInput
+              id="postal-code"
+              autoComplete="postal-code"
+              maxLength={30}
+              {...register("address.postal_code")}
+            />
+          </FormField>
 
-              <CustomButton
-                type="submit"
-                name="Save profile"
-                loading={isSubmitting}
-                className="w-fit md:col-span-2 justify-self-end"
-              />
-            </fieldset>
-          </form>
-        </>
-      )}
+          {/* Country */}
+          <FormField id="country" label="Country">
+            <CustomInput
+              id="country"
+              autoComplete="country-name"
+              maxLength={100}
+              {...register("address.country")}
+            />
+          </FormField>
+
+          <CustomButton
+            type="submit"
+            name="Save profile"
+            loading={isSubmitting}
+            className="w-fit md:col-span-2 justify-self-end"
+          />
+        </fieldset>
+      </form>
     </div>
   );
 };

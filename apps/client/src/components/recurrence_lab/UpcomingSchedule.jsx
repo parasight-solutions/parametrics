@@ -84,7 +84,7 @@ export default function UpcomingSchedule({ refreshKey }) {
   }, [callApi, locationId, timezone, refreshKey]);
 
   return (
-    <section className="space-y-4 rounded-xl border border-gray-300 p-5">
+    <section className="space-y-4 rounded-xl border border-gray-300 p-5 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-semibold">Upcoming schedule</h2>
 

@@ -12,6 +12,10 @@ import useApi from "../../hooks/useApi";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
+import {
+  confirmPasswordValidation,
+  passwordValidation,
+} from "../../utils/formValidations";
 
 const ChangePassword = () => {
   const { user, login } = useAuth();
@@ -88,13 +92,7 @@ const ChangePassword = () => {
                 id="new-password"
                 icon={LockKeyhole}
                 autoComplete="new-password"
-                {...register("newPassword", {
-                  validate: (value) => {
-                    const length = value.trim().length;
-                    if (!length) return "Required";
-                    return length >= 12 || "Use at least 12 characters";
-                  },
-                })}
+                {...register("newPassword", passwordValidation())}
               />
             </FormField>
 
@@ -110,11 +108,7 @@ const ChangePassword = () => {
                 id="confirm-password"
                 icon={LockKeyhole}
                 autoComplete="new-password"
-                {...register("confirmPassword", {
-                  required: "Confirm your new password",
-                  validate: (value, fields) =>
-                    value === fields.newPassword || "Passwords must match",
-                })}
+                {...register("confirmPassword", confirmPasswordValidation())}
               />
             </FormField>
 

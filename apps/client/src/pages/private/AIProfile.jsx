@@ -9,7 +9,7 @@ import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomTextarea from "../../components/ui/CustomTextarea";
 
-import { validateWebsite } from "../../utils/formValidations";
+import { requiredName, validateWebsite } from "../../utils/formValidations";
 import {
   isLocationTimezone,
   locationTimezoneOptions,
@@ -143,6 +143,7 @@ const AIProfile = () => {
         heading="AI Profile"
         subHeading="Setup your AI profile for preferred location."
       />
+
       {timezoneError && <p role="alert">{timezoneError}</p>}
 
       <form
@@ -160,8 +161,8 @@ const AIProfile = () => {
           <CustomInput
             id="name"
             {...register("name", {
-              validate: (value) =>
-                Boolean(value.trim()) || "Enter the business name.",
+              required: "Business name is required!",
+              ...requiredName,
             })}
             disabled={!activeLocation}
           />
@@ -177,7 +178,7 @@ const AIProfile = () => {
           <CustomInput
             id="website"
             placeholder="https://"
-            {...register("website", { ...validateWebsite })}
+            {...register("website", validateWebsite)}
             disabled={!activeLocation}
           />
         </FormField>
@@ -187,11 +188,13 @@ const AIProfile = () => {
           id="industry"
           label="Industry"
           colSpan="col-span-2 sm:col-span-1"
+          required
+          error={errors.industry?.message}
         >
           <Controller
             name="industry"
             control={control}
-            rules={{ required: "Location is required!" }}
+            rules={{ required: "Industry is required!" }}
             render={({ field }) => (
               <CustomSelect
                 id="industry"
@@ -323,6 +326,7 @@ const AIProfile = () => {
           disabled={locked}
         />
       </form>
+
       <dialog
         ref={timezoneDialog}
         aria-labelledby="timezone-change-title"

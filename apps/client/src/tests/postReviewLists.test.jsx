@@ -73,9 +73,15 @@ test.each([
   await render("second");
   expect(previousSignal.aborted).toBe(true);
   expect(container.textContent).not.toContain("First location row");
+  if (rowsKey === "reviews") {
+    const loading = container.querySelector('[role="status"]');
+    expect(loading.textContent).toContain("Loading reviews");
+    expect(loading.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(5);
+  }
   await act(async () => next.resolve(response("Second location row", 1)));
   await act(async () => stale.resolve(response("Stale row", 4)));
   expect(container.textContent).toContain("Second location row");
+  expect(container.textContent).not.toContain("Loading reviews");
   expect(container.textContent).not.toContain("Stale row");
   expect(pageTwo()).toBeUndefined();
 });

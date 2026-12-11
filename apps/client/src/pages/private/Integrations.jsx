@@ -90,6 +90,7 @@ const Integrations = () => {
           loading: false,
           onSuccess: ({ data, connections }) => {
             if (signal?.aborted) return;
+
             setConnectedAccount(data);
             setConnections(connections);
             if (resetAccount || !data.connected)
@@ -104,10 +105,13 @@ const Integrations = () => {
           },
           onError: (error) => {
             if (signal?.aborted) return;
+
             setMessage(error.message || "Unable to load Google selection.");
           },
           atLast: () => {
-            if (!signal?.aborted) setInitialLoadPending(false);
+            if (signal?.aborted) return;
+
+            setInitialLoadPending(false);
           },
         },
       );
@@ -412,11 +416,13 @@ const Integrations = () => {
                   <p className="break-all font-medium">
                     {identity.email || identity.id}
                   </p>
+
                   <p className="text-gray-600">
                     {identity.savedAccountCount} saved GBP{" "}
                     {identity.savedAccountCount === 1 ? "account" : "accounts"}
                   </p>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2">
                   {active && <Badge variant="purple" text="Active identity" />}
                   <Badge

@@ -11,6 +11,8 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
 
+import { emailValidation } from "../../utils/formValidations";
+
 import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
@@ -34,7 +36,6 @@ const Login = () => {
     formState: { errors },
   } = useForm({
     mode: "onChange",
-    defaultValues: { email: "", password: "" },
   });
 
   const onSubmit = (values) =>
@@ -79,13 +80,7 @@ const Login = () => {
               placeholder="name@example.com"
               icon={Mail}
               disabled={loading.submitting}
-              {...register("email", {
-                required: "Email is required.",
-                pattern: {
-                  value: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-                  message: "Enter a valid email address.",
-                },
-              })}
+              {...register("email", emailValidation())}
             />
           </FormField>
 

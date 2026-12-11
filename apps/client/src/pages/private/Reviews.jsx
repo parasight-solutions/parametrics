@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Empty, Skeleton } from "antd";
+import { Empty } from "antd";
 import { RefreshCcw, Search } from "lucide-react";
 
 import ReviewCard from "../../components/reviews/ReviewCard";
+import ReviewCardSkeleton from "../../components/reviews/ReviewCardSkeleton";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
@@ -90,6 +91,7 @@ const Reviews = () => {
 
   const syncReviews = async () => {
     if (!activeLocation) return;
+
     setDisbledLocationUpdate(true);
 
     callApi(
@@ -178,13 +180,22 @@ const Reviews = () => {
 
         <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
-          <span>{(timezone && formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) || "-"}</span>
+          <span>
+            {(timezone &&
+              formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) ||
+              "-"}
+          </span>
         </div>
       </div>
 
       <div className="flex flex-col gap-3">
-        {activeLocation && !currentResult ? (
-          <Skeleton active />
+        {loading?.syncingReviews || (activeLocation && !currentResult) ? (
+          <div role="status" className="flex flex-col gap-3">
+            <span className="sr-only">Loading reviews</span>
+            {Array.from({ length: params.perPage }, (_, index) => (
+              <ReviewCardSkeleton key={index} />
+            ))}
+          </div>
         ) : reviews?.length ? (
           reviews?.map((review) => (
             <ReviewCard

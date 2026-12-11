@@ -206,292 +206,288 @@ const RecurranceLab = () => {
   const locked = loading.savingRule || loading.generatingToday;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 text-sm">
       <PageHeader
         heading="Recurrence Lab"
         subHeading="Plan recurring Google Business Profile posts"
       />
 
-      {activeLocation && (
-        <div className="space-y-5 text-sm">
-          {message && <p role="status">{message || "Loading recurrence…"}</p>}
+      {message && <p role="status">{message || "Loading recurrence…"}</p>}
 
-          <form
-            className="space-y-4 rounded-xl border border-gray-300 p-5"
-            onSubmit={handleSubmit(saveRule)}
+      <form
+        className="space-y-4 rounded-xl border border-gray-300 p-5"
+        onSubmit={handleSubmit(saveRule)}
+      >
+        <h2 className="font-semibold">Recurrence rule</h2>
+
+        <div className="grid grid-cols-2 gap-5">
+          <FormField
+            id="rule-enabled"
+            label="Enable recurrence"
+            colSpan="col-span-2 sm:col-span-1"
+            type="checkbox"
           >
-            <h2 className="font-semibold">Recurrence rule</h2>
+            <CustomCheckbox id="rule-enabled" {...register("enabled")} />
+          </FormField>
 
-            <div className="grid grid-cols-2 gap-5">
-              <FormField
-                id="rule-enabled"
-                label="Enable recurrence"
-                colSpan="col-span-2 sm:col-span-1"
-                type="checkbox"
-              >
-                <CustomCheckbox id="rule-enabled" {...register("enabled")} />
-              </FormField>
+          <FormField
+            id="rule-images"
+            label="Enable AI images"
+            colSpan="col-span-2 sm:col-span-1"
+            type="checkbox"
+          >
+            <CustomCheckbox
+              id="rule-images"
+              {...register("ai_image_enabled")}
+            />
+          </FormField>
 
-              <FormField
-                id="rule-images"
-                label="Enable AI images"
-                colSpan="col-span-2 sm:col-span-1"
-                type="checkbox"
-              >
-                <CustomCheckbox
-                  id="rule-images"
-                  {...register("ai_image_enabled")}
+          {/* Posting mode */}
+          <FormField
+            id="rule-mode"
+            label="Posting mode"
+            colSpan="col-span-2 sm:col-span-1"
+            required
+            error={errors.mode?.message}
+          >
+            <Controller
+              name="mode"
+              control={control}
+              rules={{ required: "Posting mode is required!" }}
+              render={({ field }) => (
+                <CustomSelect
+                  id="rule-mode"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={MODE_OPTIONS}
+                  required
+                  disabled={locked}
                 />
-              </FormField>
+              )}
+            />
+          </FormField>
 
-              {/* Posting mode */}
-              <FormField
-                id="rule-mode"
-                label="Posting mode"
-                colSpan="col-span-2 sm:col-span-1"
-                required
-              >
-                <Controller
-                  name="mode"
-                  control={control}
-                  rules={{ required: "Posting mode is required!" }}
-                  render={({ field }) => (
-                    <CustomSelect
-                      id="rule-mode"
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      options={MODE_OPTIONS}
-                      required
-                      disabled={locked}
-                    />
-                  )}
+          <p className="col-span-2 text-sm">
+            Schedule timezone:{" "}
+            {timezone ? `${timezone} (set in AI Profile)` : "Unavailable"}
+          </p>
+
+          {/* Start Date */}
+          <FormField
+            id="rule-start-date"
+            label="Start date"
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.startDate?.message}
+            required
+          >
+            <CustomDatepicker
+              id="rule-start-date"
+              {...register("startDate", {
+                required: "Start date is required!",
+                validate: (value) =>
+                  (!value && !getValues("enabled") && !getValues("endDate")) ||
+                  Boolean(parseCalendarDate(value)) ||
+                  "Enter a valid start date.",
+              })}
+            />
+          </FormField>
+
+          {/* End Date */}
+          <FormField
+            id="rule-end-date"
+            label="End date"
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.endDate?.message}
+            required
+          >
+            <CustomDatepicker
+              id="rule-end-date"
+              {...register("endDate", {
+                required: "End date is required!",
+                validate: (value) => {
+                  if (
+                    !value &&
+                    !getValues("enabled") &&
+                    !getValues("startDate")
+                  )
+                    return true;
+                  const finish = parseCalendarDate(value);
+                  const begin = parseCalendarDate(getValues("startDate"));
+                  if (!finish) return "Enter a valid end date.";
+                  if (!begin) return "Enter a valid start date.";
+                  if (finish.isBefore(begin, "day"))
+                    return "End date must be on or after start date.";
+                  return (
+                    finish.diff(begin, "day") <= 365 ||
+                    "Choose an inclusive range of up to 366 days."
+                  );
+                },
+              })}
+            />
+          </FormField>
+
+          {/* Window Start Time */}
+          <FormField
+            id="rule-window-start"
+            label="Window start"
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.windowStart?.message}
+            required
+          >
+            <CustomTimepicker
+              id="rule-window-start"
+              {...register("windowStart", {
+                required: "Start time is required!",
+              })}
+            />
+          </FormField>
+
+          {/* Window End Time */}
+          <FormField
+            id="rule-window-end"
+            label="Window end"
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.windowEnd?.message}
+            required
+          >
+            <CustomTimepicker
+              id="rule-window-end"
+              {...register("windowEnd", {
+                required: "End time is required!",
+                validate: (end) =>
+                  (end && getValues("windowStart") < end) ||
+                  "Select a valid time window.",
+              })}
+            />
+          </FormField>
+
+          {/* Frequency */}
+          <FormField
+            id="rule-frequency"
+            label="Frequency"
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.frequency?.message}
+            required
+          >
+            <Controller
+              name="frequency"
+              control={control}
+              rules={{ required: "Frequency is required!" }}
+              render={({ field }) => (
+                <CustomSelect
+                  id="rule-frequency"
+                  value={field.value}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  options={FREQUENCY_NAMES}
+                  required
+                  disabled={locked}
                 />
-              </FormField>
+              )}
+            />
+          </FormField>
 
-              <p className="col-span-2 text-sm">
-                Schedule timezone:{" "}
-                {timezone ? `${timezone} (set in AI Profile)` : "Unavailable"}
-              </p>
+          {/* Count */}
+          <FormField
+            id="rule-count"
+            label={`Posts per ${period || "period"}`}
+            colSpan="col-span-2 sm:col-span-1"
+            error={errors.count?.message}
+            required
+          >
+            <CustomInput
+              id="rule-count"
+              type="number"
+              {...register("count", {
+                required: "Count is required!",
+                valueAsNumber: true,
+                validate: (count) =>
+                  (Number.isInteger(count) &&
+                    count >= 1 &&
+                    count <= (getValues("frequency") === "daily" ? 10 : 30)) ||
+                  "Enter a valid post count.",
+              })}
+            />
+          </FormField>
 
-              {/* Start Date */}
-              <FormField
-                id="rule-start-date"
-                label="Start date"
-                colSpan="col-span-2 sm:col-span-1"
-                error={errors.startDate?.message}
-                required
-              >
-                <CustomDatepicker
-                  id="rule-start-date"
-                  {...register("startDate", {
-                    required: "Start date is required!",
-                    validate: (value) =>
-                      (!value &&
-                        !getValues("enabled") &&
-                        !getValues("endDate")) ||
-                      Boolean(parseCalendarDate(value)) ||
-                      "Enter a valid start date.",
-                  })}
-                />
-              </FormField>
-
-              {/* End Date */}
-              <FormField
-                id="rule-end-date"
-                label="End date"
-                colSpan="col-span-2 sm:col-span-1"
-                error={errors.endDate?.message}
-                required
-              >
-                <CustomDatepicker
-                  id="rule-end-date"
-                  {...register("endDate", {
-                    required: "End date is required!",
-                    validate: (value) => {
-                      if (
-                        !value &&
-                        !getValues("enabled") &&
-                        !getValues("startDate")
-                      )
-                        return true;
-                      const finish = parseCalendarDate(value);
-                      const begin = parseCalendarDate(getValues("startDate"));
-                      if (!finish) return "Enter a valid end date.";
-                      if (!begin) return "Enter a valid start date.";
-                      if (finish.isBefore(begin, "day"))
-                        return "End date must be on or after start date.";
-                      return (
-                        finish.diff(begin, "day") <= 365 ||
-                        "Choose an inclusive range of up to 366 days."
-                      );
-                    },
-                  })}
-                />
-              </FormField>
-
-              {/* Window Start Time */}
-              <FormField
-                id="rule-window-start"
-                label="Window start"
-                colSpan="col-span-2 sm:col-span-1"
-                error={errors.windowStart?.message}
-                required
-              >
-                <CustomTimepicker
-                  id="rule-window-start"
-                  {...register("windowStart", {
-                    required: "Start time is required!",
-                  })}
-                />
-              </FormField>
-
-              {/* Window End Time */}
-              <FormField
-                id="rule-window-end"
-                label="Window end"
-                colSpan="col-span-2 sm:col-span-1"
-                error={errors.windowEnd?.message}
-                required
-              >
-                <CustomTimepicker
-                  id="rule-window-end"
-                  {...register("windowEnd", {
-                    required: "End time is required!",
-                    validate: (end) =>
-                      (end && getValues("windowStart") < end) ||
-                      "Select a valid time window.",
-                  })}
-                />
-              </FormField>
-
-              {/* Frequency */}
-              <FormField
-                id="rule-frequency"
-                label="Frequency"
-                colSpan="col-span-2 sm:col-span-1"
-                required
-              >
-                <Controller
-                  name="frequency"
-                  control={control}
-                  rules={{ required: "Frequency is required!" }}
-                  render={({ field }) => (
-                    <CustomSelect
-                      id="rule-frequency"
-                      value={field.value}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      options={FREQUENCY_NAMES}
-                      required
-                      disabled={locked}
-                    />
-                  )}
-                />
-              </FormField>
-
-              {/* Count */}
-              <FormField
-                id="rule-count"
-                label={`Posts per ${period || "period"}`}
-                colSpan="col-span-2 sm:col-span-1"
-                error={errors.count?.message}
-                required
-              >
-                <CustomInput
-                  id="rule-count"
-                  type="number"
-                  {...register("count", {
-                    required: "Count is required!",
-                    valueAsNumber: true,
-                    validate: (count) =>
-                      (Number.isInteger(count) &&
-                        count >= 1 &&
-                        count <=
-                          (getValues("frequency") === "daily" ? 10 : 30)) ||
-                      "Enter a valid post count.",
-                  })}
-                />
-              </FormField>
-
-              {/* Post Instruction */}
-              <FormField
-                id="rule-summary"
-                label="Post instructions"
-                colSpan="col-span-2 "
-                error={errors.summary?.message}
-                required
-              >
-                <CustomTextarea
-                  id="rule-summary"
-                  rows={4}
-                  {...register("summary", {
-                    required: "Post instruction is required!",
-                    validate: (summary) =>
-                      !getValues("enabled") ||
-                      Boolean(summary.trim()) ||
-                      "Enter post instructions before enabling recurrence.",
-                  })}
-                />
-              </FormField>
-            </div>
-
-            <div className="space-y-1 rounded-lg bg-gray-100 p-3 text-gray-700">
-              {start &&
-                end &&
-                !end.isBefore(start, "day") &&
-                draft.windowStart &&
-                draft.windowStart < draft.windowEnd &&
-                Number(draft.count) > 0 && (
-                  <p>
-                    <span className="font-medium">
-                      {isDirty ? "Unsaved schedule:" : "Saved configuration:"}
-                    </span>{" "}
-                    Schedule {draft.count}{" "}
-                    {Number(draft.count) === 1 ? "post" : "posts"} per {period},
-                    between {showTime(draft.windowStart)} and{" "}
-                    {showTime(draft.windowEnd)}, from{" "}
-                    {start.format("D MMMM YYYY")} to {end.format("D MMMM YYYY")}{" "}
-                    {timezone ? `(${timezone}).` : "."}
-                  </p>
-                )}
-
-              <p>
-                {draft.mode === "auto"
-                  ? "Posts will be generated automatically before their scheduled time and published on Google when due."
-                  : "Posts will be generated automatically before their planned time and saved as drafts for your approval."}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap gap-3">
-              <CustomButton
-                type="submit"
-                name="Save rule"
-                loading={loading.savingRule}
-                disabled={locked || !savedRule || !timezone}
-              />
-
-              <CustomButton
-                type="button"
-                name="Generate Today's Posts"
-                variant="purple_white"
-                loading={loading.generatingToday}
-                disabled={
-                  locked ||
-                  !timezone ||
-                  !savedRule?.enabled ||
-                  !savedRule.start_date ||
-                  !savedRule.end_date
-                }
-                onClick={generateToday}
-              />
-            </div>
-          </form>
-
-          <UpcomingSchedule refreshKey={scheduleRefreshKey} />
-          <RecurringPosts refreshKey={scheduleRefreshKey} />
+          {/* Post Instruction */}
+          <FormField
+            id="rule-summary"
+            label="Post instructions"
+            colSpan="col-span-2 "
+            error={errors.summary?.message}
+            required
+          >
+            <CustomTextarea
+              id="rule-summary"
+              rows={4}
+              {...register("summary", {
+                required: "Post instruction is required!",
+                validate: (summary) =>
+                  !getValues("enabled") ||
+                  Boolean(summary.trim()) ||
+                  "Enter post instructions before enabling recurrence.",
+              })}
+            />
+          </FormField>
         </div>
-      )}
+
+        <div className="space-y-1 rounded-lg bg-gray-100 p-3 text-gray-700">
+          {start &&
+            end &&
+            !end.isBefore(start, "day") &&
+            draft.windowStart &&
+            draft.windowStart < draft.windowEnd &&
+            Number(draft.count) > 0 && (
+              <p>
+                <span className="font-medium">
+                  {isDirty ? "Unsaved schedule:" : "Saved configuration:"}
+                </span>{" "}
+                Schedule {draft.count}{" "}
+                {Number(draft.count) === 1 ? "post" : "posts"} per {period},
+                between {showTime(draft.windowStart)} and{" "}
+                {showTime(draft.windowEnd)}, from {start.format("D MMMM YYYY")}{" "}
+                to {end.format("D MMMM YYYY")}{" "}
+                {timezone ? `(${timezone}).` : "."}
+              </p>
+            )}
+
+          <p>
+            {draft.mode === "auto"
+              ? "Posts will be generated automatically before their scheduled time and published on Google when due."
+              : "Posts will be generated automatically before their planned time and saved as drafts for your approval."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <CustomButton
+            type="submit"
+            name="Save rule"
+            loading={loading.savingRule}
+            disabled={locked || !savedRule || !timezone}
+          />
+
+          <CustomButton
+            type="button"
+            name="Generate Today's Posts"
+            variant="purple_white"
+            loading={loading.generatingToday}
+            disabled={
+              locked ||
+              !timezone ||
+              !savedRule?.enabled ||
+              !savedRule.start_date ||
+              !savedRule.end_date
+            }
+            onClick={generateToday}
+          />
+        </div>
+      </form>
+
+      <UpcomingSchedule refreshKey={scheduleRefreshKey} />
+
+      <RecurringPosts refreshKey={scheduleRefreshKey} />
     </div>
   );
 };

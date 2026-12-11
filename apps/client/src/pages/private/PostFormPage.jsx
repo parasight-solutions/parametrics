@@ -157,6 +157,7 @@ const PostFormPage = () => {
         heading={postId ? "Edit Post" : "Add Post"}
         subHeading="Publish an update to a Business Profile location"
       />
+
       {postId && activeLocation && !canEdit && (
         <p role={loading.postLoading ? "status" : "alert"}>
           {loading.postLoading
