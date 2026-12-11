@@ -1,5 +1,37 @@
-const GuestHeader = () => {
-  return <div>GuestHeader</div>;
-};
+import { Link, NavLink } from "react-router-dom";
 
-export default GuestHeader;
+const links = [
+  { to: "/", label: "Home", end: true },
+  { to: "/privacy-policy", label: "Privacy" },
+  { to: "/terms-of-service", label: "Terms" },
+  { to: "/user-data", label: "Data deletion" },
+];
+
+export default function GuestHeader() {
+  return (
+    <header className="border-b border-gray-200 bg-white">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
+        <Link to="/" className="text-xl font-bold tracking-tight text-[#7851A9]" aria-label="ParaMetrics home">
+          ParaMetrics
+        </Link>
+        <nav aria-label="Public navigation" className="flex flex-wrap items-center gap-3 text-sm sm:gap-5">
+          {links.map(({ to, label, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                `transition-colors hover:text-[#7851A9] ${isActive ? "font-semibold text-[#7851A9]" : "text-gray-600"}`
+              }
+            >
+              {label}
+            </NavLink>
+          ))}
+          <Link to="/login" className="rounded-lg bg-[#7851A9] px-4 py-2 font-medium text-white hover:bg-[#674494]">
+            Sign in
+          </Link>
+        </nav>
+      </div>
+    </header>
+  );
+}
