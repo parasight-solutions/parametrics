@@ -230,7 +230,12 @@ test("Phase 1 removes a deterministic import when deletion wins during its upser
 });
 
 test("manual sync imports, updates, and marks provider absence without changing lifecycle status", async () => {
-  const present = { _id: "present", id: "p1", ...location, location_id: location.id, provider_post_name: postName, status: "published", summary: "Old" };
+  const fieldsToPreserve = {
+    user_id: location.user_id, location_id: location.id, integration_id: location.integration_id,
+    published_at: new Date("2026-11-19T10:00:00Z"), scheduled_at: new Date("2026-11-19T09:00:00Z"),
+    ai_status: "done", recurrence_rule_id: "rule-1", recurrence_revision: 4,
+  };
+  const present = { _id: "present", id: "p1", ...location, ...fieldsToPreserve, provider_post_name: postName, status: "published", summary: "Old" };
   const missing = { _id: "missing", id: "p2", ...location, location_id: location.id, provider_post_name: `${postName}-missing`, status: "published" };
   const protectedPost = { _id: "queued", id: "p3", ...location, location_id: location.id, provider_post_name: `${postName}-queued`, status: "queued" };
   const docs = [present, missing, protectedPost].map((doc) => structuredClone(doc));
@@ -247,9 +252,15 @@ test("manual sync imports, updates, and marks provider absence without changing 
     },
     async deleteOne() { return { deletedCount: 0 }; },
   };
+  const createTime = "2026-11-19T09:59:00Z";
+  const updateTime = "2026-11-19T10:01:00Z";
   const result = await syncGooglePosts(
     { location, integration: { id: location.integration_id }, now: new Date("2026-11-19T12:00:00Z") },
-    recoveryDeps(posts, [{ localPosts: [{ name: postName, summary: "New" }, { name: `${postName}-queued` }, { name: `${postName}-new` }] }]),
+    recoveryDeps(posts, [{ localPosts: [
+      { name: postName, summary: "New", createTime, updateTime },
+      { name: `${postName}-queued` },
+      { name: `${postName}-new`, createTime },
+    ] }]),
   );
   assert.equal(result.summary.inserted, 1);
   assert.equal(result.summary.updated, 1);
@@ -259,6 +270,46 @@ test("manual sync imports, updates, and marks provider absence without changing 
   assert.equal(docs.find((doc) => doc._id === "missing").status, "published");
   assert.equal(docs.find((doc) => doc._id === "missing").provider_sync_status, "missing");
   assert.equal(docs.find((doc) => doc._id === "queued").status, "queued");
+  const backfilled = docs.find((doc) => doc._id === "present");
+  assert.equal(backfilled.provider_created_at, createTime);
+  assert.equal(backfilled.provider_updated_at, updateTime);
+  for (const [key, value] of Object.entries(fieldsToPreserve)) assert.deepEqual(backfilled[key], value);
+  const imported = docs.find((doc) => doc.provider_post_name === `${postName}-new`);
+  assert.equal(imported.provider_created_at, createTime);
+  assert.equal(imported.provider_updated_at, undefined);
+  assert.equal(imported.published_at, undefined);
+
+  const replay = await syncGooglePosts(
+    { location, integration: { id: location.integration_id } },
+    recoveryDeps(posts, [{ localPosts: [
+      { name: postName, createTime: "2026-02-30T00:00:00Z", updateTime: null },
+      { name: `${postName}-new` },
+    ] }]),
+  );
+  assert.equal(replay.summary.inserted, 0);
+  assert.equal(backfilled.provider_created_at, createTime);
+  assert.equal(backfilled.provider_updated_at, updateTime);
+  assert.equal(imported.provider_created_at, createTime);
+});
+
+test("manual sync cannot backfill a foreign binding or resurrect a tombstoned post", async () => {
+  const foreign = { ...location, location_id: location.id, integration_id: "other-integration",
+    provider_post_name: postName, status: "published" };
+  const tombstoned = `${postName}-deleted`;
+  const posts = {
+    findRelevant: async () => [foreign],
+    findScoped: async () => [],
+    updateOne: async () => assert.fail("a foreign or deleted post must not be written"),
+  };
+  const deps = recoveryDeps(posts, [{ localPosts: [
+    { name: postName, createTime: "2026-11-19T10:00:00Z" },
+    { name: tombstoned, createTime: "2026-11-19T10:00:00Z" },
+  ] }]);
+  deps.tombstones = { find: () => ({ toArray: async () => [{ provider_post_name: tombstoned }] }) };
+  const { summary } = await syncGooglePosts({ location, integration: { id: location.integration_id } }, deps);
+  assert.equal(summary.conflicts, 1);
+  assert.equal(summary.tombstoneSkipped, 1);
+  assert.equal(summary.inserted, 0);
 });
 
 test("location-first manual sync scopes reconciliation by exact user and location without legacy tenancy", async () => {
@@ -336,6 +387,8 @@ test("buildImportedPost maps a Google post to a deletion-compatible published re
   assert.equal(doc.scheduled_at, null);
   assert.equal(doc.provider_error, null);
   assert.equal(doc.created_at, now);
+  assert.equal(doc.provider_created_at, "2026-10-01T00:00:00Z");
+  assert.equal(doc.provider_updated_at, "2026-10-02T00:00:00Z");
   for (const field of ["ai_status", "ai_history", "recurrence", "queue", "publish_attempts"]) {
     assert.equal(Object.hasOwn(doc, field), false);
   }

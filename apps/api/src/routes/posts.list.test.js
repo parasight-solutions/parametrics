@@ -89,6 +89,29 @@ test("specific location remains canonically scoped and exposes only its successf
   assert.equal(res.body.data.lastSyncedAt, "2026-11-30T06:00:00.000Z");
 });
 
+test("the listing returns ISO timestamps for acknowledgements and provider dates, with stable nulls", async () => {
+  const post = { user_id: "user-1", location_id: "loc-1", status: "published" };
+  const rows = [
+    { ...post, id: "local", published_at: new Date("2026-03-08T07:00:00Z"),
+      provider_created_at: "2026-03-08T01:59:00-05:00", provider_updated_at: "2026-03-08T07:02:00Z" },
+    { ...post, id: "imported", provider_created_at: new Date("2026-03-08T06:59:00Z"),
+      provider_updated_at: "2026-02-30T00:00:00Z" },
+  ];
+  const res = response();
+  await getPosts({ user: { user_id: "user-1" }, query: { locationId: "loc-1" } }, res, {
+    requireAccess: async () => ({ location: { id: "loc-1", user_id: "user-1" } }),
+    getCollection: async (name) => name === "posts"
+      ? { countDocuments: async () => rows.length, find: () => cursor(rows) }
+      : { find: () => cursor([]) },
+  });
+  assert.equal(res.body.success, true);
+  assert.deepEqual(res.body.data.posts.map(({ published_at, provider_created_at, provider_updated_at }) =>
+    [published_at, provider_created_at, provider_updated_at]), [
+    ["2026-03-08T07:00:00.000Z", "2026-03-08T06:59:00.000Z", "2026-03-08T07:02:00.000Z"],
+    [null, "2026-03-08T06:59:00.000Z", null],
+  ]);
+});
+
 test("location-first specific listing scopes only by authenticated user and location", async () => {
   let postFilter;
   const res = response();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
 import {
+  ExternalLink,
   FilePenLine,
   LoaderCircle,
   Plus,
@@ -21,7 +22,10 @@ import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import ActionButton from "../../components/ui/ActionButton";
 
-import { formatDateInAlphaNumericWithTime } from "../../utils/dateAndTime";
+import {
+  formatDateInAlphaNumericWithTime,
+  parseCalendarDate,
+} from "../../utils/dateAndTime";
 import {
   isProviderPostUrl,
   openProviderPost,
@@ -232,8 +236,18 @@ const Posts = () => {
     { label: "Summary" },
     { label: "Location" },
     { label: "Status" },
-    { label: timezone ? `Scheduled (${timezone})` : "Scheduled" },
-    { label: "Provider Ref" },
+    {
+      label: timezone ? (
+        <p>
+          <p>Scheduled</p>
+          <p className="text-xs">({timezone})</p>
+        </p>
+      ) : (
+        "Scheduled"
+      ),
+    },
+    { label: "Posted At" },
+    { label: "Google" },
     { label: "Error" },
     { label: "Actions" },
   ];
@@ -253,6 +267,17 @@ const Posts = () => {
     const { title } = location || {};
 
     const isPublished = status === "published";
+    const postedAt =
+      isPublished &&
+      [post.published_at, post.provider_created_at].find(
+        (value) =>
+          typeof value === "string" &&
+          /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):.*(?:Z|[+-]\d{2}:\d{2})$/i.test(
+            value,
+          ) &&
+          parseCalendarDate(value.slice(0, 10)) &&
+          Number.isFinite(Date.parse(value)),
+      );
     const isFailed = status === "failed";
     const publishUncertain = paused_reason === "google_publish_uncertain";
     const pauseMessage = {
@@ -273,12 +298,33 @@ const Posts = () => {
           {title}
         </div>,
         <Badge variant={BADGE_STATUS_COLORS[status]} text={status} />,
-        <div className="max-w-120 text-wrap line-clamp-6 truncate">
-          {(timezone && formatDateInAlphaNumericWithTime(scheduled_at, timezone)) || "-"}
+        <div className="min-w-25 text-wrap">
+          {(timezone &&
+            formatDateInAlphaNumericWithTime(scheduled_at, timezone)) ||
+            "-"}
         </div>,
-        provider_post_name ? (
-          <button
+        timezone && postedAt ? (
+          <div
+            dateTime={postedAt}
+            title={
+              postedAt === post.published_at
+                ? "ParaMetrics publish confirmation"
+                : "Google post creation time"
+            }
+            className="min-w-25 text-wrap"
+          >
+            {formatDateInAlphaNumericWithTime(postedAt, timezone)}
+          </div>
+        ) : (
+          "—"
+        ),
+        provider_post_name || hasProviderPostUrl ? (
+          <CustomButton
             type="button"
+            name="Open"
+            icon={ExternalLink}
+            variant="purple_white"
+            sizeVariant="small"
             title={
               hasProviderPostUrl
                 ? "Open post on Google"
@@ -286,10 +332,7 @@ const Posts = () => {
             }
             onClick={() => openProviderPost(provider_post_url)}
             disabled={!hasProviderPostUrl}
-            className="max-w-120 text-left text-wrap line-clamp-6 truncate break-all enabled:text-[#7851A9] enabled:hover:underline enabled:cursor-pointer disabled:cursor-default"
-          >
-            {provider_post_name}
-          </button>
+          />
         ) : (
           "-"
         ),
@@ -401,7 +444,11 @@ const Posts = () => {
 
         <div className="col-span-12 sm:col-span-6 self-center">
           <span className="font-medium">Last synced: </span>
-          <span>{(timezone && formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) || "-"}</span>
+          <span>
+            {(timezone &&
+              formatDateInAlphaNumericWithTime(lastSyncedAt, timezone)) ||
+              "-"}
+          </span>
         </div>
       </div>
 

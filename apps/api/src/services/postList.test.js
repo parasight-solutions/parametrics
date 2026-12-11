@@ -64,10 +64,14 @@ test("Google post fields preserve the resource name and public search URL", () =
     providerFieldsFromGooglePost({
       name: "accounts/1/locations/2/localPosts/3",
       searchUrl: "https://posts.gle/example",
+      createTime: "2026-03-08T01:30:00.123456789-05:00",
+      updateTime: "2026-03-08T07:00:00Z",
     }),
     {
       provider_post_name: "accounts/1/locations/2/localPosts/3",
       provider_post_url: "https://posts.gle/example",
+      provider_created_at: "2026-03-08T01:30:00.123456789-05:00",
+      provider_updated_at: "2026-03-08T07:00:00Z",
     },
   );
 

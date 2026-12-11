@@ -17,6 +17,20 @@ function matches(doc, filter) {
 }
 
 function applyUpdate(doc, update) {
+  if (Array.isArray(update)) {
+    for (const stage of update) {
+      for (const [key, value] of Object.entries(stage.$set || {})) {
+        if (value?.$ifNull) {
+          const [field, fallback] = value.$ifNull;
+          doc[key] = doc[field.slice(1)] ?? fallback;
+        } else {
+          doc[key] = value && Object.hasOwn(value, "$literal") ? value.$literal : value;
+        }
+      }
+      for (const key of stage.$unset || []) delete doc[key];
+    }
+    return;
+  }
   Object.assign(doc, update.$set || {});
   for (const key of Object.keys(update.$unset || {})) delete doc[key];
 }
@@ -90,6 +104,7 @@ test("claimPostForPublishing atomically claims only queued or retrying posts", a
 });
 
 test("publish success requires the current publishing attempt", async () => {
+  const now = new Date("2026-11-19T10:00:00Z");
   const posts = makePosts({
     ...basePost,
     status: "publishing",
@@ -106,11 +121,13 @@ test("publish success requires the current publishing attempt", async () => {
     false,
   );
   assert.equal(posts.state.doc.status, "publishing");
+  assert.equal(posts.state.doc.published_at, undefined);
 
   assert.equal(
     await markPostPublished(posts, {
       scope,
       attemptId: "attempt-1",
+      now,
       providerFields: {
         provider_post_name: "accounts/1/locations/2/localPosts/3",
       },
@@ -118,11 +135,33 @@ test("publish success requires the current publishing attempt", async () => {
     true,
   );
   assert.equal(posts.state.doc.status, "published");
+  assert.equal(posts.state.doc.published_at, now);
   assert.equal(posts.state.doc.publish_attempt_id, undefined);
+  assert.equal(await markPostPublished(posts, {
+    scope, attemptId: "attempt-1", providerFields: {}, now: new Date("2026-11-19T11:00:00Z"),
+  }), false);
+  assert.equal(posts.state.doc.published_at, now);
+});
+
+test("a successful guarded write preserves a previously recorded acknowledgement", async () => {
+  const original = new Date("2026-11-19T10:00:00Z");
+  const posts = makePosts({ ...basePost, status: "publishing", publish_attempt_id: "attempt-1", published_at: original });
+  assert.equal(await markPostPublished(posts, {
+    scope, attemptId: "attempt-1", providerFields: { provider_post_name: "$literal-provider-name" },
+    now: new Date("2026-11-19T11:00:00Z"),
+  }), true);
+  assert.deepEqual(posts.state.doc.published_at, original);
+  assert.equal(posts.state.doc.provider_post_name, "$literal-provider-name");
 });
 
 test("failure and retry updates cannot overwrite deleting or a newer attempt", async () => {
   for (const nextStatus of ["failed", "retrying"]) {
+    const current = makePosts({ ...basePost, status: "publishing", publish_attempt_id: "attempt-1" });
+    assert.equal(await markPostPublishFailure(current, {
+      scope, attemptId: "attempt-1", status: nextStatus, providerError: "provider failed",
+    }), true);
+    assert.equal(current.state.doc.published_at, undefined);
+
     const deleting = makePosts({
       ...basePost,
       status: "deleting",
@@ -154,5 +193,6 @@ test("failure and retry updates cannot overwrite deleting or a newer attempt", a
       false,
     );
     assert.equal(newer.state.doc.publish_attempt_id, "attempt-2");
+    assert.equal(newer.state.doc.published_at, undefined);
   }
 });

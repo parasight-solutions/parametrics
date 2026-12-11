@@ -29,6 +29,7 @@ import {
   createKeywordRegex,
   normalizePostListQuery,
   providerFieldsFromGooglePost,
+  toIsoPostTimestamp,
 } from "../services/postList.js";
 import { getPostDetailsForUser } from "../services/postDetails.js";
 import {
@@ -265,6 +266,7 @@ export async function publishPostNow(
 
   let dispatchReserved = false;
   let providerFields;
+  let acknowledgedAt;
   try {
     const payload = buildGoogleLocalPostPayload(post);
     // Recheck after token/network preparation and immediately before the Google request.
@@ -297,8 +299,9 @@ export async function publishPostNow(
 
     providerFields = providerFieldsFromGooglePost(created);
     if (!providerFields.provider_post_name) throw new Error("missing_provider_post_name");
+    acknowledgedAt = new Date();
     const updated = await fence.commit((session) => markPostPublished(posts, {
-      scope: postLifecycleScope, attemptId, providerFields, session,
+      scope: postLifecycleScope, attemptId, providerFields, now: acknowledgedAt, session,
     }));
     if (!updated) {
       const error = new Error("post_publish_state_changed");
@@ -317,7 +320,10 @@ export async function publishPostNow(
       } else {
         await posts.updateOne({ ...dispatchFilter, status: { $in: ["publishing", "draft"] } }, {
           $set: { status: "draft", paused_reason: "google_publish_uncertain",
-            ...(providerFields?.provider_post_name && { "publish_dispatch.acknowledged": providerFields }) },
+            ...(acknowledgedAt && {
+              "publish_dispatch.acknowledged": providerFields,
+              "publish_dispatch.acknowledged_at": acknowledgedAt,
+            }) },
           $unset: { publish_attempt_id: "" },
         });
         e.code = "google_publish_uncertain";
@@ -471,6 +477,9 @@ export async function getPosts(req, res, {
         status: p.status,
         paused_reason: p.paused_reason || null,
         scheduled_at: p.scheduled_at || null,
+        published_at: toIsoPostTimestamp(p.published_at),
+        provider_created_at: toIsoPostTimestamp(p.provider_created_at),
+        provider_updated_at: toIsoPostTimestamp(p.provider_updated_at),
         integration_id: p.integration_id || null,
         provider_post_name: p.provider_post_name || null,
         provider_post_url: p.provider_post_url || null,

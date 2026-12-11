@@ -40,6 +40,11 @@ function matches(doc, filter) {
 }
 
 function evaluate(expression, doc) {
+  if (expression && Object.hasOwn(expression, "$literal")) return expression.$literal;
+  if (expression?.$ifNull) {
+    const [value, fallback] = expression.$ifNull;
+    return evaluate(value, doc) ?? evaluate(fallback, doc);
+  }
   if (expression === "$$REMOVE") return undefined;
   if (typeof expression === "string" && expression.startsWith("$")) return read(doc, expression.slice(1));
   if (expression?.$cond) {
@@ -74,13 +79,14 @@ function store(data) {
     const update = (query, change, limit) => {
       const selected = filterRows(query).slice(0, limit);
       for (const row of selected) {
-        const patch = Array.isArray(change) ? change[0] : change;
-        const existing = structuredClone(row);
-        for (const [key, value] of Object.entries(patch.$set || {})) {
-          write(row, key, Array.isArray(change) ? evaluate(value, existing) : value);
+        for (const patch of Array.isArray(change) ? change : [change]) {
+          const existing = structuredClone(row);
+          for (const [key, value] of Object.entries(patch.$set || {})) {
+            write(row, key, Array.isArray(change) ? evaluate(value, existing) : value);
+          }
+          for (const key of Array.isArray(patch.$unset) ? patch.$unset : Object.keys(patch.$unset || {})) write(row, key, undefined);
+          for (const [key, amount] of Object.entries(patch.$inc || {})) write(row, key, (read(row, key) ?? 0) + amount);
         }
-        for (const key of Object.keys(patch.$unset || {})) write(row, key, undefined);
-        for (const [key, amount] of Object.entries(patch.$inc || {})) write(row, key, (read(row, key) ?? 0) + amount);
       }
       return { matchedCount: selected.length, modifiedCount: selected.length, row: structuredClone(selected[0] ?? null) };
     };
@@ -234,17 +240,23 @@ test("a Google create in flight across disconnect is never dispatched twice and 
   await Promise.race([providerStarted.promise, attempt]);
   const disconnected = await disconnect(db);
   assert.equal(disconnected.publishUncertain, 1);
-  providerResult.resolve({ name });
+  const createTime = "2026-12-08T11:59:58Z";
+  providerResult.resolve({ name, createTime });
   await assert.rejects(attempt, { code: "google_publish_uncertain" });
   await assert.rejects(publishPostNow("future", { userId }, dependencies), { code: "post_publish_not_claimed" });
   assert.equal(calls, 1);
   assert.equal(get(db, "posts", "future").publish_dispatch.acknowledged.provider_post_name, name);
   assert.equal(get(db, "posts", "future").status, "draft");
+  assert.equal(get(db, "posts", "future").published_at, undefined);
+  const acknowledgedAt = get(db, "posts", "future").publish_dispatch.acknowledged_at;
+  assert.ok(acknowledgedAt instanceof Date);
   Object.assign(get(db, "integrations", integrationId), { active: true, connection_status: "connected", oauth_selection_version: 4 });
   await configure(db);
   await recoverGoogleWork({ now, ...db, createFence, requireLocation: async () => get(db, "locations", "loc-a") });
   assert.equal(get(db, "posts", "future").status, "published");
   assert.equal(get(db, "posts", "future").provider_post_name, name);
+  assert.equal(get(db, "posts", "future").provider_created_at, createTime);
+  assert.deepEqual(get(db, "posts", "future").published_at, acknowledgedAt);
   assert.equal(calls, 1);
 });
 
@@ -322,6 +334,7 @@ test("a lost create response remains held after reconnect even when its schedule
   await recoverGoogleWork({ now, ...db, createFence });
   await assert.rejects(publishPostNow("future", { userId, connectionEpoch: 1 }, dependencies), { code: "post_publish_not_claimed" });
   assert.equal(get(db, "posts", "future").paused_reason, "google_publish_uncertain");
+  assert.equal(get(db, "posts", "future").published_at, undefined);
   assert.equal(providerCalls, 1);
 });
 

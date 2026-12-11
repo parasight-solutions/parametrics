@@ -45,22 +45,23 @@ export async function markPostPublished(
 ) {
   const result = await posts.updateOne(
     { ...scope, status: "publishing", publish_attempt_id: attemptId },
-    {
-      $set: {
-        status: "published",
-        ...providerFields,
-        provider_error: null,
-        updated_at: now,
-      },
-      $unset: {
-        provider_error_detail: "",
-        publish_attempt_id: "",
-        publish_dispatch: "",
-        paused_reason: "",
-      },
-    }, { session },
+    publishedPostUpdate({ providerFields, now, acknowledgedAt: now }),
+    { session },
   );
   return matched(result);
+}
+
+export function publishedPostUpdate({ providerFields, now, acknowledgedAt, clear = [] }) {
+  return [
+    { $set: {
+      ...Object.fromEntries(Object.entries(providerFields).map(([key, value]) => [key, { $literal: value }])),
+      status: "published",
+      provider_error: null,
+      updated_at: now,
+      ...(acknowledgedAt && { published_at: { $ifNull: ["$published_at", acknowledgedAt] } }),
+    } },
+    { $unset: ["provider_error_detail", "publish_attempt_id", "publish_dispatch", "paused_reason", ...clear] },
+  ];
 }
 
 export async function markPostPublishFailure(

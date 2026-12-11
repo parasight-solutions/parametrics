@@ -1,6 +1,22 @@
 export const POST_LIST_DEFAULT_PER_PAGE = 10;
 export const POST_LIST_MAX_PER_PAGE = 100;
 
+const POST_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+
+export function toIsoPostTimestamp(value) {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  if (typeof value !== "string") return null;
+
+  const match = POST_TIMESTAMP_PATTERN.exec(value);
+  if (!match) return null;
+  const [, year, month, day] = match;
+  // Date.parse can normalize an impossible calendar day, so verify the day separately.
+  const calendarDate = new Date(`${year}-${month}-${day}T00:00:00Z`);
+  if (calendarDate.getUTCDate() !== Number(day)) return null;
+  const timestamp = new Date(value);
+  return Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : null;
+}
+
 function normalizeProviderPostUrl(value) {
   if (typeof value !== "string" || !value.trim()) return null;
   try {
@@ -14,6 +30,8 @@ export function providerFieldsFromGooglePost(post = {}) {
   return {
     provider_post_name: post.name || null,
     provider_post_url: normalizeProviderPostUrl(post.searchUrl),
+    ...(toIsoPostTimestamp(post.createTime) && { provider_created_at: post.createTime }),
+    ...(toIsoPostTimestamp(post.updateTime) && { provider_updated_at: post.updateTime }),
   };
 }
 

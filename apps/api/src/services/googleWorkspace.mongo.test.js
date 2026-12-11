@@ -82,15 +82,24 @@ test("Mongo replica set isolates OAuth identities, remembered workspaces and bac
     status: "queued", summary: "Fixture post" });
   const createPost = t.mock.fn(async (token, account, location) => {
     assert.deepEqual([token, account, location], ["fixture-token", "accounts/102", "locations/1002"]);
-    return { name: "accounts/102/locations/1002/localPosts/321" };
+    return {
+      name: "accounts/102/locations/1002/localPosts/321",
+      createTime: "2026-03-08T06:59:00Z",
+      updateTime: "2026-03-08T07:02:00Z",
+    };
   });
   const ensureToken = async (identity) => {
     assert.equal(identity.id, a.id);
     return { access_token: "fixture-token" };
   };
   await publishPostNow("a-post", { userId }, { ensureToken, createPost });
+  const published = await posts.findOne({ id: "a-post" });
   await publishPostNow("a-post", { userId }, { ensureToken, createPost });
-  assert.equal((await posts.findOne({ id: "a-post" })).status, "published");
+  assert.equal(published.status, "published");
+  assert.ok(published.published_at instanceof Date);
+  assert.equal(published.provider_created_at, "2026-03-08T06:59:00Z");
+  assert.equal(published.provider_updated_at, "2026-03-08T07:02:00Z");
+  assert.deepEqual((await posts.findOne({ id: "a-post" })).published_at, published.published_at);
   assert.equal(createPost.mock.callCount(), 1);
   await runReviewSyncJob({ id: "a-reviews", data: { userId, locationId: aLocation.id } }, {
     ensureToken,

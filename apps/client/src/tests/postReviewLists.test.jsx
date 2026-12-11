@@ -141,3 +141,73 @@ test("post deletion requires confirmation, allows a retry, and refreshes after s
   expect(list).toHaveBeenCalledTimes(2);
   expect(notify.msgSuccess).toHaveBeenCalledWith("Post deleted!");
 });
+
+test.each([
+  ["Asia/Kolkata", "12:30 PM", "12:29 PM"],
+  ["UTC", "07:00 AM", "06:59 AM"],
+  ["America/New_York", "03:00 AM", "01:59 AM"],
+])("Posted At in %s distinguishes the acknowledgement from Google creation after sync", async (timezone, confirmation, creation) => {
+  const published_at = "2026-03-08T07:00:00.000Z";
+  const provider_created_at = "2026-03-08T06:59:00.000Z";
+  const imported = { id: "imported", summary: "Imported", status: "published", published_at: "invalid" };
+  const rows = [
+    { id: "local", summary: "Local", status: "published", published_at, provider_created_at },
+    imported,
+    { id: "queued", summary: "Queued", status: "queued", published_at },
+    { id: "invalid", summary: "Bad dates", status: "published",
+      provider_created_at: "2026-02-30T00:00:00Z", scheduled_at: published_at },
+  ];
+  const list = vi.spyOn(postsEndpoints, "getPosts")
+    .mockResolvedValueOnce({ data: { posts: rows } })
+    .mockResolvedValueOnce({ data: { posts: [rows[0], { ...imported, provider_created_at }, ...rows.slice(2)] } });
+  const sync = vi.spyOn(postsEndpoints, "syncPosts").mockResolvedValue({ data: { summary: { updated: 1 } } });
+  await act(async () => root.render(
+    <MemoryRouter>
+      <LocationContext.Provider value={{ activeLocation: "first", timezone, setDisbledLocationUpdate: vi.fn() }}>
+        <NotificationContext.Provider value={{ notify: { msgSuccess: vi.fn() } }}>
+          <Posts />
+        </NotificationContext.Provider>
+      </LocationContext.Provider>
+    </MemoryRouter>,
+  ));
+
+  const headings = [...container.querySelectorAll("th")].map((th) => th.textContent);
+  const postedAtIndex = headings.indexOf("Posted At");
+  const postedAt = () => [...container.querySelectorAll("tbody tr")].map((row) => row.cells[postedAtIndex].textContent);
+  expect(headings.map((heading) => heading.replace(/\s+/g, ""))).toContain(`Scheduled(${timezone})`);
+  expect(headings).not.toContain("Views");
+  expect(postedAt()).toEqual([`08 Mar, 2026, ${confirmation}`, "—", "—", "—"]);
+
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Sync Posts").click());
+  expect(sync).toHaveBeenCalledExactlyOnceWith({ locationId: "first" });
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(postedAt()).toEqual([`08 Mar, 2026, ${confirmation}`, `08 Mar, 2026, ${creation}`, "—", "—"]);
+});
+
+test("the Google post button hides provider references and requires a public URL", async () => {
+  const providerName = "accounts/123/locations/456/localPosts/789";
+  const publicUrl = "https://posts.gle/example";
+  vi.spyOn(postsEndpoints, "getPosts").mockResolvedValue({ data: { posts: [
+    { id: "linked", summary: "Linked", status: "published", provider_post_name: providerName, provider_post_url: publicUrl },
+    { id: "unlinked", summary: "Unlinked", status: "published", provider_post_name: `${providerName}-2` },
+  ] } });
+  const open = vi.spyOn(window, "open").mockImplementation(() => {});
+
+  await act(async () => root.render(
+    <MemoryRouter>
+      <LocationContext.Provider value={{ activeLocation: "first" }}>
+        <NotificationContext.Provider value={{ notify: {} }}>
+          <Posts />
+        </NotificationContext.Provider>
+      </LocationContext.Provider>
+    </MemoryRouter>,
+  ));
+
+  const [linked, unlinked] = [...container.querySelectorAll("button")]
+    .filter((button) => button.textContent.trim() === "Open on Google");
+  expect(container.textContent).not.toContain(providerName);
+  expect(container.textContent).not.toContain(publicUrl);
+  expect(unlinked.disabled).toBe(true);
+  await act(async () => linked.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith(publicUrl, "_blank", "noopener,noreferrer");
+});

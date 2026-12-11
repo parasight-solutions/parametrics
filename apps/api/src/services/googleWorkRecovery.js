@@ -1,6 +1,7 @@
 import { col } from "../lib/mongo.js";
 import { GOOGLE_DISCONNECTED, backgroundGoogleWorkFence } from "./googleConnection.js";
 import { requireUserLocationAccess } from "./ownership.js";
+import { publishedPostUpdate } from "./postPublishLifecycle.js";
 
 export function resumePostUpdate(post, now) {
   const generating = post.status === "draft" && post.ai_status === "pending" && post.recurrence_rule_id && !post.recurrence_user_edited_at;
@@ -69,10 +70,12 @@ export async function recoverGoogleWork({ now = new Date(), collection = col, cr
       });
       const fields = post.publish_dispatch.acknowledged;
       if (!fields.provider_post_name.startsWith(`${location.provider_account_name}/${location.provider_location_name}/localPosts/`)) continue;
-      await createFence(location).commit((session) => posts.updateOne(scope, {
-        $set: { ...fields, status: "published", provider_error: null, updated_at: now },
-        $unset: { paused_reason: "", publish_dispatch: "", google_paused_epoch: "", provider_error_detail: "" },
-      }, { session }));
+      const acknowledgement = post.publish_dispatch.acknowledged_at;
+      const acknowledgedAt = acknowledgement instanceof Date && Number.isFinite(acknowledgement.getTime())
+        ? acknowledgement : null;
+      await createFence(location).commit((session) => posts.updateOne(scope,
+        publishedPostUpdate({ providerFields: fields, now, acknowledgedAt, clear: ["google_paused_epoch"] }),
+        { session }));
     } catch (error) {
       if (![GOOGLE_DISCONNECTED, "canonical_google_selection_mismatch", "invalid_provider_binding", "not_found", "location_disabled"].includes(error.code)) throw error;
     } finally {

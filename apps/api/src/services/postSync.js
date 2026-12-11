@@ -64,8 +64,6 @@ export function buildImportedPost({ googlePost, location, identity, now = new Da
     origin: "google_imported",
     provider_error: null,
     scheduled_at: null,
-    provider_created_at: googlePost.createTime || null,
-    provider_updated_at: googlePost.updateTime || null,
     synced_at: now,
     imported_at: now,
     created_at: now,
@@ -82,11 +80,12 @@ export function buildGoogleOwnedPostPatch({ googlePost, existingPost, now = new 
     patch.call_to_action_type = googlePost.callToAction?.actionType || null;
     patch.call_to_action_url = httpsUrl(googlePost.callToAction?.url);
   }
-  if (has("searchUrl")) patch.provider_post_url = providerFieldsFromGooglePost(googlePost).provider_post_url;
+  const { provider_post_url, provider_created_at, provider_updated_at } = providerFieldsFromGooglePost(googlePost);
+  if (has("searchUrl")) patch.provider_post_url = provider_post_url;
   if (has("topicType")) patch.topic_type = googlePost.topicType || null;
   if (has("languageCode")) patch.language_code = googlePost.languageCode || null;
-  if (has("createTime")) patch.provider_created_at = googlePost.createTime || null;
-  if (has("updateTime")) patch.provider_updated_at = googlePost.updateTime || null;
+  if (provider_created_at) patch.provider_created_at = provider_created_at;
+  if (provider_updated_at) patch.provider_updated_at = provider_updated_at;
   if (existingPost?.provider_missing_since) patch.provider_missing_since = null;
   return patch;
 }
