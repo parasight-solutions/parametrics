@@ -13,6 +13,7 @@ import debugGoogle from "./routes/debug.google.js";
 import googleExtras from "./routes/integrations.google.extras.js";
 import googleIntegration from "./routes/integrations.google.js";
 import locationsRoutes from "./routes/locations.js";
+import geographyRoutes from "./routes/geography.js";
 import postsRoutes from "./routes/posts.js";
 import recurrenceRouter from "./routes/recurrence.js";
 import reportsRouter from "./routes/reports.js";
@@ -72,6 +73,7 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
   app.use("/api/v1/integrations/google", googleIntegration);
   app.use("/api/v1/integrations/google", googleExtras);
   app.use("/api/v1/locations", locationsRoutes);
+  app.use("/api/v1", geographyRoutes);
   app.use("/api/v1/posts", postsRoutes);
   app.use("/api/v1/reviews", reviewsRoutes);
   app.use("/api/v1/uploads", uploads);
