@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import {
   FloatingPortal,
@@ -97,10 +97,6 @@ export default function SelectDropdown({
     click,
     dismiss,
   ]);
-
-  useEffect(() => {
-    if (isOpen) searchInputRef.current?.focus();
-  }, [isOpen]);
 
   const handleSelect = (optionValue) => {
     onSelect(optionValue);
@@ -261,6 +257,7 @@ export default function SelectDropdown({
             <div className="relative shrink-0 border-b border-[#C3C6D7] p-2">
               <CustomInput
                 ref={searchInputRef}
+                autoFocus
                 icon={Search}
                 type="search"
                 value={searchQuery}
