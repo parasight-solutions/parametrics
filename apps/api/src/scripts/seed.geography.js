@@ -3,6 +3,7 @@
 // This is never invoked on API startup. Run dry-run first, then explicit --apply.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { getDb, closeDb } from "../lib/mongo.js";
 
@@ -132,7 +133,7 @@ async function main() {
   console.log("[geo-seed] upsert complete. No existing records removed.");
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1].replaceAll("\\", "/")}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
     console.error("[geo-seed]", error.message);
     process.exitCode = 1;
