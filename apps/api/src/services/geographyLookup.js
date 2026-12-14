@@ -1,4 +1,6 @@
-import timezoneNames from "../constants/ianaTimezones.json" with { type: "json" };
+import { readFileSync } from "node:fs";
+
+const timezoneNames = JSON.parse(readFileSync(new URL("../constants/ianaTimezones.json", import.meta.url), "utf8"));
 
 export const LOOKUP_DEFAULT_PER_PAGE = 50;
 export const LOOKUP_MAX_PER_PAGE = 100;
