@@ -1,3 +1,4 @@
+import { useState } from "react";
 import SelectDropdown from "./SelectDropdown";
 
 export default function CustomSelect({
@@ -5,6 +6,12 @@ export default function CustomSelect({
   error,
   value,
   onChange,
+  onSearch,
+  searchScope,
+  searchResultQuery,
+  searchError,
+  onSearchRetry,
+  selectedOption,
   placeholder,
   className = "",
   id,
@@ -14,10 +21,35 @@ export default function CustomSelect({
   disabled = false,
   required = false,
   onBlur,
+  "aria-label": ariaLabel,
   ...props
 }) {
+  const scope = JSON.stringify([id ?? name, searchScope]);
+  const match = options.find(
+    (option) => String(option.value) === String(value),
+  );
+  const [lastSelection, setLastSelection] = useState(null);
+  const cached =
+    lastSelection?.scope === scope && lastSelection.value === value
+      ? lastSelection.option
+      : null;
+  if (
+    onSearch &&
+    (lastSelection?.scope !== scope ||
+      lastSelection?.value !== value ||
+      (match && match !== cached))
+  ) {
+    setLastSelection({ scope, value, option: match ?? cached });
+  }
   const selectedItem =
-    options.find((option) => String(option.value) === String(value)) || null;
+    match ??
+    (onSearch ? cached : null) ??
+    selectedOption ??
+    (onSearch && value != null && value !== ""
+      ? { value, label: String(value) }
+      : null);
+  const nativeOptions =
+    selectedItem && !match ? [...options, selectedItem] : options;
 
   const handleSelect = (optionValue) => {
     const isSame = String(optionValue) === String(value);
@@ -41,6 +73,7 @@ export default function CustomSelect({
   return (
     <div className="relative w-full">
       <SelectDropdown
+        key={scope}
         id={id}
         icon={icon}
         options={options}
@@ -56,6 +89,11 @@ export default function CustomSelect({
         required={required}
         className={className}
         onBlur={onBlur}
+        ariaLabel={ariaLabel}
+        onSearch={onSearch}
+        searchResultQuery={searchResultQuery}
+        searchError={searchError}
+        onSearchRetry={onSearchRetry}
       />
 
       <select
@@ -75,7 +113,7 @@ export default function CustomSelect({
           </option>
         )}
 
-        {options.map((option) => (
+        {nativeOptions.map((option) => (
           <option
             key={option.value}
             value={option.value}

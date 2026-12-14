@@ -1,35 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-
-import useApi from "./useApi";
-
 import { commonEndpoints } from "../services/common.service";
+import useLookupOptions, { geographyOption } from "./useLookupOptions";
 
-const useStates = () => {
-  const { loading, callApi } = useApi({});
-  const [states, setStates] = useState([]);
-
-  const fetchStates = useCallback(
-    (params) => {
-      const apiParams = { perPage: 100, ...params };
-
-      callApi("statesLoading", () => commonEndpoints.getStates(apiParams), {
-        onSuccess: ({ data }) => {
-          setStates(data?.states);
-        },
-      });
-    },
-    [callApi],
-  );
-
-  useEffect(() => {
-    fetchStates();
-  }, [fetchStates]);
-
-  return {
-    statesLoading: loading?.statesLoading,
-    states,
-    fetchStates,
-  };
-};
-
-export default useStates;
+export default function useStates(countryId) {
+  const {
+    options: states,
+    loading: statesLoading,
+    fetchOptions: fetchStates,
+    ...status
+  } = useLookupOptions({
+    resource: "states",
+    load: commonEndpoints.getStates,
+    parentKey: "countryId",
+    parentId: countryId,
+    map: geographyOption,
+  });
+  return { states, statesLoading, fetchStates, ...status };
+}

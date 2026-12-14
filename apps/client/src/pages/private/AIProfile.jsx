@@ -71,7 +71,14 @@ const AIProfile = () => {
   const timezoneDialog = useRef(null);
 
   const { loading, callApi } = useApi();
-  const { timezonesLoading, timezones } = useTimezones();
+  const {
+    timezonesLoading,
+    timezones,
+    fetchTimezones,
+    search: timezoneSearch,
+    error: timezoneLookupError,
+    retry: retryTimezones,
+  } = useTimezones(activeLocation);
   const {
     register,
     control,
@@ -231,11 +238,21 @@ const AIProfile = () => {
                 placeholder="Select timezone"
                 value={field.value}
                 options={timezones}
+                selectedOption={
+                  field.value
+                    ? { value: field.value, label: field.value }
+                    : null
+                }
                 onChange={field.onChange}
                 onBlur={field.onBlur}
                 disabled={locked}
                 error={errors.timezone?.message}
                 loading={timezonesLoading}
+                onSearch={fetchTimezones}
+                searchScope={activeLocation}
+                searchResultQuery={timezoneSearch}
+                searchError={timezoneLookupError}
+                onSearchRetry={retryTimezones}
                 required
               />
             )}

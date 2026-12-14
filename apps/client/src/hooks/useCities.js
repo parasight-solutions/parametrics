@@ -1,35 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-
-import useApi from "./useApi";
-
 import { commonEndpoints } from "../services/common.service";
+import useLookupOptions, { geographyOption } from "./useLookupOptions";
 
-const useCities = () => {
-  const { loading, callApi } = useApi({});
-  const [cities, setCities] = useState([]);
-
-  const fetchCities = useCallback(
-    (params) => {
-      const apiParams = { perPage: 100, ...params };
-
-      callApi("citiesLoading", () => commonEndpoints.getCities(apiParams), {
-        onSuccess: ({ data }) => {
-          setCities(data?.cities);
-        },
-      });
-    },
-    [callApi],
-  );
-
-  useEffect(() => {
-    fetchCities();
-  }, [fetchCities]);
-
-  return {
-    citiesLoading: loading?.citiesLoading,
-    cities,
-    fetchCities,
-  };
-};
-
-export default useCities;
+export default function useCities(stateId) {
+  const {
+    options: cities,
+    loading: citiesLoading,
+    fetchOptions: fetchCities,
+    ...status
+  } = useLookupOptions({
+    resource: "cities",
+    load: commonEndpoints.getCities,
+    parentKey: "stateId",
+    parentId: stateId,
+    map: geographyOption,
+  });
+  return { cities, citiesLoading, fetchCities, ...status };
+}

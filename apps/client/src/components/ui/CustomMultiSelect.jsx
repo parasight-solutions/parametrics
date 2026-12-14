@@ -12,6 +12,7 @@ export default function CustomMultiSelect({
   disabled = false,
   required = false,
   onBlur,
+  "aria-label": ariaLabel,
   ...props
 }) {
   const selectedValues = Array.isArray(value) ? value : [];
@@ -55,6 +56,7 @@ export default function CustomMultiSelect({
         required={required}
         className={className}
         onBlur={onBlur}
+        ariaLabel={ariaLabel}
       />
 
       <select

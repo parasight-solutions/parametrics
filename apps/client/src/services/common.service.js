@@ -1,11 +1,11 @@
 import api from "./api.service";
 
 export const commonEndpoints = {
-  getCountries: (params) => api.get(`/countries`, { params }),
+  getCountries: (params, signal) => api.get(`/countries`, { params, signal }),
 
-  getStates: (params) => api.get(`/states`, { params }),
+  getStates: (params, signal) => api.get(`/states`, { params, signal }),
 
-  getCities: (params) => api.get(`/cities`, { params }),
+  getCities: (params, signal) => api.get(`/cities`, { params, signal }),
 
-  getTimezones: (params) => api.get(`/timezones`, { params }),
+  getTimezones: (params, signal) => api.get(`/timezones`, { params, signal }),
 };

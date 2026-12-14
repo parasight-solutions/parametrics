@@ -1,39 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-
-import useApi from "./useApi";
-
 import { commonEndpoints } from "../services/common.service";
+import useLookupOptions from "./useLookupOptions";
 
-const useTimezones = () => {
-  const { loading, callApi } = useApi({});
-  const [timezones, setTimezones] = useState([]);
-
-  const fetchTimezones = useCallback(
-    (params) => {
-      const apiParams = { perPage: 100, ...params };
-
-      callApi(
-        "timezonesLoading",
-        () => commonEndpoints.getTimezones(apiParams),
-        {
-          onSuccess: ({ data }) => {
-            setTimezones(data?.timezones);
-          },
-        },
-      );
-    },
-    [callApi],
-  );
-
-  useEffect(() => {
-    fetchTimezones();
-  }, [fetchTimezones]);
-
-  return {
-    timezonesLoading: loading?.timezonesLoading,
-    timezones,
-    fetchTimezones,
-  };
-};
-
-export default useTimezones;
+export default function useTimezones(scopeKey) {
+  const {
+    options: timezones,
+    loading: timezonesLoading,
+    fetchOptions: fetchTimezones,
+    ...status
+  } = useLookupOptions({
+    resource: "timezones",
+    load: commonEndpoints.getTimezones,
+    scopeKey,
+  });
+  return { timezones, timezonesLoading, fetchTimezones, ...status };
+}

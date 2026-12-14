@@ -6,6 +6,7 @@ import { AuthContext } from "../context/auth/useAuth";
 import { LocationProvider } from "../context/location/LocationContext";
 import { useLocation } from "../context/location/useLocation";
 import { NotificationContext } from "../context/notification/useNotify";
+import { commonEndpoints } from "../services/common.service";
 import { integrationsEndpoints } from "../services/integrations.service";
 import { recurrenceEndpoints } from "../services/recurrence.service";
 import AIProfile from "../pages/private/AIProfile";
@@ -136,13 +137,32 @@ const searchBox = () => document.querySelector('input[aria-label="Search options
 const options = () => [...document.querySelectorAll('[role="option"]')];
 const press = (element, key) => act(async () => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
 const click = (element) => act(async () => element.click());
-const search = (value) => act(async () => {
-  const input = searchBox();
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-});
+async function search(value) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      const input = searchBox();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 async function showProfile() {
+  vi.spyOn(commonEndpoints, "getTimezones").mockImplementation(async ({ search }) => {
+    const options = [
+      { value: "America/New_York", label: "America/New_York — New York" },
+      { value: "Asia/Kolkata", label: "Asia/Kolkata" },
+      { value: "US/Eastern", label: "US/Eastern" },
+    ];
+    const timezones = search
+      ? options.filter(({ label }) => label.toLowerCase().includes(search.toLowerCase()))
+      : Array.from({ length: 100 }, (_, index) => ({ value: `Zone/${index}`, label: `Zone ${index}` }));
+    return { data: { timezones } };
+  });
   vi.spyOn(integrationsEndpoints, "getSelectedLocations").mockResolvedValue({
     data: { scope: "selected", locations: [{ id: "a" }, { id: "b" }] },
   });
@@ -154,7 +174,7 @@ async function showProfile() {
   return container.querySelector("#timezone");
 }
 
-test("AI Profile shares the context request, searches the full list, and confirms changes using the saved value", async () => {
+test("AI Profile searches beyond the first timezone page and confirms changes using the saved value", async () => {
   let timezone = "US/Eastern";
   const getProfile = vi.spyOn(recurrenceEndpoints, "getProfile").mockImplementation(async ({ locationId }) => {
     if (locationId === "b") return { data: { timezone: "Custom", profile: { timezone: "Custom", name: "Location B" } } };
@@ -174,7 +194,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
   expect(select.textContent).toContain("US/Eastern");
 
   await press(select, "ArrowDown");
-  expect(options().length).toBe(60);
+  expect(options()).toHaveLength(100);
   await search("US/Eastern");
   await click(options()[0]);
   expect(select.textContent).toContain("US/Eastern");
@@ -190,6 +210,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
 
   await press(select, "ArrowDown");
   await search("kolkata");
+  expect(commonEndpoints.getTimezones.mock.lastCall[0]).toEqual({ search: "kolkata", page: 1, perPage: 100 });
   await press(searchBox(), "ArrowDown");
   await press(document.activeElement, "Enter");
   expect(select.textContent).toContain("Asia/Kolkata");
@@ -208,7 +229,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
 
   await click(container.querySelector("button"));
   expect(container.querySelector("#name").value).toBe("Location B");
-  expect(select.textContent).toContain("Select timezone");
+  expect(container.querySelector("#timezone").textContent).toContain("Select timezone");
 });
 
 test("AI Profile accepts a tapped IANA option found by resource name", async () => {
