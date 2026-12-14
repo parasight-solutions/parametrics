@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
   FloatingPortal,
@@ -35,34 +35,51 @@ export default function SelectDropdown({
   required = false,
   className = "",
   onBlur,
+  onSearch,
+  ariaLabel,
 }) {
   const Icon = icon;
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncing, setDebouncing] = useState(false);
+  const timer = useRef(null);
+  useLayoutEffect(() => () => clearTimeout(timer.current), [disabled]);
   const searchInputRef = useRef(null);
   const generatedId = useId();
   const listboxId = id ? `${id}-listbox` : `${generatedId}-listbox`;
 
   const normalizedSearchQuery = searchQuery.trim().toLowerCase();
-  const filteredOptions = normalizedSearchQuery
-    ? options.filter((option) =>
-        String(option.label).toLowerCase().includes(normalizedSearchQuery),
-      )
-    : options;
+  const filteredOptions =
+    !onSearch && normalizedSearchQuery
+      ? options.filter((option) =>
+          String(option.label).toLowerCase().includes(normalizedSearchQuery),
+        )
+      : options;
 
   const hasSelection = selectedOptions.length > 0;
   const showClear =
     allowClear && !multiple && hasSelection && !normalizedSearchQuery;
+  const waiting = loading || debouncing;
+
+  const resetSearch = () => {
+    clearTimeout(timer.current);
+    setDebouncing(false);
+    setSearchQuery("");
+  };
 
   const { refs, floatingStyles, context } = useFloating({
     open: isOpen,
-    onOpenChange: (open) => {
+    onOpenChange: (open, _event, reason) => {
       if (disabled) return;
 
       setIsOpen(open);
 
-      if (!open) setSearchQuery("");
+      if (open) onSearch?.("");
+      else {
+        resetSearch();
+        if (reason === "escape-key") refs.domReference.current?.focus();
+      }
     },
     placement: "bottom-start",
     strategy: "fixed",
@@ -93,7 +110,7 @@ export default function SelectDropdown({
 
   const handleSelect = (optionValue) => {
     onSelect(optionValue);
-    setSearchQuery("");
+    resetSearch();
 
     if (!multiple) {
       setIsOpen(false);
@@ -111,27 +128,67 @@ export default function SelectDropdown({
 
   const handleClear = () => {
     onClear?.();
-    setSearchQuery("");
+    resetSearch();
     setIsOpen(false);
     refs.domReference.current?.focus();
   };
+
+  const referenceProps = getReferenceProps({
+    id,
+    role: "combobox",
+    tabIndex: disabled ? -1 : 0,
+    onBlur,
+    "aria-label": ariaLabel,
+    "aria-controls": listboxId,
+    "aria-expanded": isOpen,
+    "aria-haspopup": "listbox",
+    "aria-invalid": error ? true : undefined,
+    "aria-required": required || undefined,
+    "aria-disabled": disabled || undefined,
+  });
+
+  function handleOptionKeys(event) {
+    if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+    const options = [
+      ...event.currentTarget.querySelectorAll('[role="option"]:not(:disabled)'),
+    ];
+    const index = options.indexOf(event.target);
+    if (event.key === "Enter") {
+      const option =
+        options[index] ??
+        (event.target === searchInputRef.current && options.length === 1
+          ? options[0]
+          : null);
+      if (option) {
+        event.preventDefault();
+        option.click();
+      }
+      return;
+    }
+    event.preventDefault();
+    if (event.key === "ArrowDown") options[index + 1]?.focus();
+    else if (index === 0) searchInputRef.current?.focus();
+    else if (index < 0) options.at(-1)?.focus();
+    else options[index - 1]?.focus();
+  }
 
   return (
     <>
       <div
         ref={(node) => refs.setReference(node)}
-        {...getReferenceProps({
-          id,
-          role: "combobox",
-          tabIndex: disabled ? -1 : 0,
-          onBlur,
-          "aria-controls": listboxId,
-          "aria-expanded": isOpen,
-          "aria-haspopup": "listbox",
-          "aria-invalid": error ? true : undefined,
-          "aria-required": required || undefined,
-          "aria-disabled": disabled || undefined,
-        })}
+        {...referenceProps}
+        onKeyDown={(event) => {
+          if (disabled || !["ArrowDown", "ArrowUp"].includes(event.key)) {
+            referenceProps.onKeyDown?.(event);
+          } else {
+            event.preventDefault();
+            if (isOpen) searchInputRef.current?.focus();
+            else {
+              setIsOpen(true);
+              onSearch?.("");
+            }
+          }
+        }}
         className={`${Icon && "pl-9"} ${inputClass(error)} ${className} ${
           multiple ? "h-auto min-h-10" : ""
         } flex items-center justify-between gap-3 text-left ${
@@ -205,6 +262,7 @@ export default function SelectDropdown({
             ref={(node) => refs.setFloating(node)}
             style={floatingStyles}
             {...getFloatingProps()}
+            onKeyDown={handleOptionKeys}
             className="z-10000 flex flex-col overflow-hidden rounded-md border border-[#C3C6D7] bg-white shadow-md"
           >
             <div className="relative shrink-0 border-b border-[#C3C6D7] p-2">
@@ -214,7 +272,18 @@ export default function SelectDropdown({
                 icon={Search}
                 type="search"
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
+                maxLength={onSearch ? 100 : undefined}
+                onChange={(event) => {
+                  const query = event.target.value;
+                  setSearchQuery(query);
+                  if (!onSearch) return;
+                  clearTimeout(timer.current);
+                  setDebouncing(true);
+                  timer.current = setTimeout(() => {
+                    onSearch(query);
+                    setDebouncing(false);
+                  }, 300);
+                }}
                 aria-label="Search options"
                 placeholder="Search options..."
                 className={inputClass()}
@@ -224,6 +293,7 @@ export default function SelectDropdown({
             <div
               id={listboxId}
               role="listbox"
+              aria-busy={waiting || undefined}
               aria-multiselectable={multiple || undefined}
               className="min-h-0 flex flex-1 flex-col gap-1 overflow-y-auto p-1"
             >
@@ -237,7 +307,11 @@ export default function SelectDropdown({
                 </button>
               )}
 
-              {filteredOptions.length ? (
+              {waiting ? (
+                <p role="status" className="px-3 py-2 text-sm">
+                  Loading options…
+                </p>
+              ) : filteredOptions.length ? (
                 filteredOptions.map((option) => {
                   const selected = isSelected(option.value);
 

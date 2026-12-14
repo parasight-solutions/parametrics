@@ -5,6 +5,7 @@ export default function CustomSelect({
   error,
   value,
   onChange,
+  onSearch,
   placeholder,
   className = "",
   id,
@@ -14,6 +15,7 @@ export default function CustomSelect({
   disabled = false,
   required = false,
   onBlur,
+  "aria-label": ariaLabel,
   ...props
 }) {
   const selectedItem =
@@ -41,6 +43,7 @@ export default function CustomSelect({
   return (
     <div className="relative w-full">
       <SelectDropdown
+        key={onSearch ? String(disabled) : undefined}
         id={id}
         icon={icon}
         options={options}
@@ -56,6 +59,8 @@ export default function CustomSelect({
         required={required}
         className={className}
         onBlur={onBlur}
+        onSearch={onSearch}
+        ariaLabel={ariaLabel}
       />
 
       <select

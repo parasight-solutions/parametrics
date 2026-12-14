@@ -45,9 +45,14 @@ const confirmPasswordValidation = (
 
 const mobileValidation = (requiredMessage = "Mobile No. is required!") => ({
   required: requiredMessage,
-  validate: (value) =>
-    MOBILE_REGEX.test(String(value || "").trim()) ||
-    "Enter a valid mobile number.",
+  validate: (value) => {
+    const mobile = String(value ?? "").trim();
+    return (
+      (!mobile && !requiredMessage) ||
+      MOBILE_REGEX.test(mobile) ||
+      "Enter a valid mobile number."
+    );
+  },
 });
 
 const requiredName = {

@@ -8,6 +8,11 @@ const addressLimits = {
 };
 
 const storedText = (value) => typeof value === "string" ? value : null;
+const geography = ["country", "state", "city"];
+const geographyKeys = geography.flatMap((field) => [field, `${field}_id`]);
+const validId = (value) => Number.isSafeInteger(value) && value > 0;
+
+export class InvalidProfileGeography extends Error {}
 
 export function publicUser(user) {
   return {
@@ -19,7 +24,13 @@ export function publicUser(user) {
     full_name: storedText(user.full_name),
     mobile_no: storedText(user.mobile_no),
     address: Object.fromEntries(
-      Object.keys(addressLimits).map((key) => [key, storedText(user.address?.[key])]),
+      [
+        ...Object.keys(addressLimits).map((key) => [key, storedText(user.address?.[key])]),
+        ...geography.map((field) => {
+          const key = `${field}_id`;
+          return [key, validId(user.address?.[key]) ? user.address[key] : null];
+        }),
+      ],
     ),
     image: user.avatar_key && typeof user.image?.url === "string" ? { url: user.image.url } : null,
     authMethods: {
@@ -57,7 +68,8 @@ export function validateProfile(body) {
   }
   if (Object.hasOwn(body, "address")) {
     const address = body.address;
-    if (address !== null && (!isRecord(address) || Object.keys(address).some((key) => !Object.hasOwn(addressLimits, key)))) {
+    if (address !== null && (!isRecord(address) || Object.keys(address).some((key) =>
+      !Object.hasOwn(addressLimits, key) && !geographyKeys.includes(key)))) {
       throw new Error("Enter a valid address");
     }
     const addressChanges = {};
@@ -66,7 +78,87 @@ export function validateProfile(body) {
         addressChanges[key] = profileText(address?.[key], key.replace("_", " "), max);
       }
     }
+    for (const field of geography) {
+      const key = `${field}_id`;
+      if (address !== null && !Object.hasOwn(address, key)) continue;
+      const value = address === null ? null : address[key];
+      if (value !== null && !validId(value)) throw new Error(`${key} must be a positive integer or null`);
+      addressChanges[key] = value;
+    }
     changes.address = addressChanges;
   }
   return changes;
+}
+
+const collectionNames = { country: "geo_countries", state: "geo_states", city: "geo_cities" };
+const sameName = (a, b) => (a || "").toLowerCase() === (b || "").toLowerCase();
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function lookupGeography(collection, field, scope, id, name) {
+  if (!scope || (id != null && !validId(id)) || (id == null && !name)) return null;
+  const rows = await collection(collectionNames[field]);
+  const projection = { projection: { _id: 0, id: 1, name: 1 } };
+  if (id != null) return rows.findOne({ ...scope, id }, projection);
+  const matches = await rows.find({
+    ...scope,
+    name: { $regex: `^${escapeRegex(name)}$`, $options: "i" },
+  }, projection).limit(2).toArray();
+  return matches.length === 1 ? matches[0] : null;
+}
+
+// Raw snapshot fields are used for the compare-and-set, including legacy names and missing IDs.
+export function addressMatch(address) {
+  return Object.fromEntries(geographyKeys.map((key) => [
+    `address.${key}`, { $eq: address?.[key] ?? null },
+  ]));
+}
+
+export async function resolveProfileAddress(address, patch, collection) {
+  const saved = address ?? {};
+  const options = {};
+  const changes = { ...patch };
+  const editingGeography = patch && geographyKeys.some((key) => Object.hasOwn(patch, key));
+  let parentChanged = false;
+  let parentCleared = false;
+
+  for (const field of geography) {
+    const idKey = `${field}_id`;
+    const hasId = Boolean(patch && Object.hasOwn(patch, idKey));
+    const hasName = Boolean(patch && Object.hasOwn(patch, field));
+    const changedName = hasName && !sameName(patch[field], storedText(saved[field]));
+    const explicitClear = hasId ? patch[idKey] === null : hasName && patch[field] === null;
+    const clear = explicitClear || parentCleared || (parentChanged && !hasId && !hasName);
+    const scope = field === "country" ? {} : options.country && (
+      field === "state" ? { country_id: options.country.value } :
+        options.state && { country_id: options.country.value, state_id: options.state.value }
+    );
+    const priorId = saved[idKey];
+    const id = hasId ? patch[idKey] : changedName || parentChanged ? null : priorId;
+    const name = hasName ? patch[field] : storedText(saved[field]);
+    const row = clear ? null : await lookupGeography(collection, field, scope, id, name);
+
+    if (hasId && patch[idKey] !== null && !row) {
+      throw new InvalidProfileGeography(`Invalid ${field} for this address`);
+    }
+    options[field] = row ? { value: row.id, label: row.name } : null;
+
+    if (clear || hasId || hasName) {
+      changes[idKey] = clear ? null : (row?.id ?? id ?? null);
+      changes[field] = clear ? null : (row?.name ?? name);
+    } else if (editingGeography && priorId == null && row) {
+      changes[idKey] = row.id;
+      changes[field] = row.name;
+    }
+
+    if (explicitClear) parentCleared = true;
+    if (explicitClear || (!hasId && changedName) || (hasId && row.id !== priorId)) {
+      // Adding the ID to the same uniquely resolved legacy name preserves its descendants.
+      const legacyMatch = hasId && row && priorId == null && sameName(row.name, storedText(saved[field]))
+        ? await lookupGeography(collection, field, scope, null, saved[field])
+        : null;
+      if (!legacyMatch || legacyMatch.id !== row.id) parentChanged = true;
+    }
+  }
+
+  return { options, changes };
 }

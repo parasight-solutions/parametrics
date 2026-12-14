@@ -6,6 +6,7 @@ import { AuthContext } from "../context/auth/useAuth";
 import { LocationProvider } from "../context/location/LocationContext";
 import { useLocation } from "../context/location/useLocation";
 import { NotificationContext } from "../context/notification/useNotify";
+import { commonEndpoints } from "../services/common.service";
 import { integrationsEndpoints } from "../services/integrations.service";
 import { recurrenceEndpoints } from "../services/recurrence.service";
 import AIProfile from "../pages/private/AIProfile";
@@ -136,13 +137,29 @@ const searchBox = () => document.querySelector('input[aria-label="Search options
 const options = () => [...document.querySelectorAll('[role="option"]')];
 const press = (element, key) => act(async () => element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
 const click = (element) => act(async () => element.click());
-const search = (value) => act(async () => {
-  const input = searchBox();
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-});
+async function search(value) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      const input = searchBox();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 async function showProfile() {
+  vi.spyOn(commonEndpoints, "getTimezones").mockImplementation(async ({ search }) => ({
+    data: {
+      timezones: search
+        ? [{ value: "America/New_York", label: "America/New_York — New York" }, { value: "Asia/Kolkata", label: "Asia/Kolkata" }]
+          .filter(({ label }) => label.toLowerCase().includes(search.toLowerCase()))
+        : Array.from({ length: 100 }, (_, index) => ({ value: `Zone/${index}`, label: `Zone ${index}` })),
+    },
+  }));
   vi.spyOn(integrationsEndpoints, "getSelectedLocations").mockResolvedValue({
     data: { scope: "selected", locations: [{ id: "a" }, { id: "b" }] },
   });
@@ -174,14 +191,17 @@ test("AI Profile shares the context request, searches the full list, and confirm
   expect(select.textContent).toContain("US/Eastern");
 
   await press(select, "ArrowDown");
-  expect(options().length).toBe(60);
+  expect(options()).toHaveLength(101);
+  expect(document.querySelector('[role="listbox"]').textContent).not.toContain("Clear selection");
   await search("US/Eastern");
   await click(options()[0]);
   expect(select.textContent).toContain("US/Eastern");
 
   await press(select, "ArrowDown");
   await search("new york");
-  expect(options().map(({ textContent }) => textContent)).toEqual([expect.stringContaining("America/New_York")]);
+  expect(options().map(({ textContent }) => textContent)).toEqual([
+    expect.stringContaining("US/Eastern"), expect.stringContaining("America/New_York"),
+  ]);
   await press(searchBox(), "ArrowDown");
   expect(document.activeElement).toBe(options()[0]);
   await press(document.activeElement, "Escape");
@@ -191,6 +211,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
   await press(select, "ArrowDown");
   await search("kolkata");
   await press(searchBox(), "ArrowDown");
+  await press(document.activeElement, "ArrowDown");
   await press(document.activeElement, "Enter");
   expect(select.textContent).toContain("Asia/Kolkata");
   await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -208,7 +229,7 @@ test("AI Profile shares the context request, searches the full list, and confirm
 
   await click(container.querySelector("button"));
   expect(container.querySelector("#name").value).toBe("Location B");
-  expect(select.textContent).toContain("Select timezone");
+  expect(container.querySelector("#timezone").textContent).toContain("Select timezone");
 });
 
 test("AI Profile accepts a tapped IANA option found by resource name", async () => {

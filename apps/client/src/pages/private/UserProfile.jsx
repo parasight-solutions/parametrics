@@ -1,26 +1,29 @@
 import { useEffect, useState } from "react";
 
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { Mail, Phone } from "lucide-react";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
+import CustomSelect from "../../components/ui/CustomSelect";
 import UploadUserImage from "../../components/UploadUserImage";
 
+import { mergeSelectOptions } from "../../utils/mergeSelectOptions";
 import { mobileValidation, requiredName } from "../../utils/formValidations";
 
 import { userEndpoints } from "../../services/user.service";
 
 import useApi from "../../hooks/useApi";
+import useStates from "../../hooks/useStates";
+import useCities from "../../hooks/useCities";
+import useCountries from "../../hooks/useCountries";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
-import useCountries from "../../hooks/useCountries";
-import CustomSelect from "../../components/ui/CustomSelect";
-import useStates from "../../hooks/useStates";
-import useCities from "../../hooks/useCities";
+
+const geography = ["country", "state", "city"];
 
 function profileFields(user) {
   const [firstName, ...lastName] = (user.full_name ?? "").trim().split(/\s+/);
@@ -31,10 +34,14 @@ function profileFields(user) {
     address: {
       line1: user.address?.line1 ?? "",
       line2: user.address?.line2 ?? "",
-      city: user.address?.city ?? "",
-      state: user.address?.state ?? "",
+      city: user.addressOptions?.city?.label ?? user.address?.city ?? "",
+      city_id: user.addressOptions?.city?.value ?? null,
+      state: user.addressOptions?.state?.label ?? user.address?.state ?? "",
+      state_id: user.addressOptions?.state?.value ?? null,
       postal_code: user.address?.postal_code ?? "",
-      country: user.address?.country ?? "",
+      country:
+        user.addressOptions?.country?.label ?? user.address?.country ?? "",
+      country_id: user.addressOptions?.country?.value ?? null,
     },
   };
 }
@@ -45,10 +52,6 @@ const UserProfile = () => {
 
   const { callApi } = useApi();
 
-  const { countiresLoading, countries, fetchCountries } = useCountries();
-  const { statesLoading, states, fetchStates } = useStates();
-  const { citiesLoading, cities, fetchCities } = useCities();
-
   const [profileResult, setProfileResult] = useState(null);
 
   const {
@@ -56,13 +59,53 @@ const UserProfile = () => {
     handleSubmit,
     reset,
     control,
-    formState: { errors, isSubmitting },
+    setValue,
+    formState: { errors, isSubmitting, dirtyFields },
   } = useForm({
     mode: "onChange",
     defaultValues: profileFields(user),
   });
 
   const userId = user.id;
+  const address = useWatch({ control, name: "address" });
+  const {
+    countriesLoading,
+    countries,
+    fetchCountries,
+    error: countriesError,
+  } = useCountries();
+  const {
+    statesLoading,
+    states,
+    fetchStates,
+    error: statesError,
+  } = useStates(address.country_id);
+  const {
+    citiesLoading,
+    cities,
+    fetchCities,
+    error: citiesError,
+  } = useCities(address.state_id);
+  const lookupError = countriesError || statesError || citiesError;
+
+  function selectedGeography(name) {
+    return address[name]
+      ? {
+          value: address[`${name}_id`] ?? `legacy:${name}`,
+          label: address[name],
+        }
+      : null;
+  }
+
+  function updateGeography(name, field, option) {
+    const selected = Number.isSafeInteger(option?.value) ? option : null;
+    field.onChange(selected?.value ?? null);
+    setValue(`address.${name}`, selected?.label ?? "", { shouldDirty: true });
+    for (const child of geography.slice(geography.indexOf(name) + 1)) {
+      setValue(`address.${child}_id`, null, { shouldDirty: true });
+      setValue(`address.${child}`, "", { shouldDirty: true });
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,7 +118,11 @@ const UserProfile = () => {
         const profile = response.data?.user;
         if (profile) {
           reset(profileFields(profile));
-          updateUser(userId, { image: profile.image });
+          updateUser(userId, {
+            image: profile.image,
+            address: profile.address,
+            addressOptions: profile.addressOptions,
+          });
         }
         setProfileResult(
           profile ? { profile } : { error: "Profile is unavailable" },
@@ -93,17 +140,37 @@ const UserProfile = () => {
     return () => controller.abort();
   }, [callApi, reset, updateUser, userId]);
 
-  const saveProfile = (fields) =>
-    callApi("save", () => userEndpoints.updateUser(fields), {
+  const saveProfile = (fields) => {
+    const payload = { ...fields, address: { ...fields.address } };
+    for (const name of geography) {
+      const key = `${name}_id`;
+      delete payload.address[name];
+      if (
+        fields.address[key] == null &&
+        !dirtyFields.address?.[name] &&
+        !dirtyFields.address?.[key]
+      ) {
+        delete payload.address[key];
+      }
+    }
+    return callApi("save", () => userEndpoints.updateUser(payload), {
       onSuccess: (response) => {
         const saved = response.data.user;
-        const { first_name, last_name, full_name, mobile_no, address } = saved;
+        const {
+          first_name,
+          last_name,
+          full_name,
+          mobile_no,
+          address,
+          addressOptions,
+        } = saved;
         updateUser(userId, {
           first_name,
           last_name,
           full_name,
           mobile_no,
           address,
+          addressOptions,
         });
         reset(profileFields(saved));
         notify.msgSuccess(response.message || "Profile saved");
@@ -111,12 +178,14 @@ const UserProfile = () => {
       onError: (error) =>
         notify.msgError(error?.message || "Unable to save your profile"),
     });
+  };
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader heading="My Profile" />
 
       {profileResult?.error && <p role="alert">{profileResult?.error}</p>}
+      {lookupError && <p role="alert">{lookupError}</p>}
 
       <UploadUserImage />
 
@@ -182,7 +251,7 @@ const UserProfile = () => {
               type="tel"
               autoComplete="tel"
               maxLength={40}
-              {...register("mobile_no", mobileValidation())}
+              {...register("mobile_no", mobileValidation(false))}
             />
           </FormField>
 
@@ -210,67 +279,95 @@ const UserProfile = () => {
           <FormField
             id="country"
             label="Country"
-            error={errors.country?.message}
+            error={errors.address?.country_id?.message}
           >
             <Controller
-              name="address.country"
+              name="address.country_id"
               control={control}
               render={({ field }) => (
                 <CustomSelect
                   id="country"
                   aria-label="Location country"
                   placeholder="Select country"
-                  value={field.value}
-                  options={countries}
-                  onChange={field.onChange}
+                  value={selectedGeography("country")?.value ?? ""}
+                  options={mergeSelectOptions(
+                    selectedGeography("country"),
+                    countries,
+                  )}
+                  onChange={(_value, option) =>
+                    updateGeography("country", field, option)
+                  }
+                  onSearch={(search) => fetchCountries({ search })}
                   onBlur={field.onBlur}
-                  error={errors.country?.message}
-                  loading={countiresLoading}
-                  required
+                  error={errors.address?.country_id?.message}
+                  loading={countriesLoading}
+                  disabled={isSubmitting}
                 />
               )}
             />
           </FormField>
 
           {/* State */}
-          <FormField id="state" label="State" error={errors.state?.message}>
+          <FormField
+            id="state"
+            label="State"
+            error={errors.address?.state_id?.message}
+          >
             <Controller
-              name="address.state"
+              name="address.state_id"
               control={control}
               render={({ field }) => (
                 <CustomSelect
+                  key={address.country_id}
                   id="state"
                   aria-label="Location state"
                   placeholder="Select state"
-                  value={field.value}
-                  options={states}
-                  onChange={field.onChange}
+                  value={selectedGeography("state")?.value ?? ""}
+                  options={mergeSelectOptions(
+                    selectedGeography("state"),
+                    states,
+                  )}
+                  onChange={(_value, option) =>
+                    updateGeography("state", field, option)
+                  }
+                  onSearch={(search) => fetchStates({ search })}
                   onBlur={field.onBlur}
-                  error={errors.state?.message}
+                  error={errors.address?.state_id?.message}
                   loading={statesLoading}
-                  required
+                  disabled={isSubmitting || !address.country_id}
                 />
               )}
             />
           </FormField>
 
           {/* City */}
-          <FormField id="city" label="City">
+          <FormField
+            id="city"
+            label="City"
+            error={errors.address?.city_id?.message}
+          >
             <Controller
-              name="address.city"
+              name="address.city_id"
               control={control}
               render={({ field }) => (
                 <CustomSelect
+                  key={address.state_id}
                   id="city"
                   aria-label="Location city"
                   placeholder="Select city"
-                  value={field.value}
-                  options={cities}
-                  onChange={field.onChange}
+                  value={selectedGeography("city")?.value ?? ""}
+                  options={mergeSelectOptions(
+                    selectedGeography("city"),
+                    cities,
+                  )}
+                  onChange={(_value, option) =>
+                    updateGeography("city", field, option)
+                  }
+                  onSearch={(search) => fetchCities({ search })}
                   onBlur={field.onBlur}
-                  error={errors.city?.message}
+                  error={errors.address?.city_id?.message}
                   loading={citiesLoading}
-                  required
+                  disabled={isSubmitting || !address.state_id}
                 />
               )}
             />

@@ -138,7 +138,7 @@ test("login creates a cookie session and returns only the user", async () => {
     data: { user: {
       id: "user-1", email: "user@example.com", role: "admin",
       first_name: null, last_name: null, full_name: null, mobile_no: null,
-      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null },
+      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null, country_id: null, state_id: null, city_id: null },
       image: null, authMethods: { google: false, password: true },
     } },
     message: "Login successful",
@@ -169,7 +169,7 @@ test("session returns the authenticated user without exposing session data", asy
     data: { user: {
       id: "user-1", email: "user@example.com", role: "user",
       first_name: null, last_name: null, full_name: null, mobile_no: null,
-      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null },
+      address: { line1: null, line2: null, city: null, state: null, postal_code: null, country: null, country_id: null, state_id: null, city_id: null },
       image: null, authMethods: { google: false, password: false },
     } },
     message: "Session restored",

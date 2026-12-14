@@ -9,7 +9,9 @@ import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import { clearSessionCookie } from "../services/authSessions.js";
 import { AVATAR_MAX_BYTES, createAvatarStorage } from "../services/avatarStorage.js";
 import { createImageUploadMiddleware } from "../services/postImageStorage.js";
-import { publicUser, validateProfile } from "../services/userProfile.js";
+import {
+  addressMatch, InvalidProfileGeography, publicUser, resolveProfileAddress, validateProfile,
+} from "../services/userProfile.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 
 // The multipart parser reports a limit as soon as the limit is reached.
@@ -36,6 +38,7 @@ async function removeAvatar(storage, userId, key) {
 export function createUsersRouter({
   authenticate = defaultAuthenticate,
   getUsers = () => col("users"),
+  getGeography = col,
   getStorage = createAvatarStorage,
   comparePassword = bcrypt.compare,
   hashPassword = bcrypt.hash,
@@ -48,9 +51,9 @@ export function createUsersRouter({
   router.get("/", async (req, res) => {
     const users = await getUsers();
     const user = await users.findOne({ id: req.user.user_id });
-    return user
-      ? sendSuccess(res, { data: { user: publicUser(user) } })
-      : missingUser(res);
+    if (!user) return missingUser(res);
+    const { options: addressOptions } = await resolveProfileAddress(user.address, undefined, getGeography);
+    return sendSuccess(res, { data: { user: { ...publicUser(user), addressOptions } } });
   });
 
   router.patch("/", mutationRateLimit, async (req, res) => {
@@ -63,21 +66,33 @@ export function createUsersRouter({
     const users = await getUsers();
     const id = req.user.user_id;
     const { address, ...fields } = changes;
+    const current = await users.findOne({ id });
+    if (!current) return missingUser(res);
+    let geography;
+    try {
+      geography = await resolveProfileAddress(current.address, address, getGeography);
+    } catch (error) {
+      if (error instanceof InvalidProfileGeography) return fail(res, 400, "invalid_profile", error.message);
+      throw error;
+    }
     const update = Object.fromEntries(
       Object.entries(fields).map(([key, value]) => [key, { $literal: value }]),
     );
     if (address) {
       update.address = { $mergeObjects: [
         { $cond: [{ $eq: [{ $type: "$address" }, "object"] }, "$address", {}] },
-        { $literal: address },
+        { $literal: geography.changes },
       ] };
     }
-    const user = await users.findOneAndUpdate({ id }, [
+    const user = await users.findOneAndUpdate({ id, ...addressMatch(current.address) }, [
       { $set: { ...update, updated_at: "$$NOW" } },
     ], updatedDocument);
-    if (!user) return missingUser(res);
+    if (!user) {
+      if (!await users.findOne({ id })) return missingUser(res);
+      return fail(res, 409, "profile_changed", "The address changed in another request. Reload and try again.");
+    }
     await recordSuccess(req, "user.profile.update", { target_type: "user", target_id: id });
-    return sendSuccess(res, { data: { user: publicUser(user) }, message: "Profile saved" });
+    return sendSuccess(res, { data: { user: { ...publicUser(user), addressOptions: geography.options } }, message: "Profile saved" });
   });
 
   router.get("/image", async (req, res) => {

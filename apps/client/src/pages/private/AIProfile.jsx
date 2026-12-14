@@ -9,16 +9,17 @@ import CustomButton from "../../components/ui/CustomButton";
 import CustomSelect from "../../components/ui/CustomSelect";
 import CustomTextarea from "../../components/ui/CustomTextarea";
 
-import { requiredName, validateWebsite } from "../../utils/formValidations";
 import { isLocationTimezone } from "../../utils/locationTimezones";
+import { mergeSelectOptions } from "../../utils/mergeSelectOptions";
+import { requiredName, validateWebsite } from "../../utils/formValidations";
 
 import { recurrenceEndpoints } from "../../services/recurrence.service";
 
 import useApi from "../../hooks/useApi";
+import useTimezones from "../../hooks/useTimezones";
 
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
-import useTimezones from "../../hooks/useTimezones";
 
 const INDUSTRIES = [
   "Digital Marketing Agency",
@@ -71,7 +72,12 @@ const AIProfile = () => {
   const timezoneDialog = useRef(null);
 
   const { loading, callApi } = useApi();
-  const { timezonesLoading, timezones } = useTimezones();
+  const {
+    timezonesLoading,
+    timezones,
+    fetchTimezones,
+    error: timezoneLookupError,
+  } = useTimezones(activeLocation);
   const {
     register,
     control,
@@ -145,6 +151,7 @@ const AIProfile = () => {
       />
 
       {timezoneError && <p role="alert">{timezoneError}</p>}
+      {timezoneLookupError && <p role="alert">{timezoneLookupError}</p>}
 
       <form
         className="p-5 grid grid-cols-2 gap-5 border border-gray-300 rounded-xl"
@@ -226,11 +233,18 @@ const AIProfile = () => {
             }}
             render={({ field }) => (
               <CustomSelect
+                key={activeLocation}
                 id="timezone"
                 aria-label="Location timezone"
                 placeholder="Select timezone"
                 value={field.value}
-                options={timezones}
+                options={mergeSelectOptions(
+                  field.value
+                    ? { value: field.value, label: field.value }
+                    : null,
+                  timezones,
+                )}
+                onSearch={(search) => fetchTimezones({ search })}
                 onChange={field.onChange}
                 onBlur={field.onBlur}
                 disabled={locked}

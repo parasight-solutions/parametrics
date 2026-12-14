@@ -15,6 +15,30 @@ import { createUsersRouter } from "./users.js";
 
 after(() => connection.disconnect());
 
+const geographyRows = {
+  geo_countries: [{ id: 101, name: "India" }, { id: 202, name: "Japan" }],
+  geo_states: [
+    { id: 4008, name: "Maharashtra", country_id: 101 },
+    { id: 5008, name: "Tokyo", country_id: 202 },
+    { id: 4009, name: "Central", country_id: 101 },
+    { id: 4010, name: "Central", country_id: 101 },
+  ],
+  geo_cities: [
+    { id: 133024, name: "Mumbai", country_id: 101, state_id: 4008 },
+    { id: 133025, name: "Wrong country", country_id: 202, state_id: 4008 },
+    { id: 133026, name: "Tokyo", country_id: 202, state_id: 5008 },
+  ],
+};
+
+async function getGeography(table) {
+  const find = (filter) => geographyRows[table].filter((row) => Object.entries(filter).every(([key, value]) =>
+    value?.$regex ? new RegExp(value.$regex, value.$options).test(row[key]) : row[key] === value));
+  return {
+    findOne: async (filter) => find(filter)[0] ?? null,
+    find: (filter) => ({ limit: (max) => ({ toArray: async () => find(filter).slice(0, max) }) }),
+  };
+}
+
 async function fixture(t, overrides = {}, seed = {}) {
   const user = { id: "user-a", email: "a@example.com", role: "user", ...seed };
   const users = {
@@ -32,7 +56,10 @@ async function fixture(t, overrides = {}, seed = {}) {
       return { matchedCount: 1 };
     },
     findOneAndUpdate: async (filter, [update]) => {
-      assert.deepEqual(filter, { id: user.id });
+      assert.equal(filter.id, user.id);
+      for (const [field, condition] of Object.entries(filter)) {
+        if (field.startsWith("address.") && (user.address?.[field.slice(8)] ?? null) !== condition.$eq) return null;
+      }
       const { address, updated_at, ...fields } = update.$set;
       for (const [key, value] of Object.entries(fields)) user[key] = value.$literal;
       if (address) user.address = { ...user.address, ...address.$mergeObjects[1].$literal };
@@ -45,13 +72,14 @@ async function fixture(t, overrides = {}, seed = {}) {
   });
   const router = createUsersRouter({
     getUsers: async () => users,
+    getGeography,
     authenticate,
     recordSuccess: async () => {},
     recordFailure: async () => {},
     ...overrides,
   });
   const server = createApp({
-    configureApiRoutes: (app) => app.use("/api/v1/account-fixture", router),
+    configureApiRoutes: (app) => app.use("/account-fixture", router),
   }).listen(0, "127.0.0.1");
   await new Promise((resolve, reject) => {
     server.once("listening", resolve);
@@ -62,7 +90,7 @@ async function fixture(t, overrides = {}, seed = {}) {
   const request = async (method, route = "", body, token = "session-a") => {
     const headers = token ? { cookie: `pm_session=${token}` } : {};
     if (body && !(body instanceof FormData)) headers["Content-Type"] = "application/json";
-    const response = await fetch(`${base}/api/v1/account-fixture${route}`, {
+    const response = await fetch(`${base}/account-fixture${route}`, {
       method, headers, body: headers["Content-Type"] ? JSON.stringify(body) : body,
     });
     return { status: response.status, body: await response.json() };
@@ -100,6 +128,102 @@ test("mounted routes require authentication, and profile reads and edits only th
   assert.equal(user.email, "a@example.com");
   assert.equal(user.oauth_sub, "private-subject");
   assert.deepEqual(publicUser({ ...user, password: "secret-hash" }).authMethods, { password: true, google: true });
+});
+
+const profileDetails = { first_name: "Ada", last_name: "Lovelace" };
+const india = { country_id: 101, country: "India", state_id: 4008, state: "Maharashtra", city_id: 133024, city: "Mumbai" };
+
+test("stored geography resolves directly by ID and PATCH persists canonical names and numeric references", async (t) => {
+  const { request, user } = await fixture(t, {}, { address: { ...india, country: "Old label", line1: "Saved street" } });
+  const expected = {
+    country: { value: 101, label: "India" },
+    state: { value: 4008, label: "Maharashtra" },
+    city: { value: 133024, label: "Mumbai" },
+  };
+  const profile = (await request("GET")).body.data.user;
+  assert.deepEqual(profile.addressOptions, expected);
+  assert.equal(user.address.country, "Old label");
+  const saved = await request("PATCH", "", { ...profileDetails, address: { ...india, country: "Client label" } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.data.user.addressOptions, expected);
+  assert.deepEqual(user.address, { ...india, line1: "Saved street" });
+  const partial = await request("PATCH", "", { ...profileDetails, address: { postal_code: "400001" } });
+  assert.equal(partial.status, 200);
+  assert.deepEqual(user.address, { ...india, line1: "Saved street", postal_code: "400001" });
+  assert.equal((await request("PATCH", "", { ...profileDetails, address: { country_id: 101, country: "Japan" } })).status, 200);
+  assert.equal(user.address.city_id, 133024);
+  assert.equal((await request("PATCH", "", { ...profileDetails, address: null })).status, 200);
+  assert.ok(Object.values(user.address).every((value) => value === null));
+});
+
+test("invalid reference types and cross-parent IDs fail before any profile write", async (t) => {
+  const { request, user, users } = await fixture(t, {}, { address: { ...india } });
+  users.findOneAndUpdate = async () => assert.fail("Invalid geography attempted a write");
+  for (const address of [
+    { country_id: "101" }, { country_id: 0 }, { country_id: true },
+    { country_id: 1.1 }, { country_id: Number.MAX_SAFE_INTEGER + 1 }, { country_id: 999 },
+    { state_id: 5008 }, { city_id: 133025 }, { city_id: 133026 },
+    { country_id: null, state_id: 4008 }, { state_id: null, city_id: 133024 },
+  ]) {
+    const result = await request("PATCH", "", { ...profileDetails, address });
+    assert.equal(result.status, 400, JSON.stringify(address));
+    assert.equal(result.body.errors[0].code, "invalid_profile");
+    assert.deepEqual(user.address, india);
+  }
+  assert.equal((await request("PATCH", "", { ...profileDetails, addressOptions: {} })).status, 400);
+});
+
+test("changing a parent clears omitted descendants and explicit valid replacements are preserved", async (t) => {
+  const { request, user } = await fixture(t, {}, { address: { ...india } });
+  const save = (address) => request("PATCH", "", { ...profileDetails, address });
+  assert.equal((await save({ country_id: 202, state_id: 5008, city_id: 133026 })).status, 200);
+  assert.equal(user.address.city, "Tokyo");
+  assert.equal((await save({ country_id: 101 })).status, 200);
+  assert.deepEqual(user.address, { ...india, state_id: null, state: null, city_id: null, city: null });
+  assert.equal((await save({ state_id: 4008, city_id: 133024 })).status, 200);
+  assert.equal((await save({ state_id: null })).status, 200);
+  assert.equal(user.address.city_id, null);
+  assert.equal((await save({ country_id: null })).status, 200);
+  assert.ok(Object.values(user.address).every((value) => value === null));
+});
+
+test("legacy names link uniquely on save, preserve ambiguous text and never replace a stale stored ID on read", async (t) => {
+  const { request, user } = await fixture(t, {}, {
+    address: { country: "india", state: "Central", city: "Historical name", line2: "Saved" },
+  });
+  const get = async () => (await request("GET")).body.data.user;
+  const save = (address) => request("PATCH", "", { ...profileDetails, address });
+  assert.deepEqual((await get()).addressOptions, { country: { value: 101, label: "India" }, state: null, city: null });
+  assert.equal(user.address.country_id, undefined);
+  assert.equal((await save({ country: "india", state: "Central", city: "Historical name" })).status, 200);
+  assert.deepEqual(user.address, { country_id: 101, country: "India", state_id: null, state: "Central", city_id: null, city: "Historical name", line2: "Saved" });
+  assert.equal((await save({ state: "maharashtra", city: "mumbai" })).status, 200);
+  assert.equal(user.address.city_id, 133024);
+  assert.equal((await save({ state: "Old unlisted state" })).status, 200);
+  assert.equal(user.address.state, "Old unlisted state");
+  assert.equal(user.address.state_id, null);
+  assert.equal(user.address.city, null);
+  user.address.country_id = 999;
+  const stale = await get();
+  assert.equal(stale.address.country, "India");
+  assert.equal(stale.addressOptions.country, null);
+  assert.equal((await save({ line1: "Updated street" })).status, 200);
+  assert.equal(user.address.country_id, 999);
+});
+
+test("a concurrent geography change rejects a PATCH without overwriting the intervening write", async (t) => {
+  const { request, user, users } = await fixture(t, {}, { address: { ...india, line1: "Saved street" } });
+  const update = users.findOneAndUpdate;
+  users.findOneAndUpdate = async (...args) => {
+    user.address.state_id = null;
+    user.address.state = null;
+    return update(...args);
+  };
+  const result = await request("PATCH", "", { ...profileDetails, address: { city_id: null, line1: "Client street" } });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.errors[0].code, "profile_changed");
+  assert.equal(user.address.line1, "Saved street");
+  assert.equal(user.address.state_id, null);
 });
 
 test("photo upload validates content and limit, replaces safely, and removes only an owned file", async (t) => {
