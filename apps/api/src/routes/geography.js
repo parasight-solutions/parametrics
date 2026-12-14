@@ -32,18 +32,22 @@ export function createGeographyRouter({ collection = col } = {}) {
 
   router.get("/countries", reply("countries", async ({ query }) =>
     listLookup(await collection("geo_countries"), { query, fields: ["iso2", "iso3"] })));
-  router.get("/states", reply("states", async ({ query }) =>
-    listLookup(await collection("geo_states"), {
-      parent: { country_id: requireLookupId(query.countryId, "countryId") },
+  router.get("/states", reply("states", async ({ query }) => {
+    const countryId = requireLookupId(query.countryId, "countryId");
+    return listLookup(await collection("geo_states"), {
+      parent: { country_id: countryId },
       query,
       fields: ["country_id", "iso2"],
-    })));
-  router.get("/cities", reply("cities", async ({ query }) =>
-    listLookup(await collection("geo_cities"), {
-      parent: { state_id: requireLookupId(query.stateId, "stateId") },
+    });
+  }));
+  router.get("/cities", reply("cities", async ({ query }) => {
+    const stateId = requireLookupId(query.stateId, "stateId");
+    return listLookup(await collection("geo_cities"), {
+      parent: { state_id: stateId },
       query,
       fields: ["state_id", "country_id"],
-    })));
+    });
+  }));
   router.get("/timezones", reply("timezones", async ({ query }) => listTimezoneOptions(query)));
   return router;
 }
