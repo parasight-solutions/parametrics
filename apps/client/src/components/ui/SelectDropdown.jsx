@@ -35,14 +35,11 @@ export default function SelectDropdown({
   required = false,
   className = "",
   onBlur,
-  optionPageSize = Infinity,
-  ariaLabel,
 }) {
   const Icon = icon;
 
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [visibleCount, setVisibleCount] = useState(optionPageSize);
   const searchInputRef = useRef(null);
   const generatedId = useId();
   const listboxId = id ? `${id}-listbox` : `${generatedId}-listbox`;
@@ -60,16 +57,12 @@ export default function SelectDropdown({
 
   const { refs, floatingStyles, context } = useFloating({
     open: isOpen,
-    onOpenChange: (open, _event, reason) => {
+    onOpenChange: (open) => {
       if (disabled) return;
 
       setIsOpen(open);
 
-      if (!open) {
-        setSearchQuery("");
-        setVisibleCount(optionPageSize);
-        if (reason === "escape-key") refs.domReference.current?.focus();
-      }
+      if (!open) setSearchQuery("");
     },
     placement: "bottom-start",
     strategy: "fixed",
@@ -101,7 +94,6 @@ export default function SelectDropdown({
   const handleSelect = (optionValue) => {
     onSelect(optionValue);
     setSearchQuery("");
-    setVisibleCount(optionPageSize);
 
     if (!multiple) {
       setIsOpen(false);
@@ -124,60 +116,22 @@ export default function SelectDropdown({
     refs.domReference.current?.focus();
   };
 
-  const handleOptionKeys = (event) => {
-    if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
-    const items = [
-      ...event.currentTarget.querySelectorAll(
-        "[role='option']:not(:disabled), [data-more-options]",
-      ),
-    ];
-    const index = items.indexOf(event.target);
-    if (event.key === "Enter") {
-      const item =
-        items[index] ??
-        (event.target === searchInputRef.current && items.length === 1
-          ? items[0]
-          : null);
-      if (item) {
-        event.preventDefault();
-        item.click();
-      }
-      return;
-    }
-    event.preventDefault();
-    if (event.key === "ArrowUp" && index === 0) searchInputRef.current?.focus();
-    else if (index === -1 && event.key === "ArrowUp") items.at(-1)?.focus();
-    else items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-  };
-
-  const referenceProps = getReferenceProps({
-    id,
-    role: "combobox",
-    tabIndex: disabled ? -1 : 0,
-    onBlur,
-    "aria-label": ariaLabel,
-    "aria-controls": listboxId,
-    "aria-expanded": isOpen,
-    "aria-haspopup": "listbox",
-    "aria-invalid": error ? true : undefined,
-    "aria-required": required || undefined,
-    "aria-disabled": disabled || undefined,
-  });
-
   return (
     <>
       <div
         ref={(node) => refs.setReference(node)}
-        {...referenceProps}
-        onKeyDown={(event) => {
-          if (disabled || event.key !== "ArrowDown") {
-            referenceProps.onKeyDown?.(event);
-            return;
-          }
-          event.preventDefault();
-          if (isOpen) searchInputRef.current?.focus();
-          else setIsOpen(true);
-        }}
+        {...getReferenceProps({
+          id,
+          role: "combobox",
+          tabIndex: disabled ? -1 : 0,
+          onBlur,
+          "aria-controls": listboxId,
+          "aria-expanded": isOpen,
+          "aria-haspopup": "listbox",
+          "aria-invalid": error ? true : undefined,
+          "aria-required": required || undefined,
+          "aria-disabled": disabled || undefined,
+        })}
         className={`${Icon && "pl-9"} ${inputClass(error)} ${className} ${
           multiple ? "h-auto min-h-10" : ""
         } flex items-center justify-between gap-3 text-left ${
@@ -251,7 +205,6 @@ export default function SelectDropdown({
             ref={(node) => refs.setFloating(node)}
             style={floatingStyles}
             {...getFloatingProps()}
-            onKeyDown={handleOptionKeys}
             className="z-10000 flex flex-col overflow-hidden rounded-md border border-[#C3C6D7] bg-white shadow-md"
           >
             <div className="relative shrink-0 border-b border-[#C3C6D7] p-2">
@@ -261,10 +214,7 @@ export default function SelectDropdown({
                 icon={Search}
                 type="search"
                 value={searchQuery}
-                onChange={(event) => {
-                  setSearchQuery(event.target.value);
-                  setVisibleCount(optionPageSize);
-                }}
+                onChange={(event) => setSearchQuery(event.target.value)}
                 aria-label="Search options"
                 placeholder="Search options..."
                 className={inputClass()}
@@ -288,7 +238,7 @@ export default function SelectDropdown({
               )}
 
               {filteredOptions.length ? (
-                filteredOptions.slice(0, visibleCount).map((option) => {
+                filteredOptions.map((option) => {
                   const selected = isSelected(option.value);
 
                   return (
@@ -316,22 +266,6 @@ export default function SelectDropdown({
                 </p>
               )}
             </div>
-            {visibleCount < filteredOptions.length && (
-              <button
-                type="button"
-                data-more-options
-                className="shrink-0 border-t border-gray-200 px-3 py-2 text-left text-sm hover:bg-gray-100"
-                onClick={() => {
-                  setVisibleCount(visibleCount + optionPageSize);
-                  // The new options precede this button. Return focus to search if it disappears.
-                  if (visibleCount + optionPageSize >= filteredOptions.length)
-                    searchInputRef.current?.focus();
-                }}
-              >
-                Show more options ({filteredOptions.length - visibleCount}{" "}
-                remaining)
-              </button>
-            )}
           </div>
         </FloatingPortal>
       )}

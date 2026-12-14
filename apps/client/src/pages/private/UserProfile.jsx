@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { Mail, Phone } from "lucide-react";
 
 import FormField from "../../components/ui/FormField";
@@ -17,6 +17,10 @@ import useApi from "../../hooks/useApi";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
+import useCountries from "../../hooks/useCountries";
+import CustomSelect from "../../components/ui/CustomSelect";
+import useStates from "../../hooks/useStates";
+import useCities from "../../hooks/useCities";
 
 function profileFields(user) {
   const [firstName, ...lastName] = (user.full_name ?? "").trim().split(/\s+/);
@@ -41,12 +45,17 @@ const UserProfile = () => {
 
   const { callApi } = useApi();
 
+  const { countiresLoading, countries, fetchCountries } = useCountries();
+  const { statesLoading, states, fetchStates } = useStates();
+  const { citiesLoading, cities, fetchCities } = useCities();
+
   const [profileResult, setProfileResult] = useState(null);
 
   const {
     register,
     handleSubmit,
     reset,
+    control,
     formState: { errors, isSubmitting },
   } = useForm({
     mode: "onChange",
@@ -197,23 +206,73 @@ const UserProfile = () => {
             />
           </FormField>
 
-          {/* City */}
-          <FormField id="city" label="City">
-            <CustomInput
-              id="city"
-              autoComplete="address-level2"
-              maxLength={100}
-              {...register("address.city")}
+          {/* Country */}
+          <FormField
+            id="country"
+            label="Country"
+            error={errors.country?.message}
+          >
+            <Controller
+              name="address.country"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="country"
+                  aria-label="Location country"
+                  placeholder="Select country"
+                  value={field.value}
+                  options={countries}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  error={errors.country?.message}
+                  loading={countiresLoading}
+                  required
+                />
+              )}
             />
           </FormField>
 
           {/* State */}
-          <FormField id="state" label="State">
-            <CustomInput
-              id="state"
-              autoComplete="address-level1"
-              maxLength={100}
-              {...register("address.state")}
+          <FormField id="state" label="State" error={errors.state?.message}>
+            <Controller
+              name="address.state"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="state"
+                  aria-label="Location state"
+                  placeholder="Select state"
+                  value={field.value}
+                  options={states}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  error={errors.state?.message}
+                  loading={statesLoading}
+                  required
+                />
+              )}
+            />
+          </FormField>
+
+          {/* City */}
+          <FormField id="city" label="City">
+            <Controller
+              name="address.city"
+              control={control}
+              render={({ field }) => (
+                <CustomSelect
+                  id="city"
+                  aria-label="Location city"
+                  placeholder="Select city"
+                  value={field.value}
+                  options={cities}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
+                  error={errors.city?.message}
+                  loading={citiesLoading}
+                  required
+                />
+              )}
             />
           </FormField>
 
@@ -224,16 +283,6 @@ const UserProfile = () => {
               autoComplete="postal-code"
               maxLength={30}
               {...register("address.postal_code")}
-            />
-          </FormField>
-
-          {/* Country */}
-          <FormField id="country" label="Country">
-            <CustomInput
-              id="country"
-              autoComplete="country-name"
-              maxLength={100}
-              {...register("address.country")}
             />
           </FormField>
 

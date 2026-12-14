@@ -10,10 +10,7 @@ import CustomSelect from "../../components/ui/CustomSelect";
 import CustomTextarea from "../../components/ui/CustomTextarea";
 
 import { requiredName, validateWebsite } from "../../utils/formValidations";
-import {
-  isLocationTimezone,
-  locationTimezoneOptions,
-} from "../../utils/locationTimezones";
+import { isLocationTimezone } from "../../utils/locationTimezones";
 
 import { recurrenceEndpoints } from "../../services/recurrence.service";
 
@@ -21,6 +18,7 @@ import useApi from "../../hooks/useApi";
 
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
+import useTimezones from "../../hooks/useTimezones";
 
 const INDUSTRIES = [
   "Digital Marketing Agency",
@@ -67,11 +65,13 @@ const AIProfile = () => {
     timezoneError,
     refreshTimezone,
   } = useLocation();
+
   const savedTimezone = locationProfile?.timezone ?? null;
   const [pendingTimezoneChange, setPendingTimezoneChange] = useState(null);
   const timezoneDialog = useRef(null);
 
   const { loading, callApi } = useApi();
+  const { timezonesLoading, timezones } = useTimezones();
   const {
     register,
     control,
@@ -230,12 +230,12 @@ const AIProfile = () => {
                 aria-label="Location timezone"
                 placeholder="Select timezone"
                 value={field.value}
-                options={locationTimezoneOptions(timezone)}
-                optionPageSize={60}
+                options={timezones}
                 onChange={field.onChange}
                 onBlur={field.onBlur}
                 disabled={locked}
                 error={errors.timezone?.message}
+                loading={timezonesLoading}
                 required
               />
             )}
