@@ -482,6 +482,16 @@ export async function ensureIndexes() {
     name: "idx_audit_logs_location_created_at",
   });
 
+  const geoCountries = await col("geo_countries");
+  const geoStates = await col("geo_states");
+  const geoCities = await col("geo_cities");
+  await ensureIndex(geoCountries, { id: 1 }, { unique: true, name: "uniq_geo_countries_id" });
+  await ensureIndex(geoStates, { id: 1 }, { unique: true, name: "uniq_geo_states_id" });
+  await ensureIndex(geoCities, { id: 1 }, { unique: true, name: "uniq_geo_cities_id" });
+  await ensureIndex(geoCountries, { name: 1, id: 1 }, { name: "idx_geo_countries_name_id" });
+  await ensureIndex(geoStates, { country_id: 1, name: 1, id: 1 }, { name: "idx_geo_states_country_name_id" });
+  await ensureIndex(geoCities, { state_id: 1, name: 1, id: 1 }, { name: "idx_geo_cities_state_name_id" });
+
   const postDeletionTombstones = await col("post_deletion_tombstones");
   await ensurePostDeletionTombstoneIndexes(postDeletionTombstones);
 }
