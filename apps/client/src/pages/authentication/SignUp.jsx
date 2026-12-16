@@ -125,7 +125,7 @@ const SignUp = () => {
 
           <CustomButton
             type="submit"
-            name={submitting ? "Signing up..." : "Sign up"}
+            name={submitting ? "Creating..." : "Create Account"}
             loading={submitting}
             className="w-full"
           />
