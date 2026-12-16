@@ -50,7 +50,19 @@ const GuestHeader = () => {
               onClick={() => navigate("/dashboard")}
             />
           ) : (
-            <CustomButton name="Sign in" onClick={() => navigate("/signin")} />
+            <>
+              <CustomButton
+                name="Sign in"
+                onClick={() => navigate("/signin")}
+              />
+
+              <CustomButton
+                name="Sign up"
+                variant="purple_white"
+                className="sm:-ml-2"
+                onClick={() => navigate("/signup")}
+              />
+            </>
           )}
         </nav>
       </div>

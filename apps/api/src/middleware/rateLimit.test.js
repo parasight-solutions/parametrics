@@ -6,6 +6,7 @@ import {
   checkRateLimit,
   createRateLimiter,
   getClientIdentity,
+  registrationRateLimit,
   resolveRateLimitConfig,
 } from "./rateLimit.js";
 
@@ -19,6 +20,25 @@ test("resolveRateLimitConfig uses safe defaults", () => {
   assert.equal(cfg.limits.generation, 20);
   assert.equal(cfg.limits.mutation, 120);
   assert.equal(cfg.limits.report_comparison, 30);
+});
+
+test("registration limits one Express IP to five requests even as forwarded headers change", () => {
+  const res = {
+    headers: {},
+    set(key, value) { this.headers[key] = value; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  let allowed = 0;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    registrationRateLimit({
+      ip: "203.0.113.90", headers: { "x-forwarded-for": `198.51.100.${attempt + 1}` },
+    }, res, () => { allowed++; });
+  }
+  assert.equal(allowed, 5);
+  assert.equal(res.statusCode, 429);
+  assert.equal(res.body.errors[0].code, "rate_limited");
+  assert.ok(Number(res.headers["Retry-After"]) > 0);
 });
 
 test("resolveRateLimitConfig honors env overrides", () => {

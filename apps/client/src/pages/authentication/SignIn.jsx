@@ -1,6 +1,6 @@
 import { LockKeyhole, Mail } from "lucide-react";
 
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useForm } from "react-hook-form";
 
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
@@ -19,50 +19,11 @@ import useApi from "../../hooks/useApi";
 
 import { useAuth } from "../../context/auth/useAuth";
 
-function getPostLoginPath(from) {
-  const pathname = from?.pathname;
-
-  if (
-    typeof pathname !== "string" ||
-    !pathname.startsWith("/") ||
-    pathname.startsWith("//")
-  ) {
-    return "/";
-  }
-
-  return `${pathname}${from?.search ?? ""}${from?.hash ?? ""}`;
-}
-
-function getLoginErrorMessage(error) {
-  const backendError = error?.errors?.[0];
-
-  if (backendError?.code === "invalid") {
-    return "Invalid email or password.";
-  }
-
-  if (
-    Number.isInteger(error?.statusCode) &&
-    typeof error?.message === "string" &&
-    error.message
-  ) {
-    return error.message;
-  }
-
-  if (
-    Number.isInteger(error?.statusCode) &&
-    typeof backendError?.message === "string" &&
-    backendError.message
-  ) {
-    return backendError.message;
-  }
-
-  return "Unable to sign in. Please try again.";
-}
+import { getLoginErrorMessage } from "./loginHelpers";
 
 const SignIn = () => {
   const { login } = useAuth();
 
-  const navigate = useNavigate();
   const location = useLocation();
 
   const { loading, callApi } = useApi({ submitting: false });
@@ -75,6 +36,11 @@ const SignIn = () => {
     formState: { errors },
   } = useForm({
     mode: "onChange",
+    defaultValues: {
+      email:
+        typeof location.state?.email === "string" ? location.state.email : "",
+      password: "",
+    },
   });
 
   const onSubmit = (values) =>
@@ -85,7 +51,6 @@ const SignIn = () => {
         }
 
         login(data.user);
-        navigate(getPostLoginPath(location.state?.from), { replace: true });
       },
       onError: (error) => {
         setError("root.server", {
@@ -97,8 +62,9 @@ const SignIn = () => {
 
   return (
     <AuthenticationWrapper
-      formHeading="Sign In"
-      formSubHeading="Enter your credentials to continue."
+      formHeading="Sign in"
+      formSubHeading="Access your ParaMetrics workspace."
+      submitting={submitting}
       formContent={
         <>
           <FormField
@@ -111,6 +77,7 @@ const SignIn = () => {
               id="email"
               type="email"
               autoComplete="username"
+              aria-invalid={Boolean(errors.email)}
               placeholder="name@example.com"
               icon={Mail}
               disabled={submitting}
@@ -127,6 +94,7 @@ const SignIn = () => {
             <CustomInputPassword
               id="password"
               autoComplete="current-password"
+              aria-invalid={Boolean(errors.password)}
               placeholder="Enter your password"
               icon={LockKeyhole}
               disabled={submitting}
@@ -136,7 +104,18 @@ const SignIn = () => {
             />
           </FormField>
 
-          <FieldError error={errors.root?.server?.message} />
+          <div className="sr-only" role="status">
+            {[errors.email, errors.password]
+              .map((error) => error?.message)
+              .filter(Boolean)
+              .join(" ")}
+          </div>
+
+          {errors.root?.server && (
+            <div role="alert">
+              <FieldError error={errors.root.server.message} />
+            </div>
+          )}
 
           <CustomButton
             type="submit"

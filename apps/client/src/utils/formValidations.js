@@ -55,11 +55,14 @@ const mobileValidation = (requiredMessage = "Mobile No. is required!") => ({
   },
 });
 
+const optionalName = {
+  validate: (value) =>
+    value.trim().length <= 100 || "Use at most 100 characters",
+};
+
 const requiredName = {
-  validate: (value) => {
-    const length = value.trim().length;
-    return length <= 100 || "Use at most 100 characters";
-  },
+  validate: (value) =>
+    value.trim() ? optionalName.validate(value) : "First name is required.",
 };
 
 export {
@@ -68,5 +71,6 @@ export {
   passwordValidation,
   confirmPasswordValidation,
   mobileValidation,
+  optionalName,
   requiredName,
 };

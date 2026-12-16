@@ -1,20 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLoginErrorMessage, getPostLoginPath } from "../pages/authentication/loginHelpers";
-
-describe("getPostLoginPath", () => {
-  it("returns the internal route requested by the private-route guard", () => {
-    expect(getPostLoginPath({ pathname: "/reports", search: "?page=2" })).toBe(
-      "/reports?page=2",
-    );
-  });
-
-  it("falls back to the dashboard for missing or external destinations", () => {
-    expect(getPostLoginPath(null)).toBe("/");
-    expect(getPostLoginPath({ pathname: "https://example.com" })).toBe("/");
-    expect(getPostLoginPath({ pathname: "//example.com" })).toBe("/");
-  });
-});
+import { getLoginErrorMessage } from "../pages/authentication/loginHelpers";
 
 describe("getLoginErrorMessage", () => {
   it("uses a backend message when one is provided", () => {

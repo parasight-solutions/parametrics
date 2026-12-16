@@ -28,19 +28,17 @@ export default function CustomInputPassword({
         color="#717781"
       />
 
-      <button type="button" onClick={() => setShowPassword((prev) => !prev)}>
+      <button
+        type="button"
+        aria-label={showPassword ? "Hide password" : "Show password"}
+        disabled={props.disabled}
+        onClick={() => setShowPassword((prev) => !prev)}
+        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-1 text-gray-500 focus-visible:outline-2 focus-visible:outline-[#7851A9]"
+      >
         {showPassword ? (
-          <EyeOff
-            size={16}
-            className="absolute top-1/2 -translate-y-1/2 right-4"
-            color="#717781"
-          />
+          <EyeOff size={16} color="#717781" />
         ) : (
-          <Eye
-            size={16}
-            className="absolute top-1/2 -translate-y-1/2 right-4"
-            color="#717781"
-          />
+          <Eye size={16} color="#717781" />
         )}
       </button>
     </div>

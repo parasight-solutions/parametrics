@@ -13,11 +13,11 @@ import {
   addressMatch, InvalidProfileGeography, publicUser, resolveProfileAddress, validateProfile,
 } from "../services/userProfile.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
+import { newPasswordError } from "../services/accountCredentials.js";
 
 // The multipart parser reports a limit as soon as the limit is reached.
 const uploadAvatar = createImageUploadMiddleware({ maxBytes: AVATAR_MAX_BYTES + 1, fieldName: "image", maxFields: 0 });
 const passwordRateLimit = createRateLimiter({ action: "passwordChange", max: 8, windowSeconds: 60 });
-const NEW_PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 const updatedDocument = { returnDocument: "after", includeResultMetadata: false };
 
 function fail(res, statusCode, code, message) {
@@ -68,6 +68,10 @@ export function createUsersRouter({
     const { address, ...fields } = changes;
     const current = await users.findOne({ id });
     if (!current) return missingUser(res);
+    const preservesLastName = !Object.hasOwn(fields, "last_name");
+    const lastName = preservesLastName ? current.last_name : fields.last_name;
+    fields.full_name = [fields.first_name, typeof lastName === "string" ? lastName.trim() : ""]
+      .filter(Boolean).join(" ");
     let geography;
     try {
       geography = await resolveProfileAddress(current.address, address, getGeography);
@@ -84,12 +88,16 @@ export function createUsersRouter({
         { $literal: geography.changes },
       ] };
     }
-    const user = await users.findOneAndUpdate({ id, ...addressMatch(current.address) }, [
+    const user = await users.findOneAndUpdate({
+      id,
+      ...addressMatch(current.address),
+      ...(preservesLastName && { last_name: { $eq: current.last_name ?? null } }),
+    }, [
       { $set: { ...update, updated_at: "$$NOW" } },
     ], updatedDocument);
     if (!user) {
       if (!await users.findOne({ id })) return missingUser(res);
-      return fail(res, 409, "profile_changed", "The address changed in another request. Reload and try again.");
+      return fail(res, 409, "profile_changed", "The profile changed in another request. Reload and try again.");
     }
     await recordSuccess(req, "user.profile.update", { target_type: "user", target_id: id });
     return sendSuccess(res, { data: { user: { ...publicUser(user), addressOptions: geography.options } }, message: "Profile saved" });
@@ -174,12 +182,8 @@ export function createUsersRouter({
     if (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024) {
       return reject(400, "invalid_current_password", "Enter your current password");
     }
-    if (typeof newPassword !== "string" || !NEW_PASSWORD_PATTERN.test(newPassword)) {
-      return reject(400, "invalid_new_password", "Password must be at least 8 characters with letters, numbers, and 1 symbol.");
-    }
-    if (Buffer.byteLength(newPassword) > 72) {
-      return reject(400, "invalid_new_password", "Password must be at most 72 UTF-8 bytes.");
-    }
+    const passwordError = newPasswordError(newPassword);
+    if (passwordError) return reject(400, "invalid_new_password", passwordError);
     if (!(await comparePassword(currentPassword, user.password))) {
       return reject(400, "incorrect_current_password", "Current password is incorrect");
     }

@@ -57,8 +57,10 @@ export function validateProfile(body) {
     throw new Error("Only name, mobile number and address can be updated");
   }
   const first_name = profileText(body.first_name, "First name", 100, true);
-  const last_name = profileText(body.last_name, "Last name", 100, true);
-  const changes = { first_name, last_name, full_name: `${first_name} ${last_name}` };
+  const changes = { first_name };
+  if (Object.hasOwn(body, "last_name")) {
+    changes.last_name = profileText(body.last_name, "Last name", 100);
+  }
   if (Object.hasOwn(body, "mobile_no")) {
     const mobile = profileText(body.mobile_no, "Mobile number", 40);
     if (mobile && (!/^\+?[\d ().-]+$/.test(mobile) || !/\d/.test(mobile))) {

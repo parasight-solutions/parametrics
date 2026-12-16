@@ -138,6 +138,7 @@ export function createRateLimiter({
   windowSeconds,
   store = sharedStore,
   now = () => Date.now(),
+  identity = getClientIdentity,
 } = {}) {
   const bucket = cleanStr(action, 120) || "default";
   const config = resolveRateLimitConfig();
@@ -145,7 +146,7 @@ export function createRateLimiter({
   const resolvedWindowSeconds = windowSeconds ?? config.windowSeconds;
 
   return function rateLimitMiddleware(req, res, next) {
-    const key = buildRateLimitKey({ action: bucket, req });
+    const key = `${bucket}:${identity(req)}`;
     const outcome = checkRateLimit({
       key,
       max: resolvedMax,
@@ -169,6 +170,14 @@ export const authRateLimit = createRateLimiter({
   action: "auth",
   max: config.limits.auth,
   windowSeconds: config.windowSeconds,
+});
+
+export const registrationRateLimit = createRateLimiter({
+  action: "registration",
+  max: 5,
+  windowSeconds: 600,
+  // Express resolves req.ip using the application's proxy trust configuration.
+  identity: (req) => `ip:${req.ip || req.socket?.remoteAddress || "unknown"}`,
 });
 
 export const oauthRateLimit = createRateLimiter({

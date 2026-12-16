@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate } from "react-router-dom";
 import { LockKeyhole, Mail } from "lucide-react";
@@ -10,7 +11,12 @@ import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
 
-import { emailValidation, requiredName } from "../../utils/formValidations";
+import {
+  emailValidation,
+  optionalName,
+  passwordValidation,
+  requiredName,
+} from "../../utils/formValidations";
 
 import { authEndpoints } from "../../services/auth.service";
 
@@ -22,6 +28,7 @@ const SignUp = () => {
   const { notify } = useNotify();
 
   const navigate = useNavigate();
+  const pending = useRef(false);
 
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
@@ -29,62 +36,87 @@ const SignUp = () => {
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm({
     mode: "onChange",
   });
 
-  const onSubmit = (values) =>
-    callApi("submitting", () => authEndpoints.register(values), {
-      onSuccess: ({ data }) => {
-        if (!data?.user) {
-          throw new Error("Invalid registration response");
-        }
+  const onSubmit = (values) => {
+    if (pending.current) return;
+    pending.current = true;
 
-        notify.msgSuccess(data?.message || "Registration successful!");
-        navigate("/signin");
+    return callApi("submitting", () => authEndpoints.register(values), {
+      onSuccess: ({ success, statusCode, message }) => {
+        if (success !== true || statusCode !== 201) {
+          throw new Error(
+            "Unable to confirm your registration. Please try again.",
+          );
+        }
+        notify.msgSuccess(
+          message || "Registration successful. Please sign in.",
+        );
+        navigate("/signin", {
+          replace: true,
+          state: { email: values.email },
+        });
       },
-      onError: (error) => {
-        notify.msgError(error?.message || "Registration failed!");
+      onError: (error) =>
+        setError("root.server", {
+          type: "server",
+          message: error?.message || "Unable to register. Please try again.",
+        }),
+      atLast: () => {
+        pending.current = false;
       },
     });
+  };
 
   return (
     <AuthenticationWrapper
-      formHeading="Sign Up"
-      formSubHeading="Enter your credentials to continue."
+      formHeading="Create your account"
+      formSubHeading="Get started with your ParaMetrics workspace."
+      submitting={submitting}
       formContent={
         <>
-          <FormField
-            id="first_name"
-            label="First name"
-            required
-            error={errors.first_name?.message}
-          >
-            <CustomInput
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField
               id="first_name"
-              type="first_name"
-              placeholder="John"
-              icon={Mail}
-              disabled={submitting}
-              {...register("first_name", emailValidation())}
-            />
-          </FormField>
+              label="First name"
+              required
+              error={errors.first_name?.message}
+            >
+              <CustomInput
+                id="first_name"
+                type="text"
+                autoComplete="given-name"
+                aria-invalid={Boolean(errors.first_name)}
+                disabled={submitting}
+                {...register("first_name", {
+                  ...requiredName,
+                  setValueAs: (value) => value.trim(),
+                })}
+              />
+            </FormField>
 
-          <FormField
-            id="last_name"
-            label="Last name"
-            error={errors.last_name?.message}
-          >
-            <CustomInput
+            <FormField
               id="last_name"
-              type="last_name"
-              placeholder="Doe"
-              icon={Mail}
-              disabled={submitting}
-              {...register("last_name", requiredName)}
-            />
-          </FormField>
+              label="Last name"
+              error={errors.last_name?.message}
+            >
+              <CustomInput
+                id="last_name"
+                type="text"
+                autoComplete="family-name"
+                aria-invalid={Boolean(errors.last_name)}
+                disabled={submitting}
+                {...register("last_name", {
+                  ...optionalName,
+                  setValueAs: (value) => value.trim(),
+                })}
+              />
+            </FormField>
+          </div>
 
           <FormField
             id="email"
@@ -96,10 +128,18 @@ const SignUp = () => {
               id="email"
               type="email"
               autoComplete="username"
+              aria-invalid={Boolean(errors.email)}
               placeholder="name@example.com"
               icon={Mail}
               disabled={submitting}
-              {...register("email", emailValidation())}
+              {...register("email", {
+                ...emailValidation(),
+                setValueAs: (value) => value.trim().toLowerCase(),
+                maxLength: {
+                  value: 254,
+                  message: "Use at most 254 characters.",
+                },
+              })}
             />
           </FormField>
 
@@ -111,17 +151,37 @@ const SignUp = () => {
           >
             <CustomInputPassword
               id="password"
-              autoComplete="current-password"
+              autoComplete="new-password"
+              aria-invalid={Boolean(errors.password)}
               placeholder="Enter your password"
               icon={LockKeyhole}
               disabled={submitting}
               {...register("password", {
-                required: "Password is required.",
+                ...passwordValidation(),
+                validate: (value) =>
+                  new TextEncoder().encode(value).length <= 72 ||
+                  "Password must be at most 72 UTF-8 bytes.",
               })}
             />
           </FormField>
 
-          <FieldError error={errors.root?.server?.message} />
+          <div className="sr-only" role="status">
+            {[
+              errors.first_name,
+              errors.last_name,
+              errors.email,
+              errors.password,
+            ]
+              .map((error) => error?.message)
+              .filter(Boolean)
+              .join(" ")}
+          </div>
+
+          {errors.root?.server && (
+            <div role="alert">
+              <FieldError error={errors.root.server.message} />
+            </div>
+          )}
 
           <CustomButton
             type="submit"
@@ -143,7 +203,7 @@ const SignUp = () => {
           </Link>
         </div>
       }
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />
   );
 };

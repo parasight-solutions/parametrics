@@ -10,7 +10,6 @@ import {
 
 export function createGeographyRouter({ collection = col } = {}) {
   const router = Router();
-  router.use(authenticate);
 
   const reply = (resource, loader) => async (req, res) => {
     try {
@@ -30,9 +29,9 @@ export function createGeographyRouter({ collection = col } = {}) {
     }
   };
 
-  router.get("/countries", reply("countries", async ({ query }) =>
+  router.get("/countries", authenticate, reply("countries", async ({ query }) =>
     listLookup(await collection("geo_countries"), { query, fields: ["iso2", "iso3"] })));
-  router.get("/states", reply("states", async ({ query }) => {
+  router.get("/states", authenticate, reply("states", async ({ query }) => {
     const countryId = requireLookupId(query.countryId, "countryId");
     return listLookup(await collection("geo_states"), {
       parent: { country_id: countryId },
@@ -40,7 +39,7 @@ export function createGeographyRouter({ collection = col } = {}) {
       fields: ["country_id", "iso2"],
     });
   }));
-  router.get("/cities", reply("cities", async ({ query }) => {
+  router.get("/cities", authenticate, reply("cities", async ({ query }) => {
     const stateId = requireLookupId(query.stateId, "stateId");
     return listLookup(await collection("geo_cities"), {
       parent: { state_id: stateId },
@@ -48,7 +47,7 @@ export function createGeographyRouter({ collection = col } = {}) {
       fields: ["state_id", "country_id"],
     });
   }));
-  router.get("/timezones", reply("timezones", async ({ query }) => listTimezoneOptions(query)));
+  router.get("/timezones", authenticate, reply("timezones", async ({ query }) => listTimezoneOptions(query)));
   return router;
 }
 

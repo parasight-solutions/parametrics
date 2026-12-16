@@ -4,7 +4,6 @@ import {
   Outlet,
   Route,
   Routes,
-  useLocation,
 } from "react-router-dom";
 
 import PrivateLayout from "./layout/PrivateLayout";
@@ -41,15 +40,10 @@ const GuestWrapper = () => {
 
 const PrivateWrapper = () => {
   const { isAuthenticated, authLoading } = useAuth();
-  const location = useLocation();
 
   if (authLoading) return null;
 
-  return isAuthenticated ? (
-    <Outlet />
-  ) : (
-    <Navigate to="/" state={{ from: location }} replace />
-  );
+  return isAuthenticated ? <Outlet /> : <Navigate to="/" replace />;
 };
 
 const App = () => {

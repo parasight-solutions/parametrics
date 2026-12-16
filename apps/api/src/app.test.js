@@ -52,6 +52,18 @@ test("createApp returns canonical API-only 404 and leaves non-API fallback uncha
   });
 });
 
+test("geography authentication only applies to lookup routes", async () => {
+  await withServer(createApp(), async (baseUrl) => {
+    for (const resource of ["countries", "states", "cities", "timezones"]) {
+      const response = await fetch(`${baseUrl}/api/v1/${resource}`);
+      assert.equal(response.status, 401);
+    }
+    const missing = await fetch(`${baseUrl}/api/v1/auth/missing`, { method: "POST" });
+    assert.equal(missing.status, 404);
+    assert.equal((await missing.json()).errors[0].code, "not_found");
+  });
+});
+
 test("createApp converts unexpected API errors to a safe envelope", async () => {
   const app = createApp({
     configureApiRoutes(api) {

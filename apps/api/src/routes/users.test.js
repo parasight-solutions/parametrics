@@ -57,6 +57,7 @@ async function fixture(t, overrides = {}, seed = {}) {
     },
     findOneAndUpdate: async (filter, [update]) => {
       assert.equal(filter.id, user.id);
+      if (filter.last_name && (user.last_name ?? null) !== filter.last_name.$eq) return null;
       for (const [field, condition] of Object.entries(filter)) {
         if (field.startsWith("address.") && (user.address?.[field.slice(8)] ?? null) !== condition.$eq) return null;
       }
@@ -131,6 +132,19 @@ test("mounted routes require authentication, and profile reads and edits only th
 });
 
 const profileDetails = { first_name: "Ada", last_name: "Lovelace" };
+test("profile PATCH preserves an omitted last name and explicitly clears a blank one", async (t) => {
+  const { request, user } = await fixture(t, {}, { first_name: "Ada", last_name: "Lovelace", full_name: "Ada Lovelace" });
+  const rename = await request("PATCH", "", { first_name: " Augusta " });
+  assert.equal(rename.status, 200);
+  assert.equal(user.last_name, "Lovelace");
+  assert.equal(user.full_name, "Augusta Lovelace");
+  const clear = await request("PATCH", "", { first_name: "Augusta", last_name: "  " });
+  assert.equal(clear.status, 200);
+  assert.equal(user.last_name, null);
+  assert.equal(user.full_name, "Augusta");
+  const blank = await request("PATCH", "", { first_name: "  ", last_name: "" });
+  assert.equal(blank.status, 400);
+});
 const india = { country_id: 101, country: "India", state_id: 4008, state: "Maharashtra", city_id: 133024, city: "Mumbai" };
 
 test("stored geography resolves directly by ID and PATCH persists canonical names and numeric references", async (t) => {

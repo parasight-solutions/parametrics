@@ -8,16 +8,15 @@ function googleSignInUrl(returnOrigin) {
   return `${baseUrl}/auth/google/start?${query}`;
 }
 
-const GoogleAuthButton = () => {
+const GoogleAuthButton = ({ disabled = false }) => {
   return (
     <a
-      href={googleSignInUrl(window.location.origin)}
-      className="p-2.5 flex items-center justify-between gap-3 text-sm
-    hover:bg-gray-100 border border-gray-300
-      rounded-full cursor-pointer transition-all duration-200"
+      href={disabled ? undefined : googleSignInUrl(window.location.origin)}
+      aria-disabled={disabled || undefined}
+      className="relative flex min-h-11 items-center justify-center rounded-full border border-gray-300 px-10 text-sm font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7851A9] aria-disabled:opacity-50"
     >
-      <img src={googleLogo} alt="Google Logo" className="size-5" />
-      <span className="w-full text-center">Continue with Google</span>
+      <img src={googleLogo} alt="" className="absolute left-3 size-5" />
+      Continue with Google
     </a>
   );
 };

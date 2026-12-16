@@ -11,7 +11,11 @@ import CustomSelect from "../../components/ui/CustomSelect";
 import UploadUserImage from "../../components/UploadUserImage";
 
 import { mergeSelectOptions } from "../../utils/mergeSelectOptions";
-import { mobileValidation, requiredName } from "../../utils/formValidations";
+import {
+  mobileValidation,
+  optionalName,
+  requiredName,
+} from "../../utils/formValidations";
 
 import { userEndpoints } from "../../services/user.service";
 
@@ -215,16 +219,12 @@ const UserProfile = () => {
           <FormField
             id="last-name"
             label="Last name"
-            required
             error={errors.last_name?.message}
           >
             <CustomInput
               id="last-name"
               autoComplete="family-name"
-              {...register("last_name", {
-                required: "Last name is required!",
-                ...requiredName,
-              })}
+              {...register("last_name", optionalName)}
             />
           </FormField>
 

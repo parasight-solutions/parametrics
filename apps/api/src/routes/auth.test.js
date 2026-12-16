@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import bcrypt from "bcryptjs";
 
 import { createAuthRouter } from "./auth.js";
-import googleAuthRouter, { findOrCreateGoogleUser } from "./auth.google.js";
-import { verifyJwt } from "../lib/jwt.js";
+import googleAuthRouter, { createGoogleAuthRouter, findOrCreateGoogleUser } from "./auth.google.js";
+import { signJwt, verifyJwt } from "../lib/jwt.js";
 
-test("Google sign-in returns to the allowed new UI and preserves the legacy default", (t) => {
+test("Google sign-in returns to /signin on the allowed origin or the configured app URL", (t) => {
   const config = {
     NODE_ENV: "test",
     APP_URL: "http://localhost:3000/",
@@ -25,8 +26,8 @@ test("Google sign-in returns to the allowed new UI and preserves the legacy defa
 
   const start = routeHandler(googleAuthRouter, "/start", "get");
   for (const [query, expected] of [
-    [{ returnOrigin: "http://localhost:5000" }, "http://localhost:5000/login"],
-    [{}, "http://localhost:3000/login"],
+    [{ returnOrigin: "http://localhost:5000" }, "http://localhost:5000/signin"],
+    [{}, "http://localhost:3000/signin"],
   ]) {
     const res = { redirect(url) { this.url = url; } };
     start({ query }, res);
@@ -46,14 +47,14 @@ test("Google sign-in returns to the allowed new UI and preserves the legacy defa
 test("Google login keeps profile names and the current password session version", async () => {
   const user = {
     _id: "db-user", id: "user-1", email: "user@example.com",
+    oauth_provider: "google", oauth_sub: "google-subject",
     first_name: "Ada", last_name: "Byron", full_name: "Ada Byron",
     password_session_version: "session-version",
   };
   const users = {
-    findOne: async () => ({ ...user }),
-    updateOne: async (filter, { $set }) => {
-      assert.deepEqual(filter, { _id: "db-user" });
-      Object.assign(user, $set);
+    findOne: async (filter) => {
+      assert.deepEqual(filter, { oauth_provider: "google", oauth_sub: "google-subject" });
+      return { ...user };
     },
   };
   const result = await findOrCreateGoogleUser({
@@ -103,6 +104,7 @@ function createUsers(user) {
     async findOne() {
       return user;
     },
+    find() { return { limit: () => ({ toArray: async () => [] }) }; },
   };
 }
 
@@ -145,6 +147,173 @@ test("login creates a cookie session and returns only the user", async () => {
     success: true,
   });
   assert.equal("token" in res.body.data, false);
+});
+
+function accountStore(records = []) {
+  const matches = (filter) => records.filter((record) =>
+    Object.entries(filter).every(([key, value]) =>
+      value instanceof RegExp ? value.test(record[key]) : record[key] === value));
+  return {
+    records,
+    async findOne(filter) { return matches(filter)[0] ?? null; },
+    find(filter) { return { limit: (max) => ({ toArray: async () => matches(filter).slice(0, max) }) }; },
+    async insertOne(user) {
+      if (records.some((record) => record.normalized_email === user.normalized_email)) {
+        throw Object.assign(new Error("Duplicate"), { code: 11000, keyPattern: { normalized_email: 1 } });
+      }
+      records.push(user);
+    },
+  };
+}
+
+const registration = { first_name: " Ada ", email: " A+B@Example.com ", password: "Demo123! " };
+const bodyRequest = (body) => ({ body, headers: {} });
+
+test("registration stores canonical values with bcrypt and a later login creates the first session", async () => {
+  const users = accountStore();
+  let sessions = 0;
+  const router = createAuthRouter({
+    getUsers: async () => users,
+    createSession: async () => { sessions++; return "mock-cookie"; },
+    auditSuccess: async (_req, action) => {
+      if (action === "auth.register") throw new Error("audit unavailable");
+    },
+    auditFailure: async () => {},
+  });
+  const register = routeHandler(router, "/register", "post");
+  const result = response();
+  await register(bodyRequest(registration), result);
+  assert.deepEqual(result.body, {
+    statusCode: 201, data: null, message: "Registration successful. Please sign in.", success: true,
+  });
+  assert.deepEqual(result.cookies, []);
+  assert.equal(sessions, 0);
+  const [user] = users.records;
+  assert.deepEqual([user.first_name, user.last_name, user.full_name], ["Ada", null, "Ada"]);
+  assert.deepEqual([user.email, user.normalized_email, user.role, user.status], ["a+b@example.com", "a+b@example.com", "individual", "active"]);
+  assert.ok(user.created_at instanceof Date && user.updated_at instanceof Date);
+  assert.equal(await bcrypt.compare(registration.password, user.password), true);
+  assert.equal(await bcrypt.compare(registration.password.trim(), user.password), false);
+  assert.equal(user.oauth_sub, undefined);
+  const login = response();
+  await routeHandler(router, "/login", "post")(bodyRequest({ email: user.email, password: registration.password }), login);
+  assert.equal(sessions, 1);
+  assert.equal(login.body.data.user.id, user.id);
+  assert.equal(login.body.data.user.password, undefined);
+  assert.equal(login.cookies.length, 1);
+
+  const named = response();
+  await register(bodyRequest({ ...registration, email: "ada@example.com", last_name: " Byron " }), named);
+  assert.equal(named.statusCode, 201);
+  assert.equal(users.records[1].full_name, "Ada Byron");
+});
+
+test("registration rejects invalid fields and oversized UTF-8 passwords before hashing", async () => {
+  const register = routeHandler(createAuthRouter({
+    getUsers: async () => assert.fail("Invalid request reached the database"),
+    hashPassword: async () => assert.fail("Invalid request reached hashing"),
+    auditFailure: async () => {},
+  }), "/register", "post");
+  for (const body of [
+    null, [], "invalid", { ...registration, role: "admin" }, { ...registration, oauth_sub: "external" },
+    { ...registration, first_name: "  " }, { ...registration, first_name: "a".repeat(101) },
+    { ...registration, last_name: 123 }, { ...registration, email: "invalid" },
+    { ...registration, email: `${"x".repeat(245)}@example.com` }, { ...registration, password: "short" },
+    { ...registration, password: `Aa1!${"é".repeat(35)}` },
+  ]) {
+    const result = response();
+    await register(bodyRequest(body), result);
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.body.errors[0].code, "invalid_registration");
+  }
+});
+
+test("registration covers normalized and legacy emails, concurrent insert races and unrelated duplicate keys", async () => {
+  const users = accountStore([
+    { email: "A+B@EXAMPLE.COM", oauth_provider: "google", oauth_sub: "existing" },
+    { email: "other@example.com", normalized_email: "normalized@example.com" },
+  ]);
+  let hashed = 0;
+  const router = createAuthRouter({
+    getUsers: async () => users,
+    hashPassword: async () => { hashed++; return "hash"; },
+    auditSuccess: async () => {},
+    auditFailure: async () => {},
+  });
+  const register = routeHandler(router, "/register", "post");
+  for (const email of [registration.email, "normalized@example.com"]) {
+    const result = response();
+    await register(bodyRequest({ ...registration, email }), result);
+    assert.equal(result.statusCode, 409);
+    assert.equal(result.body.errors[0].code, "email_already_registered");
+  }
+  assert.equal(hashed, 0);
+  const outcomes = [response(), response()];
+  await Promise.all(outcomes.map((res) => register(bodyRequest({ ...registration, email: "race@example.com" }), res)));
+  assert.deepEqual(outcomes.map((res) => res.statusCode).sort(), [201, 409]);
+  assert.equal(users.records.filter((user) => user.email === "race@example.com").length, 1);
+  users.insertOne = async () => { throw Object.assign(new Error("id conflict"), { code: 11000, keyPattern: { id: 1 } }); };
+  const failed = response();
+  await register(bodyRequest({ ...registration, email: "new@example.com" }), failed);
+  assert.equal(failed.statusCode, 500);
+  assert.equal(failed.body.errors[0].code, "server_error");
+});
+
+test("login matches literal legacy emails and rejects ambiguous matches", async () => {
+  const users = accountStore([
+    { id: "literal", email: "a+b@example.com", password: "hash" },
+    { id: "different", email: "ab@example.com", password: "hash" },
+  ]);
+  const router = createAuthRouter({
+    getUsers: async () => users, comparePassword: async () => true,
+    createSession: async (id) => { assert.equal(id, "literal"); return "fixture"; },
+    auditSuccess: async () => {}, auditFailure: async () => {},
+  });
+  const login = routeHandler(router, "/login", "post");
+  const request = bodyRequest({ email: "a+b@example.com", password: "password" });
+  const literal = response();
+  await login(request, literal);
+  assert.equal(literal.body.data.user.id, "literal");
+  users.records.push({ id: "ambiguous", email: "A+B@EXAMPLE.COM", password: "hash" });
+  const ambiguous = response();
+  await login(request, ambiguous);
+  assert.equal(ambiguous.statusCode, 401);
+});
+
+test("Google rejects unverified creation, password collisions and a different linked subject", async () => {
+  const users = accountStore([
+    { id: "password", email: "A+B@EXAMPLE.COM", password: "password-hash" },
+    { id: "linked", email: "linked@example.com", oauth_provider: "google", oauth_sub: "original" },
+  ]);
+  const create = (email, sub, emailVerified) =>
+    findOrCreateGoogleUser({ email, sub, emailVerified }, async () => users);
+  await assert.rejects(create("new@example.com", "unverified", false), { code: "google_email_unverified" });
+  await assert.rejects(create("a+b@example.com", "new", true), { code: "google_account_conflict" });
+  await assert.rejects(create("linked@example.com", "wrong-subject", true), { code: "google_account_conflict" });
+  assert.equal((await create("changed@example.com", "original", false)).id, "linked");
+  assert.equal(users.records.length, 2);
+  assert.equal(users.records[0].oauth_sub, undefined);
+  const created = await create("new@example.com", "new-subject", "true");
+  assert.equal(users.records.find(({ id }) => id === created.id).normalized_email, "new@example.com");
+  assert.equal(created.password, undefined);
+  users.insertOne = async () => { throw Object.assign(new Error("Duplicate"), { code: 11000, keyPattern: { email: 1 } }); };
+  await assert.rejects(create("racing@example.com", "other", true), { code: "google_account_conflict" });
+});
+
+test("Google callback creates a session for a verified account and returns to /signin", async () => {
+  const users = accountStore();
+  const router = createGoogleAuthRouter({
+    getUsers: async () => users, exchangeCode: async () => ({ id_token: "test-token" }),
+    verifyToken: async () => ({ email: "new@example.com", sub: "subject", email_verified: true }),
+    startSession: async (id) => { assert.equal(id, users.records[0].id); return "fixture"; },
+    recordSuccess: async () => {}, recordFailure: async () => {},
+  });
+  const callback = routeHandler(router, "/callback", "get");
+  const res = { ...response(), redirect(url) { this.url = url; } };
+  const returnUrl = "http://localhost:5000/signin";
+  await callback({ query: { code: "fixture", state: signJwt({ r: returnUrl }) }, headers: {} }, res);
+  assert.equal(res.url, returnUrl);
+  assert.equal(res.cookies.length, 1);
 });
 
 test("session returns the authenticated user without exposing session data", async () => {
