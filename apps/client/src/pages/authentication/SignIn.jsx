@@ -1,9 +1,9 @@
 import { LockKeyhole, Mail } from "lucide-react";
 
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 
-import GoogleAuthButton from "../../components/authentication/GoogleAuthButton";
+import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
 import FieldError from "../../components/ui/FieldError";
@@ -66,6 +66,7 @@ const SignIn = () => {
   const location = useLocation();
 
   const { loading, callApi } = useApi({ submitting: false });
+  const submitting = loading?.submitting;
 
   const {
     register,
@@ -95,16 +96,11 @@ const SignIn = () => {
     });
 
   return (
-    <main className="min-h-screen bg-[#F7F9FB] flex items-center justify-center p-6">
-      <div className="w-full max-w-md p-8 flex flex-col gap-5 rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Sign in</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Enter your credentials to continue.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5">
+    <AuthenticationWrapper
+      formHeading="Sign In"
+      formSubHeading="Enter your credentials to continue."
+      formContent={
+        <>
           <FormField
             id="email"
             label="Email"
@@ -117,7 +113,7 @@ const SignIn = () => {
               autoComplete="username"
               placeholder="name@example.com"
               icon={Mail}
-              disabled={loading.submitting}
+              disabled={submitting}
               {...register("email", emailValidation())}
             />
           </FormField>
@@ -133,7 +129,7 @@ const SignIn = () => {
               autoComplete="current-password"
               placeholder="Enter your password"
               icon={LockKeyhole}
-              disabled={loading.submitting}
+              disabled={submitting}
               {...register("password", {
                 required: "Password is required.",
               })}
@@ -144,21 +140,26 @@ const SignIn = () => {
 
           <CustomButton
             type="submit"
-            name="Sign in"
-            loading={loading.submitting}
+            name={submitting ? "Signing in..." : "Sign in"}
+            loading={submitting}
             className="w-full"
           />
-        </form>
+        </>
+      }
+      formSubContent={
+        <div className="text-center">
+          <span>Don't have an account yet? </span>
 
-        <div className="flex items-center gap-2">
-          <div className="flex-1 border-b border-gray-400"></div>
-          <span className="text-xs text-gray-500">OR</span>
-          <div className="flex-1 border-b border-gray-400"></div>
+          <Link
+            to="/signup"
+            className="font-semibold text-[#7851A9] hover:text-[#66448f] cursor-pointer transition-colors"
+          >
+            Sign Up
+          </Link>
         </div>
-
-        <GoogleAuthButton />
-      </div>
-    </main>
+      }
+      onSubmit={handleSubmit(onSubmit)}
+    />
   );
 };
 
