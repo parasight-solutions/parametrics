@@ -11,7 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-import DataTable from "../../components/DataTable";
+import DataTable from "../../components/ui/DataTable";
 
 import Badge from "../../components/ui/Badge";
 import FormField from "../../components/ui/FormField";

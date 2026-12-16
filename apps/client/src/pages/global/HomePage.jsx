@@ -24,7 +24,7 @@ export default function HomePage() {
         <CustomButton
           name="Sign in to ParaMetrics"
           sizeVariant="large"
-          onClick={() => navigate("/login")}
+          onClick={() => navigate("/signin")}
         />
 
         <CustomButton

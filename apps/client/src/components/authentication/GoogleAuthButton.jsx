@@ -1,6 +1,6 @@
-import { BASE_URL } from "../constant";
+import { BASE_URL } from "../../constant";
 
-import googleLogo from "../assets/google.svg";
+import googleLogo from "../../assets/google.svg";
 
 function googleSignInUrl(returnOrigin) {
   const baseUrl = (BASE_URL || "/api/v1").replace(/\/+$/, "");

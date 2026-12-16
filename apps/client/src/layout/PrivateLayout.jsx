@@ -3,9 +3,9 @@ import { useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useLocation as useLocationScope } from "../context/location/useLocation";
 
-import Header from "../components/Header";
-import SideBar from "../components/SideBar";
-import ResponsiveMenuModal from "../components/ResponsiveMenuModal";
+import Header from "../components/common/Header";
+import SideBar from "../components/common/SideBar";
+import ResponsiveMenuModal from "../components/common/ResponsiveMenuModal";
 
 const PrivateLayout = () => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);

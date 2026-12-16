@@ -1,7 +1,7 @@
 import { Outlet } from "react-router-dom";
 
-import GuestHeader from "../components/GuestHeader";
-import GuestFooter from "../components/GuestFooter";
+import GuestHeader from "../components/home/GuestHeader";
+import GuestFooter from "../components/home/GuestFooter";
 
 export default function GuestLayout() {
   return (

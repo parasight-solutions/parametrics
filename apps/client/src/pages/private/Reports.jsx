@@ -16,7 +16,7 @@ const MetricGraph = lazy(
   () => import("../../components/dashboard/MetricGraph"),
 );
 
-import DataTable from "../../components/DataTable";
+import DataTable from "../../components/ui/DataTable";
 
 import FormField from "../../components/ui/FormField";
 import PageHeader from "../../components/ui/PageHeader";

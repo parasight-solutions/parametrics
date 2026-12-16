@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Clock3, MapPin, Menu } from "lucide-react";
 
-import CustomSelect from "./ui/CustomSelect";
+import CustomSelect from "../ui/CustomSelect";
 
-import { useLocation } from "../context/location/useLocation";
+import { useLocation } from "../../context/location/useLocation";
 
 const MINUTE_MS = 60_000;
 

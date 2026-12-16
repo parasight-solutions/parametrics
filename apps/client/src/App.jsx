@@ -9,7 +9,8 @@ import {
 
 import PrivateLayout from "./layout/PrivateLayout";
 
-import Login from "./pages/authentication/Login";
+import SignIn from "./pages/authentication/SignIn";
+import SignUp from "./pages/authentication/SignUp";
 
 import Dashboard from "./pages/private/Dashboard";
 import Integrations from "./pages/private/Integrations";
@@ -63,7 +64,8 @@ const App = () => {
         </Route>
 
         <Route element={<GuestWrapper />}>
-          <Route path="/login" element={<Login />} />
+          <Route path="/signin" element={<SignIn />} />
+          <Route path="/signup" element={<SignUp />} />
         </Route>
 
         <Route element={<PrivateWrapper />}>

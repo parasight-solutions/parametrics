@@ -1,6 +1,6 @@
 import { Loader2 } from "lucide-react";
 
-export default function DataTable({ tableHeading, tableBody, loading }) {
+const DataTable = ({ tableHeading, tableBody, loading }) => {
   return (
     <div className="w-full overflow-hidden border border-[#E2E8F0] rounded-xl">
       <div className="overflow-x-auto">
@@ -66,4 +66,6 @@ export default function DataTable({ tableHeading, tableBody, loading }) {
       </div>
     </div>
   );
-}
+};
+
+export default DataTable;

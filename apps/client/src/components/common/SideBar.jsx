@@ -17,7 +17,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { useAuth } from "../context/auth/useAuth";
+import { useAuth } from "../../context/auth/useAuth";
 
 const NAV_ITEMS = [
   {
