@@ -225,7 +225,7 @@ const SideBar = ({ isOpen, onClose }) => {
       {/* Header */}
       <header className="shrink-0 ml-5 px-2.5 py-5 flex items-center">
         <Link to="/" className="font-semibold hover:text-[#7851A9]">
-          Parametrics
+          ParaMetrics
         </Link>
       </header>
 

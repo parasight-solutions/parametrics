@@ -6,7 +6,7 @@ export default function HomePage() {
   const navigate = useNavigate();
 
   return (
-    <section className="mx-auto max-w-4xl py-12 sm:py-20">
+    <section className="mx-auto max-w-4xl">
       <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-[#7851A9]">
         Business presence management
       </p>

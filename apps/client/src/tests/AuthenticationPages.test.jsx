@@ -141,3 +141,27 @@ test("guests can sign in from home and authenticated users go to the dashboard",
   await render("/signin", null, true);
   expect(location.pathname).toBe("/dashboard");
 });
+
+test("the guest navigation opens on the right and closes on Escape or navigation", async () => {
+  await render("/");
+  const trigger = container.querySelector('button[aria-label="Open navigation"]');
+  const drawer = document.getElementById(trigger.getAttribute("aria-controls"));
+  const panel = drawer.closest("aside");
+  expect(panel.classList.contains("right-0")).toBe(true);
+  expect(panel.classList.contains("translate-x-full")).toBe(true);
+  expect(drawer.hasAttribute("inert")).toBe(true);
+
+  await act(async () => trigger.click());
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(panel.classList.contains("translate-x-0")).toBe(true);
+  const close = drawer.querySelector('button[aria-label="Close navigation"]');
+  expect(document.activeElement).toBe(close);
+  await act(async () => close.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
+
+  await act(async () => trigger.click());
+  await act(async () => drawer.querySelector('a[href="/privacy-policy"]').click());
+  expect(location.pathname).toBe("/privacy-policy");
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+});
