@@ -493,8 +493,9 @@ const Reports = () => {
         )}
 
         {/* Action Buttons */}
-        <div className="flex flex-col md:flex-row items-center justify-between gap-5">
-          <div className="flex items-center justify-start gap-3">
+        <div className="flex items-end lg:items-center justify-between gap-5">
+          {/* Graph & Table Tabs */}
+          <div className="flex flex-col lg:flex-row items-center justify-start gap-3">
             <CustomButton
               name="Graph"
               icon={ChartColumn}
@@ -516,7 +517,8 @@ const Reports = () => {
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-3">
+          {/* Compare, Search & Apply filter */}
+          <div className="flex flex-col lg:flex-row items-end lg:items-center justify-end gap-3">
             <CustomButton
               name={isComparing ? "Exit comparison" : "Compare"}
               icon={isComparing ? X : Scale}

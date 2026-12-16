@@ -5,7 +5,7 @@ import CustomButton from "../ui/CustomButton";
 
 import { useAuth } from "../../context/auth/useAuth";
 
-const links = [
+const LINKS = [
   { to: "/", label: "Home", end: true },
   { to: "/privacy-policy", label: "Privacy" },
   { to: "/terms-of-service", label: "Terms" },
@@ -30,7 +30,7 @@ const GuestNavigation = ({ mobile = false, onNavigate }) => {
           : "hidden items-center gap-5 text-sm lg:flex"
       }
     >
-      {links.map(({ to, label, end }) => (
+      {LINKS.map(({ to, label, end }) => (
         <NavLink
           key={to}
           to={to}

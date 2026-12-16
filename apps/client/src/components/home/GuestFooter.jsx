@@ -1,4 +1,10 @@
-import { Link } from "react-router-dom";
+import { NavLink } from "react-router-dom";
+
+const LINKS = [
+  { to: "/privacy-policy", label: "Privacy" },
+  { to: "/terms-of-service", label: "Terms" },
+  { to: "/user-data", label: "Data deletion" },
+];
 
 const GuestFooter = () => {
   return (
@@ -10,17 +16,18 @@ const GuestFooter = () => {
           aria-label="Legal links"
           className="flex flex-wrap gap-x-5 gap-y-2"
         >
-          <Link className="hover:text-[#7851A9]" to="/privacy-policy">
-            Privacy Policy
-          </Link>
-
-          <Link className="hover:text-[#7851A9]" to="/terms-of-service">
-            Terms of Service
-          </Link>
-
-          <Link className="hover:text-[#7851A9]" to="/user-data">
-            Data Deletion
-          </Link>
+          {LINKS.map(({ to, label, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                `transition-colors hover:text-[#7851A9] ${isActive ? "font-semibold text-[#7851A9]" : "text-gray-600"}`
+              }
+            >
+              {label}
+            </NavLink>
+          ))}
         </nav>
       </div>
     </footer>
