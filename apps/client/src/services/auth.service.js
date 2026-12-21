@@ -5,7 +5,7 @@ export const authEndpoints = {
 
   login: (body) => api.post("/auth/login", body),
 
-  session: () => api.get("/auth/session"),
+  session: (signal) => api.get("/auth/session", signal ? { signal } : undefined),
 
   logout: () => api.post("/auth/logout"),
 

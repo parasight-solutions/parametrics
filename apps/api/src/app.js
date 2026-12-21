@@ -95,15 +95,16 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
 
   app.use((error, req, res, next) => {
     if (!req.originalUrl?.startsWith("/api/v1")) return next(error);
-    if (/^\/api\/v1\/users\/password\/?$/i.test(req.path)) {
-      logger.error?.("[api] unhandled password change error");
+    const isResetRequest = /^\/api\/v1\/auth\/(?:forgot-password|reset-password)\/?$/i.test(req.path);
+    if (/^\/api\/v1\/(?:users\/password|auth\/(?:forgot-password|reset-password|login|register))\/?$/i.test(req.path)) {
+      logger.error?.("[api] unhandled credential request error");
     } else {
       logger.error?.("[api] unhandled request error", error);
     }
     const parserStatus = [400, 413].includes(error?.status) ? error.status : 500;
     const parserCode =
       parserStatus === 400
-        ? "invalid_json"
+        ? (isResetRequest ? "invalid_password_reset_request" : "invalid_json")
         : parserStatus === 413
           ? "payload_too_large"
           : "server_error";

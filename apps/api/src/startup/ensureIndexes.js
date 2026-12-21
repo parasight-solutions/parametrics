@@ -204,6 +204,11 @@ export async function ensureIndexes() {
     partialFilterExpression: { normalized_email: { $type: "string" } },
   });
 
+  await ensureIndex(users, { "password_reset.token_hash": 1 }, {
+    unique: true,
+    name: "uniq_users_password_reset_token_hash",
+    partialFilterExpression: { "password_reset.token_hash": { $type: "string" } },
+  });
   await ensureIndex(users, { oauth_provider: 1, oauth_sub: 1 }, {
     unique: true,
     name: "uniq_users_oauth_provider_sub",

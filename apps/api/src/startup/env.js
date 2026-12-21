@@ -39,14 +39,16 @@ if (!globalThis[FLAG]) {
   }
 
   // minimal logs (no secrets)
-  const ok = (name) => !isBlank(process.env[name]);
-  console.log("[env] loaded files:", loaded.map(x => `${x.file} (applied:${x.applied})`));
-  console.log(
-    "[env] APP_ENC_KEY set =", ok("APP_ENC_KEY"),
-    "JWT_SECRET set =", ok("JWT_SECRET"),
-    "MONGODB_URI set =", ok("MONGODB_URI"),
-    "OPENAI_API_KEY set =", ok("OPENAI_API_KEY")
-  );
+  if (!process.argv.includes("--quiet-env")) {
+    const ok = (name) => !isBlank(process.env[name]);
+    console.log("[env] loaded files:", loaded.map(x => `${x.file} (applied:${x.applied})`));
+    console.log(
+      "[env] APP_ENC_KEY set =", ok("APP_ENC_KEY"),
+      "JWT_SECRET set =", ok("JWT_SECRET"),
+      "MONGODB_URI set =", ok("MONGODB_URI"),
+      "OPENAI_API_KEY set =", ok("OPENAI_API_KEY")
+    );
+  }
 
   assertSafeJwtConfig();
 }

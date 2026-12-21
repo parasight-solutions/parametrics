@@ -22,6 +22,7 @@ function Shell({ authenticated }) {
     <AuthContext.Provider value={{
       isAuthenticated, authLoading: false,
       login: (user) => { login(user); setAuthenticated(true); },
+      clearAuthentication: () => setAuthenticated(false),
     }}>
       <NotificationContext.Provider value={{ notify }}><App /></NotificationContext.Provider>
     </AuthContext.Provider>
@@ -44,6 +45,77 @@ const fillSignup = () => act(async () => {
   edit("first_name", " Ada ");
   edit("email", " Ada@Example.COM ");
   edit("password", "Example123!");
+});
+
+test("forgot password normalizes email, guards against double submits and shows a generic confirmation", async () => {
+  const pending = Promise.withResolvers();
+  const request = vi.spyOn(authEndpoints, "forgotPassword")
+    .mockRejectedValueOnce({ statusCode: 503, message: "Temporarily unavailable." })
+    .mockReturnValueOnce(pending.promise);
+  await render("/forgot-password");
+  expect(container.textContent).not.toContain("Continue with Google");
+  await act(async () => edit("email", " Person@Example.com "));
+  await act(async () => submit());
+  expect(container.querySelector('[role="alert"]').textContent).toContain("Temporarily unavailable.");
+  await act(async () => { submit(); submit(); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith({ email: "person@example.com" });
+  await act(async () => pending.resolve({ success: true, data: null }));
+  expect(container.textContent).toContain("If an account exists for this email address");
+  expect(container.querySelector('a[href="/signin"]')).toBeTruthy();
+});
+
+const resetToken = "A".repeat(43);
+const fillReset = (password, confirmation = password) => act(async () => {
+  edit("new-password", password);
+  edit("confirm-password", confirmation);
+});
+
+test("reset scrubs the token URL, submits only the reset fields and signs out an authenticated user", async () => {
+  const pending = Promise.withResolvers();
+  const request = vi.spyOn(authEndpoints, "resetPassword").mockReturnValue(pending.promise);
+  await render(`/reset-password?token=${resetToken}`, null, true);
+  expect(location.pathname).toBe("/reset-password");
+  expect(location.search).toBe("");
+  expect(container.textContent).not.toContain("Continue with Google");
+  await fillReset("Aa1!password", "different");
+  await act(async () => submit());
+  expect(request).not.toHaveBeenCalled();
+  await fillReset(`Aa1!${"é".repeat(35)}`);
+  await act(async () => submit());
+  expect(request).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("72 UTF-8 bytes");
+  await fillReset("Aa1!password");
+  await act(async () => { submit(); submit(); });
+  expect(request).toHaveBeenCalledExactlyOnceWith({ token: resetToken, newPassword: "Aa1!password" });
+  await act(async () => pending.resolve({ success: true, message: "Password reset successfully. Please sign in." }));
+  expect(location.pathname).toBe("/signin");
+  expect(container.querySelector("#password").value).toBe("");
+  expect(notify.msgSuccess).toHaveBeenCalledOnce();
+  expect(login).not.toHaveBeenCalled();
+});
+
+test.each(["", "?token=invalid", `?token=${resetToken}`])("reset link recovery is available for %s", async (query) => {
+  const request = vi.spyOn(authEndpoints, "resetPassword").mockRejectedValue({
+    statusCode: 400, errors: [{ code: "invalid_or_expired_reset_token" }],
+  });
+  await render(`/reset-password${query}`);
+  if (query.endsWith(resetToken)) {
+    await fillReset("Aa1!password");
+    await act(async () => submit());
+    expect(request).toHaveBeenCalledOnce();
+  } else {
+    expect(request).not.toHaveBeenCalled();
+  }
+  expect(container.textContent).toContain("This reset link is unavailable");
+  expect(container.querySelector('a[href="/forgot-password"]')).toBeTruthy();
+});
+
+test("a signed-in user can request a fresh link from reset recovery", async () => {
+  await render("/reset-password", null, true);
+  await act(async () => container.querySelector('a[href="/forgot-password"]').click());
+  expect(location.pathname).toBe("/forgot-password");
+  expect(container.querySelector("#email")).toBeTruthy();
 });
 
 beforeEach(() => {

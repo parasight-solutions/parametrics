@@ -1,4 +1,6 @@
 import { Mail } from "lucide-react";
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { useForm } from "react-hook-form";
 
@@ -18,6 +20,8 @@ import useApi from "../../hooks/useApi";
 import { getLoginErrorMessage } from "./loginHelpers";
 
 const ForgotPassword = () => {
+  const pending = useRef(false);
+  const [sent, setSent] = useState(false);
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
 
@@ -30,24 +34,36 @@ const ForgotPassword = () => {
     mode: "onChange",
   });
 
-  const onSubmit = (payload) =>
-    callApi("submitting", () => authEndpoints.forgotPassword(payload), {
-      onSuccess: () => {},
+  const onSubmit = ({ email }) => {
+    if (pending.current) return;
+    pending.current = true;
+    return callApi("submitting", () => authEndpoints.forgotPassword({ email }), {
+      log: false,
+      onSuccess: ({ success }) => {
+        if (!success) throw new Error("Unable to request a password reset.");
+        setSent(true);
+      },
       onError: (error) => {
         setError("root.server", {
           type: "server",
           message: getLoginErrorMessage(error),
         });
       },
+      atLast: () => { pending.current = false; },
     });
+  };
 
   return (
     <AuthenticationWrapper
       formHeading="Forgot password"
-      formSubHeading="Enter your email address below to receive password reset instructions."
+      formSubHeading={sent ? undefined : "Enter your email address below to receive password reset instructions."}
       submitting={submitting}
       formContent={
-        <>
+        sent ? (
+          <div role="status" className="rounded-lg bg-purple-50 px-4 py-3 text-gray-700">
+            If an account exists for this email address, password reset instructions will be sent.
+          </div>
+        ) : <>
           <FormField
             id="email"
             label="Registered email"
@@ -62,7 +78,11 @@ const ForgotPassword = () => {
               placeholder="name@example.com"
               icon={Mail}
               disabled={submitting}
-              {...register("email", emailValidation())}
+              {...register("email", {
+                ...emailValidation(),
+                maxLength: { value: 254, message: "Use at most 254 characters." },
+                setValueAs: (value) => value.trim().toLowerCase(),
+              })}
             />
           </FormField>
 
@@ -81,13 +101,14 @@ const ForgotPassword = () => {
 
           <CustomButton
             type="submit"
-            name={submitting ? "Sending..." : "Send reset Link"}
+            name={submitting ? "Sending..." : "Send reset link"}
             loading={submitting}
             className="w-full"
           />
         </>
       }
-      onSubmit={handleSubmit(onSubmit)}
+      formSubContent={<Link to="/signin" className="text-center font-semibold text-[#7851A9] hover:underline">Back to sign in</Link>}
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />
   );
 };

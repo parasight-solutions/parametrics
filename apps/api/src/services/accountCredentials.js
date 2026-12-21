@@ -9,11 +9,14 @@ export function validEmail(email) {
   return email.length <= 254 && emailPattern.test(email);
 }
 
-export async function findAccountsByEmail(users, email) {
+export async function findAccountsByEmail(users, email, { checkLegacyCollisions = false } = {}) {
   const normalized = await users.findOne({ normalized_email: email });
-  if (normalized) return [normalized];
+  if (normalized && !checkLegacyCollisions) return [normalized];
   const literal = email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return users.find({ email: new RegExp(`^${literal}$`, "i") }).limit(2).toArray();
+  const filter = { email: new RegExp(`^${literal}$`, "i") };
+  if (normalized) filter._id = { $ne: normalized._id };
+  const legacy = await users.find(filter).limit(normalized ? 1 : 2).toArray();
+  return normalized ? [normalized, ...legacy] : legacy;
 }
 
 export function isDuplicateEmail(error) {

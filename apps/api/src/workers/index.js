@@ -4,8 +4,9 @@ import "../startup/env.js";
 import "./postGenerate.worker.js";
 import "./postPublish.worker.js";
 import "./reviewSync.worker.js";
+import "./passwordReset.worker.js";
 
-console.log("[workers] started: post-generate, post-publish, review-sync");
+console.log("[workers] started: post-generate, post-publish, review-sync, password-reset-delivery");
 
 // Optional: keep exports if anything elsewhere imports from workers/index.js
 export * from "./postGenerate.worker.js";

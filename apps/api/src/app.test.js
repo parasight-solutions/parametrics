@@ -35,6 +35,20 @@ test("createApp serves the canonical health envelope", async () => {
   });
 });
 
+test("malformed reset JSON is rejected without logging request fields", async () => {
+  const logs = [];
+  await withServer(createApp({ logger: { error: (...args) => logs.push(args) } }), async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/v1/auth/reset-password`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"token":"fixture-sensitive-value",',
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).errors[0].code, "invalid_password_reset_request");
+    assert.deepEqual(logs, [["[api] unhandled credential request error"]]);
+  });
+});
+
 test("createApp returns canonical API-only 404 and leaves non-API fallback unchanged", async () => {
   await withServer(createApp(), async (baseUrl) => {
     const apiResponse = await fetch(`${baseUrl}/api/v1/missing`);

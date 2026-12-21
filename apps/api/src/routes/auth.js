@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { col } from "../lib/mongo.js";
 import { authenticate as defaultAuthenticate } from "../middleware/auth.js";
-import { authRateLimit, registrationRateLimit } from "../middleware/rateLimit.js";
+import { authRateLimit, registrationRateLimit, sendRateLimited } from "../middleware/rateLimit.js";
 import { auditFailure as defaultAuditFailure, auditSuccess as defaultAuditSuccess } from "../services/auditLog.js";
 import {
   clearSessionCookie as defaultClearSessionCookie,
@@ -17,6 +17,16 @@ import {
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import { publicUser, validateProfile } from "../services/userProfile.js";
 import { findAccountsByEmail, isDuplicateEmail, newPasswordError, normalizeEmail, validEmail } from "../services/accountCredentials.js";
+import { consumePasswordReset, validResetToken } from "../services/passwordReset.js";
+
+function hasFields(body, fields) {
+  return body && typeof body === "object" && !Array.isArray(body) &&
+    Object.keys(body).length === fields.length && fields.every((field) => Object.hasOwn(body, field));
+}
+
+function resetError(res, statusCode, code, message) {
+  return sendError(res, { statusCode, message, errors: [{ code, message }] });
+}
 
 const registrationFields = new Set(["first_name", "last_name", "email", "password"]);
 
@@ -49,8 +59,88 @@ export function createAuthRouter({
   auditSuccess = defaultAuditSuccess,
   auditFailure = defaultAuditFailure,
   authenticate = defaultAuthenticate,
+  loadResetQueue = () => import("../lib/passwordResetQueue.js"),
+  consumeReset = consumePasswordReset,
 } = {}) {
   const router = Router();
+
+  async function auditReset(req, action, record, details) {
+    try {
+      await record(req, action, { target_type: "user", ...details });
+    } catch {
+      console.error("[password-reset] audit delivery failed");
+    }
+  }
+
+  async function limitReset(req, res, action, email) {
+    const queue = await loadResetQueue();
+    const ip = req.ip || req.socket?.remoteAddress || "unknown";
+    const retryAfterSeconds = await queue.checkPasswordResetLimit(action, ip, email);
+    if (retryAfterSeconds > 0) {
+      sendRateLimited(res, { retryAfterSeconds });
+      return null;
+    }
+    return queue;
+  }
+
+  router.post("/forgot-password", async (req, res) => {
+    const action = "auth.password_reset.request";
+    const requestedAt = Date.now();
+    const email = normalizeEmail(req.body?.email);
+    const reject = (reason) => auditReset(req, action, auditFailure, { metadata: { reason } });
+    if (!hasFields(req.body, ["email"]) || !validEmail(email)) {
+      await reject("invalid_request");
+      return resetError(res, 400, "invalid_password_reset_request", "Enter a valid email address.");
+    }
+    try {
+      const queue = await limitReset(req, res, "forgot", email);
+      if (!queue) return reject("rate_limited");
+      await queue.enqueuePasswordReset({ email, requestedAt, requestId: randomUUID() });
+    } catch {
+      await reject("unavailable");
+      return resetError(res, 503, "password_reset_unavailable", "Password reset is temporarily unavailable. Try again later.");
+    }
+    await auditReset(req, action, auditSuccess);
+    return sendSuccess(res, {
+      data: null,
+      message: "If an account exists for this email address, password reset instructions will be sent.",
+    });
+  });
+
+  router.post("/reset-password", async (req, res) => {
+    const action = "auth.password_reset.consume";
+    const { token, newPassword } = req.body ?? {};
+    const reject = (reason) => auditReset(req, action, auditFailure, { metadata: { reason } });
+    if (!hasFields(req.body, ["token", "newPassword"]) || !validResetToken(token)) {
+      await reject("invalid_request");
+      return resetError(res, 400, "invalid_password_reset_request", "The reset request is invalid.");
+    }
+    const passwordError = newPasswordError(newPassword);
+    if (passwordError) {
+      await reject("invalid_request");
+      return resetError(res, 400, "invalid_password_reset_request", passwordError);
+    }
+    try {
+      if (!await limitReset(req, res, "reset")) return reject("rate_limited");
+    } catch {
+      await reject("unavailable");
+      return resetError(res, 503, "password_reset_unavailable", "Password reset is temporarily unavailable. Try again later.");
+    }
+    let user;
+    try {
+      user = await consumeReset({ token, newPassword }, { users: await getUsers(), hashPassword });
+    } catch {
+      await reject("server_error");
+      return resetError(res, 500, "server_error", "Unable to reset your password. Try again later.");
+    }
+    if (!user) {
+      await reject("invalid_token");
+      return resetError(res, 400, "invalid_or_expired_reset_token", "This password reset link is invalid or has expired.");
+    }
+    clearSessionCookie(res);
+    await auditReset(req, action, auditSuccess, { target_id: user.id });
+    return sendSuccess(res, { data: null, message: "Password reset successfully. Please sign in." });
+  });
 
   router.post("/register", registrationRateLimit, async (req, res) => {
     // Audit delivery cannot change the outcome of a completed registration.

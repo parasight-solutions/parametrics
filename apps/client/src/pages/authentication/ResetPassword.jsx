@@ -1,10 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { LockKeyhole } from "lucide-react";
 
-import NotFound from "../../components/common/NotFound";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
@@ -22,12 +21,21 @@ import { authEndpoints } from "../../services/auth.service";
 import useApi from "../../hooks/useApi";
 
 import { getLoginErrorMessage } from "./loginHelpers";
+import { useAuth } from "../../context/auth/useAuth";
+import { useNotify } from "../../context/notification/useNotify";
 
 const ResetPassword = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [token, setToken] = useState(() => {
+    const tokens = searchParams.getAll("token");
+    return tokens.length === 1 && tokens[0].length === 43 &&
+      /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(tokens[0]) ? tokens[0] : null;
+  });
+  const pending = useRef(false);
 
-  const token = searchParams.get("token");
   const navigate = useNavigate();
+  const { clearAuthentication } = useAuth();
+  const { notify } = useNotify();
 
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
@@ -36,28 +44,46 @@ const ResetPassword = () => {
     register,
     handleSubmit,
     setError,
-    setValue,
+    reset,
     formState: { errors },
   } = useForm({
     mode: "onChange",
   });
 
-  const onSubmit = (payload) =>
-    callApi("submitting", () => authEndpoints.resetPassword(payload), {
-      onSuccess: () => {
-        navigate("/signin");
+  const onSubmit = ({ newPassword }) => {
+    if (!token || pending.current) return;
+    pending.current = true;
+    return callApi("submitting", () => authEndpoints.resetPassword({ token, newPassword }), {
+      log: false,
+      onSuccess: ({ success, message }) => {
+        if (!success) throw new Error("Unable to confirm the password reset.");
+        reset();
+        clearAuthentication();
+        notify.msgSuccess(message || "Password reset successfully. Please sign in.");
+        navigate("/signin", { replace: true });
       },
       onError: (error) => {
+        if (error?.errors?.[0]?.code === "invalid_or_expired_reset_token") {
+          reset();
+          setToken(null);
+          return;
+        }
         setError("root.server", {
           type: "server",
           message: getLoginErrorMessage(error),
         });
       },
+      atLast: () => { pending.current = false; },
     });
+  };
 
   useEffect(() => {
-    setValue("token", token);
-  }, [token, setValue]);
+    if (searchParams.has("token")) {
+      const remaining = new URLSearchParams(searchParams);
+      remaining.delete("token");
+      setSearchParams(remaining, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   return token ? (
     <AuthenticationWrapper
@@ -77,7 +103,11 @@ const ResetPassword = () => {
               id="new-password"
               icon={LockKeyhole}
               autoComplete="new-password"
-              {...register("newPassword", passwordValidation())}
+              {...register("newPassword", {
+                ...passwordValidation(),
+                validate: (value) => new TextEncoder().encode(value).length <= 72 ||
+                  "Password must be at most 72 UTF-8 bytes.",
+              })}
             />
           </FormField>
 
@@ -117,12 +147,14 @@ const ResetPassword = () => {
           />
         </>
       }
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />
   ) : (
-    <div className="min-h-screen p-10 flex items-center justify-center">
-      <NotFound />
-    </div>
+    <AuthenticationWrapper
+      formHeading="This reset link is unavailable"
+      formSubHeading="Open the original link from your email or request a new one."
+      formSubContent={<Link to="/forgot-password" className="text-center font-semibold text-[#7851A9] hover:underline">Request a new reset link</Link>}
+    />
   );
 };
 

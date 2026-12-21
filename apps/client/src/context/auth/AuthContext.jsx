@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { authEndpoints } from "../../services/auth.service";
 import { AUTH_EXPIRED_EVENT } from "../../services/authFailure";
@@ -13,6 +13,7 @@ export const AuthProvider = ({ children }) => {
   const { loading, callApi } = useApi({ authLoading: true });
 
   const [user, setUser] = useState(null);
+  const restoreRequest = useRef(null);
   const authLoading = loading?.authLoading;
 
   const login = useCallback((userData) => {
@@ -23,25 +24,34 @@ export const AuthProvider = ({ children }) => {
     setUser((current) => current?.id === userId ? { ...current, ...changes } : current);
   }, []);
 
+  const clearAuthentication = useCallback(() => {
+    restoreRequest.current?.abort();
+    clearSession();
+    setUser(null);
+  }, []);
+
   const logout = useCallback(async () => {
     await callApi("loggingOut", authEndpoints.logout, {
-      onSuccess: () => {
-        clearSession();
-        setUser(null);
-      },
+      onSuccess: clearAuthentication,
     });
-  }, [callApi]);
+  }, [callApi, clearAuthentication]);
 
   useEffect(() => {
-    callApi("authLoading", authEndpoints.session, {
+    const controller = new AbortController();
+    restoreRequest.current = controller;
+    const { signal } = controller;
+    callApi("authLoading", () => authEndpoints.session(signal), {
+      log: false,
       onSuccess: (res) => {
+        if (signal.aborted) return;
         const user = res?.data?.user ?? null;
         setUser(user);
       },
       onError: (error) => {
-        if (error?.statusCode === 401) setUser(null);
+        if (!signal.aborted && error?.statusCode === 401) setUser(null);
       },
     });
+    return () => controller.abort();
   }, [callApi]);
 
   useEffect(() => {
@@ -61,9 +71,10 @@ export const AuthProvider = ({ children }) => {
       login,
       updateUser,
       logout,
+      clearAuthentication,
       authLoading,
     }),
-    [authLoading, login, logout, updateUser, user],
+    [authLoading, clearAuthentication, login, logout, updateUser, user],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

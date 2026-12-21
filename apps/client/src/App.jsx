@@ -4,6 +4,7 @@ import {
   Outlet,
   Route,
   Routes,
+  useLocation,
 } from "react-router-dom";
 
 import PrivateLayout from "./layout/PrivateLayout";
@@ -48,9 +49,16 @@ const PrivateWrapper = () => {
   return isAuthenticated ? <Outlet /> : <Navigate to="/" replace />;
 };
 
+function AppFont() {
+  const { pathname } = useLocation();
+  if (/^\/reset-password\/*$/i.test(pathname)) return null;
+  return <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" />;
+}
+
 const App = () => {
   return (
     <BrowserRouter>
+      <AppFont />
       <Routes>
         <Route element={<GuestLayout />}>
           <Route path="/" element={<HomePage />} />
@@ -62,9 +70,9 @@ const App = () => {
         <Route element={<GuestWrapper />}>
           <Route path="/signin" element={<SignIn />} />
           <Route path="/signup" element={<SignUp />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/reset-password" element={<ResetPassword />} />
         </Route>
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
 
         <Route element={<PrivateWrapper />}>
           <Route element={<PrivateLayout />}>

@@ -200,6 +200,8 @@ export function createUsersRouter({
         password_session_retained_hash: retainedHash ?? null,
         updated_at: new Date(),
       },
+      $currentDate: { password_changed_at: true },
+      $unset: { password_reset: "" },
     });
     if (!result.matchedCount) return reject(409, "password_changed", "Password changed in another request. Try again.");
 

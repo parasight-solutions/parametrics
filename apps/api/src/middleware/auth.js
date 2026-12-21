@@ -11,7 +11,7 @@ function sendUnauthorized(res) {
   });
 }
 
-function isActiveUser(user) {
+export function isActiveUser(user) {
   if (!user || user.deleted === true || user.disabled === true) return false;
   const status = String(user.status || "").trim().toLowerCase();
   return !["disabled", "deleted", "inactive"].includes(status);

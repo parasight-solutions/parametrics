@@ -108,6 +108,96 @@ function createUsers(user) {
   };
 }
 
+test("forgot password enqueues the same public request for all addresses without looking up users", async () => {
+  const jobs = [];
+  const router = createAuthRouter({
+    getUsers: async () => assert.fail("Public forgot request must not query users"),
+    auditSuccess: async () => {}, auditFailure: async () => {},
+    loadResetQueue: async () => ({
+      checkPasswordResetLimit: async (action, ip, email) => {
+        assert.equal(action, "forgot");
+        assert.equal(ip, "127.0.0.1");
+        return email === "limited@example.com" ? 60 : 0;
+      },
+      enqueuePasswordReset: async (job) => {
+        if (job.email.endsWith("@unavailable.test")) throw new Error("fixture queue unreachable");
+        jobs.push(job);
+      },
+    }),
+  });
+  const handler = routeHandler(router, "/forgot-password", "post");
+  const send = async (body) => {
+    const res = response();
+    await handler({ body, ip: "127.0.0.1", headers: { "x-forwarded-for": "198.51.100.3" } }, res);
+    return res;
+  };
+  let generic;
+  for (const email of [" Eligible@Example.com ", "unknown@example.com", "google@example.com", "disabled@example.com", "ambiguous@example.com"]) {
+    const res = await send({ email });
+    generic ??= res.body;
+    assert.deepEqual(res.body, generic);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.cookies, []);
+    assert.equal(res.body.data, null);
+  }
+  assert.deepEqual(Object.keys(jobs[0]).sort(), ["email", "requestId", "requestedAt"]);
+  assert.equal(jobs[0].email, "eligible@example.com");
+  assert.equal(jobs.length, 5);
+  assert.equal((await send({ email: "bad", extra: true })).body.errors[0].code, "invalid_password_reset_request");
+  assert.equal((await send({ email: "limited@example.com" })).statusCode, 429);
+  const unavailable = await send({ email: "first@unavailable.test" });
+  assert.equal(unavailable.statusCode, 503);
+  assert.deepEqual((await send({ email: "second@unavailable.test" })).body, unavailable.body);
+});
+
+test("reset accepts a strict payload, clears the cookie only on success, and does not create a session", async () => {
+  const token = Buffer.alloc(32).toString("base64url");
+  let redemption;
+  let failLimiter = false;
+  const router = createAuthRouter({
+    getUsers: async () => ({}),
+    createSession: async () => assert.fail("Reset must not create a session"),
+    auditSuccess: async () => { throw new Error("fixture audit failure"); },
+    auditFailure: async () => {},
+    loadResetQueue: async () => ({
+      checkPasswordResetLimit: async (action) => {
+        assert.equal(action, "reset");
+        if (failLimiter) throw new Error("fixture limiter unavailable");
+        return 0;
+      },
+    }),
+    consumeReset: async (body) => {
+      assert.deepEqual(body, { token, newPassword: "Valid1! password" });
+      return redemption;
+    },
+  });
+  const handler = routeHandler(router, "/reset-password", "post");
+  const send = async (body) => {
+    const res = response();
+    await handler({ body, headers: {} }, res);
+    return res;
+  };
+  for (const body of [null, { token }, { token: token.slice(1), newPassword: "Valid1! password" },
+    { token, newPassword: "weak" }, { token, newPassword: `Aa1!${"é".repeat(35)}` },
+    { token, newPassword: "Valid1! password", confirmPassword: "Valid1! password" }]) {
+    const res = await send(body);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.errors[0].code, "invalid_password_reset_request");
+  }
+  const body = { token, newPassword: "Valid1! password" };
+  const invalid = await send(body);
+  assert.equal(invalid.body.errors[0].code, "invalid_or_expired_reset_token");
+  assert.deepEqual(invalid.cleared, []);
+  redemption = { id: "fixture" };
+  const successful = await send(body);
+  assert.equal(successful.statusCode, 200);
+  assert.equal(successful.body.data, null);
+  assert.equal(successful.cleared.length, 1);
+  assert.deepEqual(successful.cookies, []);
+  failLimiter = true;
+  assert.equal((await send(body)).statusCode, 503);
+});
+
 test("login creates a cookie session and returns only the user", async () => {
   const user = {
     id: "user-1",

@@ -16,7 +16,7 @@ const useApi = (defaults) => {
     async (
       keyName,
       api,
-      { loading = true, onSuccess, onError, atLast } = {},
+      { loading = true, log = true, onSuccess, onError, atLast } = {},
     ) => {
       if (loading) {
         setLoadingKey(keyName, true);
@@ -25,12 +25,12 @@ const useApi = (defaults) => {
       try {
         const res = await api();
 
-        console.log("Response: ", res);
+        if (log) console.log("Response: ", res);
         await onSuccess?.(res);
         setError(keyName, null);
         return res;
       } catch (error) {
-        console.error("Error: ", error);
+        if (log) console.error("Error: ", error);
         await onError?.(error);
         setError(keyName, error);
         return error;
