@@ -26,6 +26,7 @@ export default function AuthenticationWrapper({
   formContent,
   formSubContent,
   onSubmit,
+  googleAuthButton,
   submitting = false,
 }) {
   const focus =
@@ -82,7 +83,7 @@ export default function AuthenticationWrapper({
 
         <section
           aria-labelledby="authentication-heading"
-          className="flex min-w-0 flex-col justify-center gap-5 px-5 py-7 sm:px-10 sm:py-10 xl:px-12"
+          className="flex min-w-0 flex-col justify-start gap-5 px-5 py-7 sm:px-10 sm:py-10 xl:px-12"
         >
           {brand("text-[#7851A9] lg:hidden")}
 
@@ -105,13 +106,17 @@ export default function AuthenticationWrapper({
             </fieldset>
           </form>
 
-          <div className="flex items-center gap-3 text-xs text-gray-600">
-            <div className="flex-1 border-b border-gray-200" />
-            OR
-            <div className="flex-1 border-b border-gray-200" />
-          </div>
+          {googleAuthButton && (
+            <>
+              <div className="flex items-center gap-3 text-xs text-gray-600">
+                <div className="flex-1 border-b border-gray-200" />
+                OR
+                <div className="flex-1 border-b border-gray-200" />
+              </div>
 
-          <GoogleAuthButton disabled={submitting} />
+              <GoogleAuthButton disabled={submitting} />
+            </>
+          )}
 
           {formSubContent}
 

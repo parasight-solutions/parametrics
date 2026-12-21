@@ -64,6 +64,7 @@ const SignIn = () => {
     <AuthenticationWrapper
       formHeading="Sign in"
       formSubHeading="Access your ParaMetrics workspace."
+      googleAuthButton
       submitting={submitting}
       formContent={
         <>
@@ -88,6 +89,14 @@ const SignIn = () => {
           <FormField
             id="password"
             label="Password"
+            attachment={
+              <Link
+                to="/forgot-password"
+                className="text-[#7851A9] hover:text-[#66448f]"
+              >
+                Forgot Password?
+              </Link>
+            }
             required
             error={errors.password?.message}
           >
@@ -133,7 +142,7 @@ const SignIn = () => {
             to="/signup"
             className="font-semibold text-[#7851A9] hover:text-[#66448f] cursor-pointer transition-colors"
           >
-            Sign Up
+            Sign up
           </Link>
         </div>
       }

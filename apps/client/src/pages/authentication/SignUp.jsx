@@ -76,6 +76,7 @@ const SignUp = () => {
     <AuthenticationWrapper
       formHeading="Create your account"
       formSubHeading="Get started with your ParaMetrics workspace."
+      googleAuthButton
       submitting={submitting}
       formContent={
         <>
@@ -199,7 +200,7 @@ const SignUp = () => {
             to="/signin"
             className="font-semibold text-[#7851A9] hover:text-[#66448f] cursor-pointer transition-colors"
           >
-            Sign In
+            Sign in
           </Link>
         </div>
       }

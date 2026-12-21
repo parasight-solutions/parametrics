@@ -8,4 +8,8 @@ export const authEndpoints = {
   session: () => api.get("/auth/session"),
 
   logout: () => api.post("/auth/logout"),
+
+  forgotPassword: (body) => api.post("/auth/forgot-password", body),
+
+  resetPassword: (body) => api.post("/auth/reset-password", body),
 };
