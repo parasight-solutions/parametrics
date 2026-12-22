@@ -48,8 +48,14 @@ async function fixture(t, overrides = {}, seed = {}) {
     },
     updateOne: async (filter, update) => {
       assert.equal(filter.id, user.id);
-      for (const key of ["avatar_key", "password"]) {
-        if (Object.hasOwn(filter, key) && filter[key] !== (user[key] ?? null)) return { matchedCount: 0 };
+      for (const [key, condition] of Object.entries(filter)) {
+        const value = user[key] ?? null;
+        if (condition && Object.hasOwn(condition, "$ne")) {
+          if (condition.$ne === value) return { matchedCount: 0 };
+        } else {
+          const expected = condition && Object.hasOwn(condition, "$eq") ? condition.$eq : condition;
+          if (expected !== value) return { matchedCount: 0 };
+        }
       }
       Object.assign(user, update.$set);
       for (const key of Object.keys(update.$currentDate ?? {})) user[key] = new Date();
@@ -340,9 +346,47 @@ test("new password follows the form pattern and retains the bcrypt byte limit", 
   assert.equal((await change("New1234!")).status, 200);
 });
 
-test("Google-only account cannot acquire a password through the password-change route", async (t) => {
-  const { request, user } = await fixture(t, {}, { oauth_provider: "google", oauth_sub: "private" });
-  const result = await request("PATCH", "/password", { currentPassword: "anything", newPassword: "new passphrase" }, "google-session");
+test("a Google-linked account can set its first password while retaining only its current session", async (t) => {
+  for (const credentials of [{}, { password: null }, { password: "" }]) {
+    const { request, user } = await fixture(t, {}, {
+      id: `first-password-${String(credentials.password)}`,
+      oauth_provider: "google", oauth_sub: "private", password_reset: { token_hash: "fixture" }, ...credentials,
+    });
+    const result = await request("PATCH", "/password", { newPassword: "New1234!" }, "google-session");
+    assert.equal(result.status, 200);
+    assert.match(result.body.message, /^Password set\./);
+    assert.deepEqual(result.body.data, { requiresLogin: false });
+    assert.ok(await bcrypt.compare("New1234!", user.password));
+    assert.equal(user.oauth_sub, "private");
+    assert.equal(user.password_reset, undefined);
+    assert.ok(user.password_changed_at instanceof Date);
+    assert.equal((await request("GET", "", undefined, "google-session")).status, 200);
+    assert.equal((await request("GET", "", undefined, "old-session")).status, 401);
+    const repeat = await request("PATCH", "/password", { newPassword: "New5678!" }, "google-session");
+    assert.equal(repeat.body.errors[0].code, "invalid_current_password");
+  }
+});
+
+test("concurrent first-password requests cannot overwrite the winning credential", async (t) => {
+  const ready = Promise.withResolvers();
+  let hashes = 0;
+  const { request, user } = await fixture(t, {
+    hashPassword: async (password) => {
+      if (++hashes === 2) ready.resolve();
+      await ready.promise;
+      return `hash:${password}`;
+    },
+  }, { id: "concurrent-first-password", oauth_provider: "google", oauth_sub: "private" });
+  const attempts = await Promise.all(["New1234!", "New5678!"].map((newPassword) =>
+    request("PATCH", "/password", { newPassword })));
+  assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409]);
+  assert.equal(attempts.find(({ status }) => status === 409).body.errors[0].code, "password_changed");
+  assert.equal(user.password, attempts[0].status === 200 ? "hash:New1234!" : "hash:New5678!");
+});
+
+test("an account without a provider subject cannot set a first password", async (t) => {
+  const { request, user } = await fixture(t, {}, { id: "unlinked-google", oauth_provider: "google" });
+  const result = await request("PATCH", "/password", { newPassword: "New1234!" });
   assert.equal(result.status, 409);
   assert.equal(result.body.errors[0].code, "local_password_not_configured");
   assert.equal(user.password, undefined);

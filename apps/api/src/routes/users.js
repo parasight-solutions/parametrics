@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { Router } from "express";
 
 import { col } from "../lib/mongo.js";
-import { authenticate as defaultAuthenticate } from "../middleware/auth.js";
+import { authenticate as defaultAuthenticate, isActiveUser } from "../middleware/auth.js";
 import { createRateLimiter, mutationRateLimit, uploadRateLimit } from "../middleware/rateLimit.js";
 import { auditFailure, auditSuccess } from "../services/auditLog.js";
 import { clearSessionCookie } from "../services/authSessions.js";
@@ -14,6 +14,7 @@ import {
 } from "../services/userProfile.js";
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import { newPasswordError } from "../services/accountCredentials.js";
+import { canSetFirstPassword, passwordCredentialFilter } from "../services/passwordReset.js";
 
 // The multipart parser reports a limit as soon as the limit is reached.
 const uploadAvatar = createImageUploadMiddleware({ maxBytes: AVATAR_MAX_BYTES + 1, fieldName: "image", maxFields: 0 });
@@ -174,26 +175,32 @@ export function createUsersRouter({
     };
     const users = await getUsers();
     const user = await users.findOne({ id });
-    if (!user) return missingUser(res);
-    if (!publicUser(user).authMethods.password) {
+    if (!isActiveUser(user)) return missingUser(res);
+    const { password: hasPassword, google } = publicUser(user).authMethods;
+    if (!hasPassword && !canSetFirstPassword(user, google)) {
       return reject(409, "local_password_not_configured", "This account has no ParaMetrics password");
     }
+    const session = req.authSession;
+    if (session && (session.password_session_version ?? null) !== (user.password_session_version ?? null) &&
+        (!session.token_hash || session.token_hash !== user.password_session_retained_hash)) {
+      return reject(409, "password_changed", "Password changed in another request. Try again.");
+    }
     const { currentPassword, newPassword } = req.body ?? {};
-    if (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024) {
+    if (hasPassword && (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024)) {
       return reject(400, "invalid_current_password", "Enter your current password");
     }
     const passwordError = newPasswordError(newPassword);
     if (passwordError) return reject(400, "invalid_new_password", passwordError);
-    if (!(await comparePassword(currentPassword, user.password))) {
+    if (hasPassword && !(await comparePassword(currentPassword, user.password))) {
       return reject(400, "incorrect_current_password", "Current password is incorrect");
     }
-    if (await comparePassword(newPassword, user.password)) {
+    if (hasPassword && await comparePassword(newPassword, user.password)) {
       return reject(400, "password_reused", "Choose a different password");
     }
 
     const password = await hashPassword(newPassword, 10);
     const retainedHash = req.authSession?.user_id === id ? req.authSession.token_hash : null;
-    const result = await users.updateOne({ id, password: user.password }, {
+    const result = await users.updateOne(passwordCredentialFilter(user), {
       $set: {
         password,
         password_session_version: randomUUID(),
@@ -209,7 +216,9 @@ export function createUsersRouter({
     await recordSuccess(req, "user.password.change", audit);
     return sendSuccess(res, {
       data: { requiresLogin: !retainedHash },
-      message: "Password changed. Other sessions have been signed out.",
+      message: hasPassword
+        ? "Password changed. Other sessions have been signed out."
+        : "Password set. Other sessions have been signed out.",
     });
   });
 

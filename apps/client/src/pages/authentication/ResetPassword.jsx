@@ -58,98 +58,101 @@ const ResetPassword = () => {
           navigate("/signin", { replace: true });
         },
         onError: (error) => {
-          if (invalidLinkCodes.includes(error?.errors?.[0]?.code)) {
+          const code = error?.errors?.[0]?.code;
+          if (invalidLinkCodes.includes(code)) {
             setRejectedToken(token);
             return;
           }
           setError("root.server", {
             type: "server",
             message:
-              error?.statusCode === 429
-                ? "Too many requests. Please try again later."
-                : "Unable to reset your password. Please try again.",
+              code === "password_reused"
+                ? "Choose a different password."
+                : error?.statusCode === 429
+                  ? "Too many requests. Please try again later."
+                  : "Unable to reset your password. Please try again.",
           });
         },
       },
     );
 
-  return token && token !== rejectedToken ? (
+  return (
     <AuthenticationWrapper
       formHeading="Reset password"
       formSubHeading="Enter a new password for your account."
       submitting={submitting}
       formContent={
-        <>
-          {/* New Password */}
-          <FormField
-            id="new-password"
-            label="New password"
-            required
-            error={errors.newPassword?.message}
-          >
-            <CustomInputPassword
+        token && token !== rejectedToken ? (
+          <>
+            {/* New Password */}
+            <FormField
               id="new-password"
-              icon={LockKeyhole}
-              autoComplete="new-password"
-              {...register("newPassword", {
-                ...passwordValidation(),
-                validate: (value) =>
-                  new TextEncoder().encode(value).length <= 72 ||
-                  "Use at most 72 UTF-8 bytes.",
-              })}
-            />
-          </FormField>
+              label="New password"
+              required
+              error={errors.newPassword?.message}
+            >
+              <CustomInputPassword
+                id="new-password"
+                icon={LockKeyhole}
+                autoComplete="new-password"
+                {...register("newPassword", {
+                  ...passwordValidation(),
+                  validate: (value) =>
+                    new TextEncoder().encode(value).length <= 72 ||
+                    "Use at most 72 UTF-8 bytes.",
+                })}
+              />
+            </FormField>
 
-          {/* Confirm New Password */}
-          <FormField
-            id="confirm-password"
-            label="Confirm new password"
-            required
-            error={errors.confirmPassword?.message}
-          >
-            <CustomInputPassword
+            {/* Confirm New Password */}
+            <FormField
               id="confirm-password"
-              icon={LockKeyhole}
-              autoComplete="new-password"
-              {...register("confirmPassword", confirmPasswordValidation())}
-            />
-          </FormField>
+              label="Confirm new password"
+              required
+              error={errors.confirmPassword?.message}
+            >
+              <CustomInputPassword
+                id="confirm-password"
+                icon={LockKeyhole}
+                autoComplete="new-password"
+                {...register("confirmPassword", confirmPasswordValidation())}
+              />
+            </FormField>
 
-          <div className="sr-only" role="status">
-            {[errors.newPassword, errors.confirmPassword]
-              .map((error) => error?.message)
-              .filter(Boolean)
-              .join(" ")}
-          </div>
-
-          {errors.root?.server && (
-            <div role="alert">
-              <FieldError error={errors.root.server.message} />
+            <div className="sr-only" role="status">
+              {[errors.newPassword, errors.confirmPassword]
+                .map((error) => error?.message)
+                .filter(Boolean)
+                .join(" ")}
             </div>
-          )}
 
-          <CustomButton
-            type="submit"
-            name={submitting ? "Resetting..." : "Reset"}
-            loading={submitting}
-            className="w-full"
-          />
-        </>
+            {errors.root?.server && (
+              <div role="alert">
+                <FieldError error={errors.root.server.message} />
+              </div>
+            )}
+
+            <CustomButton
+              type="submit"
+              name={submitting ? "Resetting..." : "Reset"}
+              loading={submitting}
+              className="w-full"
+            />
+          </>
+        ) : (
+          <div className="space-y-1 text-center">
+            <div>This reset link is unavailable.</div>
+
+            <Link
+              className="font-medium text-[#7851A9] hover:text-[#66448f] hover:underline"
+              to="/forgot-password"
+            >
+              Request a new reset link?
+            </Link>
+          </div>
+        )
       }
       onSubmit={(event) => handleSubmit(onSubmit)(event)}
-    />
-  ) : (
-    <AuthenticationWrapper
-      formHeading="This reset link is unavailable"
-      formSubHeading="Request a new link to reset your password."
-      formSubContent={
-        <Link
-          className="text-[#7851A9] font-semibold hover:underline"
-          to="/forgot-password"
-        >
-          Request a new reset link
-        </Link>
-      }
     />
   );
 };

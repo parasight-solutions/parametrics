@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { MongoClient } from "mongodb";
 import { createAuthenticate } from "../middleware/auth.js";
-import { consumePasswordReset, deliverPasswordReset, hashResetValue, RESET_WINDOW_MS, resetLink, validResetToken } from "./passwordReset.js";
+import { consumePasswordReset, deliverPasswordReset, hashResetValue, RESET_PASSWORD_REUSED, RESET_WINDOW_MS, resetLink, validResetToken } from "./passwordReset.js";
 
 test("token encoding is canonical and reset URLs come from a configured origin", () => {
   const token = Buffer.alloc(32, 8).toString("base64url");
@@ -21,6 +21,116 @@ test("token encoding is canonical and reset URLs come from a configured origin",
 });
 
 const integration = { skip: process.env.PASSWORD_RESET_INTEGRATION_TEST !== "1", timeout: 20_000 };
+
+test("a linked Google account receives and redeems a first-password reset for all legacy empty password values", async () => {
+  for (const credentials of [{}, { password: null }, { password: "" }]) {
+    const user = {
+      id: "fixture", _id: "row", email: "Google@example.test", oauth_provider: "google", oauth_sub: "subject",
+      password_session_version: "old-version", ...credentials,
+    };
+    const users = {
+      findOne: async () => ({ ...user }),
+      find: () => ({ limit: () => ({ toArray: async () => [] }) }),
+      updateOne: async (filter, update) => {
+        assert.equal(filter._id, user._id);
+        assert.equal(filter.password, credentials.password ?? null);
+        assert.equal(filter.password_session_version, "old-version");
+        assert.equal(filter.oauth_provider, "google");
+        assert.equal(filter.oauth_sub, "subject");
+        if (update.$unset) {
+          assert.equal(filter["password_reset.token_hash"], user.password_reset.token_hash);
+          assert.equal(update.$set.password_session_retained_hash, null);
+          assert.notEqual(update.$set.password_session_version, "old-version");
+          assert.equal(update.$currentDate.password_changed_at, true);
+          delete user.password_reset;
+        }
+        Object.assign(user, update.$set);
+        return { matchedCount: 1 };
+      },
+    };
+    const token = Buffer.alloc(32).toString("base64url");
+    const result = await deliverPasswordReset({
+      email: user.email.toLowerCase(), requestedAt: Date.now() - 10, requestId: randomUUID(),
+    }, {
+      users, generate: () => Buffer.alloc(32),
+      buildLink: (value) => resetLink(value, { APP_URL: "https://fixture.test" }),
+      sendEmail: async ({ to, text }) => {
+        assert.equal(to, user.email);
+        assert.ok(text.includes(token));
+      },
+    });
+    assert.equal(result, "accepted");
+    assert.equal(user.password_reset.token_hash, hashResetValue(token));
+    assert.deepEqual(await consumePasswordReset({ token, newPassword: "Newpassword1!" }, {
+      users, comparePassword: () => assert.fail("No password to compare"),
+      hashPassword: async () => "new-hash",
+    }), { id: user.id });
+    assert.equal(user.password_reset, undefined);
+    assert.equal(user.password, "new-hash");
+    assert.equal(user.oauth_sub, "subject");
+  }
+});
+
+test("reset delivery skips unsupported, inactive, and ambiguous accounts", async () => {
+  const email = "fixture@example.test";
+  const linked = { id: "fixture", email, oauth_provider: "google", oauth_sub: "subject" };
+  for (const [user, legacyMatches] of [
+    [{ email, oauth_provider: "google" }, []],
+    [{ ...linked, status: "inactive" }, []],
+    [linked, [{ email }]],
+  ]) {
+    const users = {
+      findOne: async () => user,
+      find: () => ({ limit: () => ({ toArray: async () => legacyMatches }) }),
+      updateOne: () => assert.fail("Ineligible account must not be updated"),
+    };
+    assert.equal(await deliverPasswordReset({ email, requestedAt: Date.now(), requestId: randomUUID() }, {
+      users, sendEmail: () => assert.fail("Ineligible account must not receive mail"),
+    }), "skipped");
+  }
+});
+
+test("reset rejects password reuse without consuming the token, and allows a different password", async () => {
+  const token = Buffer.alloc(32).toString("base64url");
+  const user = { id: "fixture", password: await bcrypt.hash("Oldpassword1!", 4) };
+  let writes = 0;
+  const users = {
+    findOne: async () => user,
+    updateOne: async (filter) => {
+      writes++;
+      assert.equal(filter.password, user.password);
+      assert.equal(filter["password_reset.token_hash"], hashResetValue(token));
+      return { matchedCount: 1 };
+    },
+  };
+  const consume = (newPassword) => consumePasswordReset({ token, newPassword }, {
+    users, hashPassword: async () => "new-hash",
+  });
+  assert.equal(await consume("Oldpassword1!"), RESET_PASSWORD_REUSED);
+  assert.equal(writes, 0);
+  assert.deepEqual(await consume("Newpassword1!"), { id: user.id });
+  assert.equal(writes, 1);
+});
+
+test("first-password reset loses its write if authenticated setup changed the credential", async () => {
+  const token = Buffer.alloc(32).toString("base64url");
+  const user = { id: "fixture", oauth_provider: "google", oauth_sub: "subject" };
+  const users = {
+    findOne: async () => ({ ...user }),
+    updateOne: async (filter) => ({
+      matchedCount: Number(filter.password === (user.password ?? null) &&
+        filter.password_session_version === (user.password_session_version ?? null)),
+    }),
+  };
+  assert.equal(await consumePasswordReset({ token, newPassword: "Newpassword1!" }, {
+    users, hashPassword: async () => {
+      user.password = "set-through-security";
+      user.password_session_version = "setup-version";
+      return "reset-hash";
+    },
+  }), null);
+  assert.equal(user.password, "set-through-security");
+});
 
 test("MongoDB atomically redeems exactly once, rejects stale issues and invalidates old sessions", integration, async (t) => {
   const client = new MongoClient("mongodb://127.0.0.1:27036", { serverSelectionTimeoutMS: 3000 });

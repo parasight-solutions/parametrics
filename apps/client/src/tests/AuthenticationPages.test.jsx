@@ -92,6 +92,21 @@ test("a directly loaded reset URL retains the token and submits only the reset f
   expect(login).not.toHaveBeenCalled();
 });
 
+test("a reused password shows an inline error and allows retry with the same reset token", async () => {
+  const request = vi.spyOn(authEndpoints, "resetPassword")
+    .mockRejectedValueOnce({ statusCode: 400, errors: [{ code: "password_reused" }] })
+    .mockResolvedValueOnce({ success: true });
+  await render(`/reset-password?token=${resetToken}`);
+  await fillReset("Oldpassword1!");
+  await act(async () => submit());
+  expect(container.querySelector('[role="alert"]').textContent).toContain("Choose a different password.");
+  expect(location.search).toBe(`?token=${resetToken}`);
+  await fillReset("Newpassword1!");
+  await act(async () => submit());
+  expect(request).toHaveBeenLastCalledWith({ token: resetToken, newPassword: "Newpassword1!" });
+  expect(location.pathname).toBe("/signin");
+});
+
 test.each(["", "?token=invalid", `?token=${resetToken}`])("reset link recovery is available for %s", async (query) => {
   const request = vi.spyOn(authEndpoints, "resetPassword").mockRejectedValue({
     statusCode: 400,

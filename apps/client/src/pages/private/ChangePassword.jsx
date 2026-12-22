@@ -6,19 +6,21 @@ import PageHeader from "../../components/ui/PageHeader";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
 
+import {
+  confirmPasswordValidation,
+  passwordValidation,
+} from "../../utils/formValidations";
+
 import { userEndpoints } from "../../services/user.service";
 
 import useApi from "../../hooks/useApi";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
-import {
-  confirmPasswordValidation,
-  passwordValidation,
-} from "../../utils/formValidations";
 
 const ChangePassword = () => {
-  const { user, login } = useAuth();
+  const { user, login, updateUser } = useAuth();
+  const { password: hasPassword, google } = user.authMethods ?? {};
 
   const { notify } = useNotify();
 
@@ -29,26 +31,47 @@ const ChangePassword = () => {
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm({ mode: "onChange" });
+  } = useForm({ mode: "onChange", shouldUnregister: true });
 
   const changePassword = ({ currentPassword, newPassword }) =>
     callApi(
       "password",
-      () => userEndpoints.changePassword({ currentPassword, newPassword }),
+      () =>
+        userEndpoints.changePassword(
+          hasPassword ? { currentPassword, newPassword } : { newPassword },
+        ),
       {
         onSuccess: (response) => {
-          reset({ currentPassword: "", newPassword: "", confirmPassword: "" });
+          reset({
+            ...(hasPassword && { currentPassword: "" }),
+            newPassword: "",
+            confirmPassword: "",
+          });
+
           if (response.data?.requiresLogin) {
             notify.msgSuccess(
-              "Password changed. Sign in again with your new password.",
+              hasPassword
+                ? "Password changed. Sign in again with your new password."
+                : "Password set. Sign in again with your new password.",
             );
+
             login(null);
             return;
           }
-          notify.msgSuccess(response.message || "Password changed");
+
+          if (!hasPassword) {
+            updateUser(user.id, {
+              authMethods: { ...user.authMethods, password: true },
+            });
+          }
+
+          notify.msgSuccess(
+            response.message ||
+              (hasPassword ? "Password changed" : "Password set"),
+          );
         },
         onError: (error) =>
-          notify.msgError(error?.message || "Unable to change your password"),
+          notify.msgError(error?.message || "Unable to save your password"),
       },
     );
 
@@ -56,29 +79,30 @@ const ChangePassword = () => {
     <div className="flex flex-col gap-6">
       <PageHeader heading="Security" />
 
-      {user.authMethods?.password ? (
+      {hasPassword || google ? (
         <form onSubmit={handleSubmit(changePassword)} noValidate>
           <fieldset
             disabled={isSubmitting}
             className="p-5 grid grid-cols-2 gap-5 rounded-xl border border-gray-300"
           >
-            {/* Current Password */}
-            <FormField
-              id="current-password"
-              label="Current password"
-              colSpan="col-span-2 sm:col-span-1"
-              required
-              error={errors.currentPassword?.message}
-            >
-              <CustomInputPassword
+            {hasPassword && (
+              <FormField
                 id="current-password"
-                icon={LockKeyhole}
-                autoComplete="current-password"
-                {...register("currentPassword", {
-                  required: "Enter your current password",
-                })}
-              />
-            </FormField>
+                label="Current password"
+                colSpan="col-span-2 sm:col-span-1"
+                required
+                error={errors.currentPassword?.message}
+              >
+                <CustomInputPassword
+                  id="current-password"
+                  icon={LockKeyhole}
+                  autoComplete="current-password"
+                  {...register("currentPassword", {
+                    required: "Enter your current password",
+                  })}
+                />
+              </FormField>
+            )}
 
             {/* New Password */}
             <FormField
@@ -92,7 +116,12 @@ const ChangePassword = () => {
                 id="new-password"
                 icon={LockKeyhole}
                 autoComplete="new-password"
-                {...register("newPassword", passwordValidation())}
+                {...register("newPassword", {
+                  ...passwordValidation(),
+                  validate: (value) =>
+                    new TextEncoder().encode(value).length <= 72 ||
+                    "Use at most 72 UTF-8 bytes.",
+                })}
               />
             </FormField>
 
@@ -114,7 +143,7 @@ const ChangePassword = () => {
 
             <CustomButton
               type="submit"
-              name="Change password"
+              name={hasPassword ? "Change password" : "Set password"}
               loading={isSubmitting}
               className="col-span-2 w-fit justify-self-end"
             />
@@ -122,9 +151,8 @@ const ChangePassword = () => {
         </form>
       ) : (
         <p className="max-w-lg rounded-xl border border-gray-300 p-6 text-sm">
-          {user.authMethods?.google
-            ? "You sign in with Google. This account has no ParaMetrics password."
-            : "This account has no password configured. Contact support for help with sign-in."}
+          This account has no password configured. Contact support for help with
+          sign-in.
         </p>
       )}
     </div>

@@ -17,7 +17,7 @@ import {
 import { sendError, sendSuccess } from "../utils/apiResponse.js";
 import { publicUser, validateProfile } from "../services/userProfile.js";
 import { findAccountsByEmail, isDuplicateEmail, newPasswordError, normalizeEmail, validEmail } from "../services/accountCredentials.js";
-import { consumePasswordReset, validResetToken } from "../services/passwordReset.js";
+import { consumePasswordReset, RESET_PASSWORD_REUSED, validResetToken } from "../services/passwordReset.js";
 
 function hasFields(body, fields) {
   return body && typeof body === "object" && !Array.isArray(body) &&
@@ -128,10 +128,14 @@ export function createAuthRouter({
     }
     let user;
     try {
-      user = await consumeReset({ token, newPassword }, { users: await getUsers(), hashPassword });
+      user = await consumeReset({ token, newPassword }, { users: await getUsers(), hashPassword, comparePassword });
     } catch {
       await reject("server_error");
       return resetError(res, 500, "server_error", "Unable to reset your password. Try again later.");
+    }
+    if (user === RESET_PASSWORD_REUSED) {
+      await reject("password_reused");
+      return resetError(res, 400, "password_reused", "Choose a different password.");
     }
     if (!user) {
       await reject("invalid_token");

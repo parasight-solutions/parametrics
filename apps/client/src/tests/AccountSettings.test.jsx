@@ -144,9 +144,35 @@ it("keeps profile photo actions available by tap, revokes previews, and restores
   expect(button("Remove profile photo")).toBeNull();
 });
 
-it("hides password fields for a Google-only account", async () => {
+it("lets a Google-only account set a password and immediately requires a current password afterwards", async () => {
+  const change = vi.spyOn(userEndpoints, "changePassword")
+    .mockResolvedValue({ message: "Password set.", data: { requiresLogin: false } });
   await render(<ChangePassword />);
-  expect(container.textContent).toContain("You sign in with Google");
+  expect(container.textContent).toContain("Set password");
+  expect(field("current-password")).toBeNull();
+  const fill = (value) => act(async () => {
+    edit("new-password", value);
+    edit("confirm-password", value);
+  });
+  await fill(`Aa1!${"é".repeat(35)}`);
+  await act(async () => submit());
+  expect(change).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("72 UTF-8 bytes");
+  await fill("Newpassword1!");
+  await act(async () => submit());
+  expect(change).toHaveBeenCalledExactlyOnceWith({ newPassword: "Newpassword1!" });
+  expect(notify.msgSuccess).toHaveBeenCalledWith("Password set.");
+  expect(container.textContent).toContain("Change password");
+  expect(field("current-password").value).toBe("");
+  await fill("Otherpassword1!");
+  await act(async () => submit());
+  expect(change).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain("Enter your current password");
+});
+
+it("shows password support guidance when neither sign-in method is configured", async () => {
+  await render(<ChangePassword />, { ...account, authMethods: { google: false, password: false } });
+  expect(container.textContent).toContain("Contact support");
   expect(container.querySelector("form")).toBeNull();
 });
 
@@ -172,14 +198,14 @@ it("confirms a new password before sending it and clears the form after success"
   await render(<ChangePassword />, { ...account, authMethods: { google: true, password: true } });
   await act(async () => {
     edit("current-password", "previous passphrase");
-    edit("new-password", "new passphrase");
+    edit("new-password", "Newpassphrase1!");
     edit("confirm-password", "wrong passphrase");
   });
   await act(async () => submit());
   expect(change).not.toHaveBeenCalled();
-  await act(async () => edit("confirm-password", "new passphrase"));
+  await act(async () => edit("confirm-password", "Newpassphrase1!"));
   await act(async () => submit());
-  expect(change).toHaveBeenCalledWith({ currentPassword: "previous passphrase", newPassword: "new passphrase" });
+  expect(change).toHaveBeenCalledWith({ currentPassword: "previous passphrase", newPassword: "Newpassphrase1!" });
   expect(field("current-password").value).toBe("");
   expect(field("new-password").value).toBe("");
   expect(field("confirm-password").value).toBe("");

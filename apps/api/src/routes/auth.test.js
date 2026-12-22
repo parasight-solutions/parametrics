@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 import { createAuthRouter } from "./auth.js";
 import googleAuthRouter, { createGoogleAuthRouter, findOrCreateGoogleUser } from "./auth.google.js";
 import { signJwt, verifyJwt } from "../lib/jwt.js";
+import { RESET_PASSWORD_REUSED } from "../services/passwordReset.js";
 
 test("Google sign-in returns to /signin on the allowed origin or the configured app URL", (t) => {
   const config = {
@@ -188,6 +189,11 @@ test("reset accepts a strict payload, clears the cookie only on success, and doe
   const invalid = await send(body);
   assert.equal(invalid.body.errors[0].code, "invalid_or_expired_reset_token");
   assert.deepEqual(invalid.cleared, []);
+  redemption = RESET_PASSWORD_REUSED;
+  const reused = await send(body);
+  assert.equal(reused.statusCode, 400);
+  assert.deepEqual(reused.body.errors[0], { code: "password_reused", message: "Choose a different password." });
+  assert.deepEqual(reused.cleared, []);
   redemption = { id: "fixture" };
   const successful = await send(body);
   assert.equal(successful.statusCode, 200);

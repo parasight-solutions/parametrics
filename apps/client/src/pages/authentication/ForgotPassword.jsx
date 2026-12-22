@@ -111,12 +111,16 @@ const ForgotPassword = () => {
         </>
       }
       formSubContent={
-        <Link
-          className="text-[#7851A9] font-semibold hover:underline"
-          to="/signin"
-        >
-          Back to sign in
-        </Link>
+        <div className="text-center">
+          <span>Back to </span>
+
+          <Link
+            className="font-medium text-[#7851A9] hover:text-[#66448f] hover:underline"
+            to="/signin"
+          >
+            Sign in?
+          </Link>
+        </div>
       }
       onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />

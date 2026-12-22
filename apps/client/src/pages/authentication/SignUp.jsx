@@ -198,7 +198,7 @@ const SignUp = () => {
 
           <Link
             to="/signin"
-            className="font-semibold text-[#7851A9] hover:text-[#66448f] cursor-pointer transition-colors"
+            className="font-medium text-[#7851A9] hover:text-[#66448f] hover:underline cursor-pointer transition-colors"
           >
             Sign in
           </Link>

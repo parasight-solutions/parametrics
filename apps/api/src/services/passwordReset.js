@@ -2,9 +2,11 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { isActiveUser } from "../middleware/auth.js";
 import { findAccountsByEmail, normalizeEmail, validEmail } from "./accountCredentials.js";
+import { publicUser } from "./userProfile.js";
 import { passwordResetEmail } from "../templates/emails/passwordReset.js";
 
 export const RESET_WINDOW_MS = 15 * 60 * 1000;
+export const RESET_PASSWORD_REUSED = Symbol("password_reused");
 export const hashResetValue = (value) => createHash("sha256").update(value).digest("hex");
 
 export function validResetToken(value) {
@@ -30,14 +32,22 @@ export function resetLink(token, env = process.env) {
 }
 
 function canReset(user) {
-  return isActiveUser(user) && typeof user.password === "string" && user.password.length > 0;
+  if (!isActiveUser(user)) return false;
+  const { authMethods } = publicUser(user);
+  return authMethods.password || canSetFirstPassword(user, authMethods.google);
 }
 
-function accountSnapshot(user) {
+export function canSetFirstPassword(user, googleLinked) {
+  return googleLinked && (user.password == null || user.password === "");
+}
+
+export function passwordCredentialFilter(user) {
   return {
-    _id: user._id,
+    ...(user._id != null && { _id: user._id }),
     id: user.id,
-    password: user.password,
+    // MongoDB null matches both missing and null fields. Empty strings match separately.
+    password: user.password ?? null,
+    ...(!user.password && { oauth_provider: user.oauth_provider, oauth_sub: user.oauth_sub }),
     password_session_version: user.password_session_version ?? null,
     status: { $eq: user.status ?? null },
     disabled: { $ne: true },
@@ -68,7 +78,7 @@ export async function deliverPasswordReset({ email, requestedAt, requestId }, {
   const requested = new Date(requestedAt);
   // UUID order breaks ties within the same millisecond. Keep the watermark after cleanup.
   const claim = await users.updateOne({
-    ...accountSnapshot(user),
+    ...passwordCredentialFilter(user),
     email: user.email,
     $and: [
       { $or: [{ password_changed_at: null }, { password_changed_at: { $lt: requested } }] },
@@ -108,7 +118,7 @@ export async function deliverPasswordReset({ email, requestedAt, requestId }, {
 }
 
 export async function consumePasswordReset({ token, newPassword }, {
-  users, hashPassword = bcrypt.hash, now = Date.now,
+  users, hashPassword = bcrypt.hash, comparePassword = bcrypt.compare, now = Date.now,
 }) {
   const tokenHash = hashResetValue(token);
   const currentToken = () => ({
@@ -117,10 +127,11 @@ export async function consumePasswordReset({ token, newPassword }, {
   });
   const user = await users.findOne(currentToken());
   if (!canReset(user)) return null;
+  if (user.password && await comparePassword(newPassword, user.password)) return RESET_PASSWORD_REUSED;
 
   const password = await hashPassword(newPassword, 10);
   const result = await users.updateOne({
-    ...accountSnapshot(user),
+    ...passwordCredentialFilter(user),
     ...currentToken(),
     $expr: { $gt: ["$password_reset.expires_at", "$$NOW"] },
   }, {
