@@ -6,7 +6,6 @@ import { useForm } from "react-hook-form";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
-import FieldError from "../../components/ui/FieldError";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
@@ -16,13 +15,16 @@ import { emailValidation } from "../../utils/formValidations";
 import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useAuth } from "../../context/auth/useAuth";
+import { useNotify } from "../../context/notification/useNotify";
 
 import { getLoginErrorMessage } from "./loginHelpers";
 
 const SignIn = () => {
   const { login } = useAuth();
+  const { notify } = useNotify();
 
   const location = useLocation();
 
@@ -43,6 +45,8 @@ const SignIn = () => {
     },
   });
 
+  const { addErrors } = useFieldErrors(setError);
+
   const onSubmit = (values) =>
     callApi("submitting", () => authEndpoints.login(values), {
       onSuccess: ({ data }) => {
@@ -53,10 +57,8 @@ const SignIn = () => {
         login(data.user);
       },
       onError: (error) => {
-        setError("root.server", {
-          type: "server",
-          message: getLoginErrorMessage(error),
-        });
+        notify.msgError(getLoginErrorMessage(error), null, 5);
+        addErrors(error, ["email", "password"]);
       },
     });
 
@@ -112,19 +114,6 @@ const SignIn = () => {
               })}
             />
           </FormField>
-
-          <div className="sr-only" role="status">
-            {[errors.email, errors.password]
-              .map((error) => error?.message)
-              .filter(Boolean)
-              .join(" ")}
-          </div>
-
-          {errors.root?.server && (
-            <div role="alert">
-              <FieldError error={errors.root.server.message} />
-            </div>
-          )}
 
           <CustomButton
             type="submit"

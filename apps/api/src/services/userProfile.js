@@ -56,15 +56,24 @@ export function validateProfile(body) {
   if (!isRecord(body) || Object.keys(body).some((key) => !fields.includes(key))) {
     throw new Error("Only name, mobile number and address can be updated");
   }
-  const first_name = profileText(body.first_name, "First name", 100, true);
+  const problems = [];
+  const text = (field, ...args) => {
+    try {
+      return profileText(...args);
+    } catch (error) {
+      problems.push({ field, message: error.message });
+      return null;
+    }
+  };
+  const first_name = text("first_name", body.first_name, "First name", 100, true);
   const changes = { first_name };
   if (Object.hasOwn(body, "last_name")) {
-    changes.last_name = profileText(body.last_name, "Last name", 100);
+    changes.last_name = text("last_name", body.last_name, "Last name", 100);
   }
   if (Object.hasOwn(body, "mobile_no")) {
-    const mobile = profileText(body.mobile_no, "Mobile number", 40);
+    const mobile = text("mobile_no", body.mobile_no, "Mobile number", 40);
     if (mobile && (!/^\+?[\d ().-]+$/.test(mobile) || !/\d/.test(mobile))) {
-      throw new Error("Enter a valid mobile number");
+      problems.push({ field: "mobile_no", message: "Enter a valid mobile number" });
     }
     changes.mobile_no = mobile;
   }
@@ -72,23 +81,27 @@ export function validateProfile(body) {
     const address = body.address;
     if (address !== null && (!isRecord(address) || Object.keys(address).some((key) =>
       !Object.hasOwn(addressLimits, key) && !geographyKeys.includes(key)))) {
-      throw new Error("Enter a valid address");
-    }
-    const addressChanges = {};
-    for (const [key, max] of Object.entries(addressLimits)) {
-      if (address === null || Object.hasOwn(address, key)) {
-        addressChanges[key] = profileText(address?.[key], key.replace("_", " "), max);
+      problems.push({ message: "Enter a valid address" });
+    } else {
+      const addressChanges = {};
+      for (const [key, max] of Object.entries(addressLimits)) {
+        if (address === null || Object.hasOwn(address, key)) {
+          addressChanges[key] = text(`address.${key}`, address?.[key], key.replace("_", " "), max);
+        }
       }
+      for (const field of geography) {
+        const key = `${field}_id`;
+        if (address !== null && !Object.hasOwn(address, key)) continue;
+        const value = address === null ? null : address[key];
+        if (value !== null && !validId(value)) {
+          problems.push({ field: `address.${key}`, message: `${key} must be a positive integer or null` });
+        }
+        addressChanges[key] = value;
+      }
+      changes.address = addressChanges;
     }
-    for (const field of geography) {
-      const key = `${field}_id`;
-      if (address !== null && !Object.hasOwn(address, key)) continue;
-      const value = address === null ? null : address[key];
-      if (value !== null && !validId(value)) throw new Error(`${key} must be a positive integer or null`);
-      addressChanges[key] = value;
-    }
-    changes.address = addressChanges;
   }
+  if (problems.length) throw Object.assign(new Error(problems[0].message), { problems });
   return changes;
 }
 
@@ -140,7 +153,7 @@ export async function resolveProfileAddress(address, patch, collection) {
     const row = clear ? null : await lookupGeography(collection, field, scope, id, name);
 
     if (hasId && patch[idKey] !== null && !row) {
-      throw new InvalidProfileGeography(`Invalid ${field} for this address`);
+      throw Object.assign(new InvalidProfileGeography(`Invalid ${field} for this address`), { field: `address.${idKey}` });
     }
     options[field] = row ? { value: row.id, label: row.name } : null;
 

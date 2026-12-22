@@ -3,10 +3,10 @@ const variants = {
   white: "text-white",
 };
 
-export default function FieldError({ variant = "red", className, error }) {
+export default function FieldError({ id, variant = "red", className, error }) {
   return (
     error && (
-      <p className={`${className} text-xs ${variants[variant]}`}>{error}</p>
+      <p id={id} role={id ? "alert" : undefined} className={`${className} text-xs ${variants[variant]}`}>{error}</p>
     )
   );
 }

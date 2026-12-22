@@ -104,6 +104,21 @@ it("loads legacy names, validates the profile, preserves edits on error, and upd
   expect(container.querySelector("output").textContent).toBe("Ada Byron");
 });
 
+it("maps a nested profile API error to the editable geography field", async () => {
+  vi.spyOn(userEndpoints, "getCurrentUser").mockResolvedValue({ data: { user: account } });
+  vi.spyOn(userEndpoints, "updateUser").mockRejectedValue({
+    message: "Invalid country for this address",
+    errors: [
+      { field: "address.country_id", message: "Invalid country for this address" },
+      { field: "email", message: "Read-only field" },
+    ],
+  });
+  await render(<UserProfile />);
+  await act(async () => submit());
+  expect(field("country").closest(".col-span-1").textContent).toContain("Invalid country for this address");
+  expect(container.textContent).not.toContain("Read-only field");
+});
+
 it("keeps profile photo actions available by tap, revokes previews, and restores the saved photo after failure", async () => {
   const pending = Promise.withResolvers();
   const update = vi.spyOn(userEndpoints, "updateUserImage").mockReturnValueOnce(pending.promise)

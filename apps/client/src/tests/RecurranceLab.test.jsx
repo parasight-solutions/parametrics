@@ -105,6 +105,17 @@ test("renders calendar fields, live unsaved summary, mode guidance, and saved pr
   expect(recurrenceEndpoints.getPosts).toHaveBeenCalledTimes(2);
 });
 
+test("maps the recurrence API's template summary error to the instructions field", async () => {
+  recurrenceEndpoints.saveRule.mockRejectedValueOnce({
+    message: "Invalid instructions",
+    errors: [{ field: "template.summary", message: "Enter posting instructions" }],
+  });
+  await show();
+  await act(async () => button("Save rule").click());
+  expect(container.querySelector('[role="alert"]').textContent).toContain("Enter posting instructions");
+  expect(notify.msgError).toHaveBeenCalledWith("Invalid instructions");
+});
+
 test("keeps the rule and planned posts visible while timezone-dependent operations are unavailable", async () => {
   await show("loc", null);
   expect(field("rule-start-date").value).toBe("2026-11-01");

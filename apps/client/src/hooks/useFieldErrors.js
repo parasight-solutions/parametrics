@@ -4,11 +4,13 @@ import normalizeFieldErrors from "../utils/normalizeFieldErrors";
 
 const useFieldErrors = (setError) => {
   const addErrors = useCallback(
-    (error) => {
+    (error, fields, aliases = {}) => {
       const fieldErrors = normalizeFieldErrors(error);
 
       fieldErrors.forEach(([field, message]) => {
-        setError(field, {
+        const name = Object.hasOwn(aliases, field) ? aliases[field] : field;
+        if (fields && !fields.includes(name)) return;
+        setError(name, {
           type: "server",
           message,
         });

@@ -5,8 +5,8 @@ const SPACING_MINUTES = 30;
 const MAX_DAYS = 366;
 const PERIOD = { daily: ["day", "days"], weekly: ["week", "weeks"], monthly: ["month", "months"], yearly: ["year", "years"] };
 
-function invalid(message) {
-  return Object.assign(new Error(message), { status: 400, code: "invalid_recurrence_schedule" });
+function invalid(message, field) {
+  return Object.assign(new Error(message), { status: 400, code: "invalid_recurrence_schedule", field });
 }
 
 // Walk actual instants so nonexistent local minutes are skipped. For repeated
@@ -38,8 +38,10 @@ export function* recurrenceSlots(rule, { from } = {}) {
   const timezone = rule.timezone;
   const first = DateTime.fromISO(String(rule.start_date ?? ""), { zone: timezone });
   const last = DateTime.fromISO(String(rule.end_date ?? ""), { zone: timezone });
-  if (!first.isValid || !last.isValid || first.toISODate() !== rule.start_date || last.toISODate() !== rule.end_date) {
-    throw invalid("Enter valid start and end dates in the schedule timezone.");
+  const invalidStart = !first.isValid || first.toISODate() !== rule.start_date;
+  if (invalidStart || !last.isValid || last.toISODate() !== rule.end_date) {
+    const field = first.invalidReason === "unsupported zone" ? undefined : invalidStart ? "startDate" : "endDate";
+    throw invalid("Enter valid start and end dates in the schedule timezone.", field);
   }
   const length = last.diff(first, "days").days + 1;
   if (length < 1 || length > MAX_DAYS) throw invalid("Choose an inclusive date range of 1–366 days.");

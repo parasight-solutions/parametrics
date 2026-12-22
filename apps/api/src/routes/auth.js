@@ -24,8 +24,8 @@ function hasFields(body, fields) {
     Object.keys(body).length === fields.length && fields.every((field) => Object.hasOwn(body, field));
 }
 
-function resetError(res, statusCode, code, message) {
-  return sendError(res, { statusCode, message, errors: [{ code, message }] });
+function resetError(res, statusCode, code, message, field) {
+  return sendError(res, { statusCode, message, errors: [{ code, message, field }] });
 }
 
 const registrationFields = new Set(["first_name", "last_name", "email", "password"]);
@@ -35,14 +35,23 @@ function registrationInput(body) {
       Object.keys(body).some((key) => !registrationFields.has(key))) {
     throw new Error("Enter a valid registration request.");
   }
-  const { first_name, last_name = null } = validateProfile({
-    first_name: body.first_name,
-    ...(Object.hasOwn(body, "last_name") && { last_name: body.last_name }),
-  });
+  let names;
+  const problems = [];
+  try {
+    names = validateProfile({
+      first_name: body.first_name,
+      ...(Object.hasOwn(body, "last_name") && { last_name: body.last_name }),
+    });
+  } catch (error) {
+    if (!error.problems) throw error;
+    problems.push(...error.problems);
+  }
   const email = normalizeEmail(body.email);
-  if (!validEmail(email)) throw new Error("Enter a valid email address.");
+  if (!validEmail(email)) problems.push({ field: "email", message: "Enter a valid email address." });
   const passwordError = newPasswordError(body.password);
-  if (passwordError) throw new Error(passwordError);
+  if (passwordError) problems.push({ field: "password", message: passwordError });
+  if (problems.length) throw Object.assign(new Error(problems[0].message), { problems });
+  const { first_name, last_name = null } = names;
   return { first_name, last_name, email };
 }
 
@@ -88,9 +97,10 @@ export function createAuthRouter({
     const requestedAt = Date.now();
     const email = normalizeEmail(req.body?.email);
     const reject = (reason) => auditReset(req, action, auditFailure, { metadata: { reason } });
-    if (!hasFields(req.body, ["email"]) || !validEmail(email)) {
+    const validBody = hasFields(req.body, ["email"]);
+    if (!validBody || !validEmail(email)) {
       await reject("invalid_request");
-      return resetError(res, 400, "invalid_password_reset_request", "Enter a valid email address.");
+      return resetError(res, 400, "invalid_password_reset_request", "Enter a valid email address.", validBody ? "email" : undefined);
     }
     try {
       const queue = await limitReset(req, res, "forgot", email);
@@ -118,7 +128,7 @@ export function createAuthRouter({
     const passwordError = newPasswordError(newPassword);
     if (passwordError) {
       await reject("invalid_request");
-      return resetError(res, 400, "invalid_password_reset_request", passwordError);
+      return resetError(res, 400, "invalid_password_reset_request", passwordError, "newPassword");
     }
     try {
       if (!await limitReset(req, res, "reset")) return reject("rate_limited");
@@ -135,7 +145,7 @@ export function createAuthRouter({
     }
     if (user === RESET_PASSWORD_REUSED) {
       await reject("password_reused");
-      return resetError(res, 400, "password_reused", "Choose a different password.");
+      return resetError(res, 400, "password_reused", "Choose a different password.", "newPassword");
     }
     if (!user) {
       await reject("invalid_token");
@@ -155,17 +165,20 @@ export function createAuthRouter({
         console.error("[auth/register] audit delivery failed");
       }
     }
-    async function reject(statusCode, code, message) {
+    async function reject(statusCode, code, message, problems = [{ message }]) {
       await audit(auditFailure, { metadata: { reason: code } });
-      return sendError(res, { statusCode, message, errors: [{ code, message }] });
+      return sendError(res, { statusCode, message, errors: problems.map((problem) => ({ ...problem, code })) });
     }
-    const duplicate = () => reject(409, "email_already_registered", "An account already uses this email. Please sign in.");
+    const duplicate = () => {
+      const message = "An account already uses this email. Please sign in.";
+      return reject(409, "email_already_registered", message, [{ field: "email", message }]);
+    };
 
     let input;
     try {
       input = registrationInput(req.body);
     } catch (error) {
-      return reject(400, "invalid_registration", error.message);
+      return reject(400, "invalid_registration", error.message, error.problems);
     }
     try {
       const users = await getUsers();
@@ -195,7 +208,9 @@ export function createAuthRouter({
   router.post("/login", authRateLimit, async (req, res) => {
     try {
       const { email, password } = req.body || {};
-      if (typeof email !== "string" || !email.trim() || typeof password !== "string" || !password) {
+      const missingEmail = typeof email !== "string" || !email.trim();
+      const missingPassword = typeof password !== "string" || !password;
+      if (missingEmail || missingPassword) {
         await auditFailure(req, "auth.login", {
           target_type: "user",
           metadata: {
@@ -206,7 +221,10 @@ export function createAuthRouter({
         return sendError(res, {
           statusCode: 400,
           message: "Email and password are required",
-          errors: [{ code: "bad_request", message: "Email and password are required" }],
+          errors: [
+            ...(missingEmail ? [{ field: "email", code: "bad_request", message: "Enter your email address" }] : []),
+            ...(missingPassword ? [{ field: "password", code: "bad_request", message: "Enter your password" }] : []),
+          ],
         });
       }
 

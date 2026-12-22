@@ -23,10 +23,10 @@ import {
 
 const router = Router();
 
-const badRequest = (res, message) => sendError(res, {
+const badRequest = (res, message, field) => sendError(res, {
   statusCode: 400,
   message,
-  errors: [{ code: "bad_request", message }],
+  errors: [{ code: "bad_request", message, field }],
 });
 const LOCATION_READ_ROLES = Object.freeze(["owner", "admin", "manager", "viewer"]);
 const LOCATION_OPERATION_ROLES = Object.freeze(["owner", "admin", "manager"]);
@@ -87,17 +87,17 @@ export function parseLocationAiProfilePatch(body = {}) {
   for (const [field, limit] of Object.entries(limits)) {
     if (!Object.hasOwn(body, field)) continue;
     if (typeof body[field] !== "string" || body[field].length > limit) {
-      throw Object.assign(new Error(`Invalid ${field}`), { status: 400, code: "bad_request" });
+      throw Object.assign(new Error(`Invalid ${field}`), { status: 400, code: "bad_request", field });
     }
     patch[field === "tone" ? "onboarding.tone" : field] = body[field].trim();
   }
   if (patch.timezone !== undefined && !isLocationTimezone(patch.timezone)) {
-    throw Object.assign(new Error("Invalid timezone"), { status: 400, code: "bad_request" });
+    throw Object.assign(new Error("Invalid timezone"), { status: 400, code: "bad_request", field: "timezone" });
   }
   if (Object.hasOwn(body, "keywords")) {
     if (!Array.isArray(body.keywords) || body.keywords.length > 50 ||
       body.keywords.some((value) => typeof value !== "string" || value.length > 200)) {
-      throw Object.assign(new Error("Invalid keywords"), { status: 400, code: "bad_request" });
+      throw Object.assign(new Error("Invalid keywords"), { status: 400, code: "bad_request", field: "keywords" });
     }
     patch.keywords = body.keywords.map((value) => value.trim()).filter(Boolean);
   }
@@ -273,27 +273,27 @@ export async function saveRecurrenceRule(req, res, {
     const templateTopicType = template.topicType ?? body.template_topic_type ?? "STANDARD";
 
     if (!MODE.has(mode)) {
-      return badRequest(res, "mode must be auto|manual");
+      return badRequest(res, "mode must be auto|manual", "mode");
     }
     if (!FREQ.has(frequency)) {
-      return badRequest(res, "frequency must be daily|weekly|monthly|yearly");
+      return badRequest(res, "frequency must be daily|weekly|monthly|yearly", "frequency");
     }
     if (!count) {
-      return badRequest(res, "count must be 1..30");
+      return badRequest(res, "count must be 1..30", "count");
     }
     if (!windowStart || !windowEnd) {
-      return badRequest(res, "windowStart/windowEnd must be HH:MM");
+      return badRequest(res, "windowStart/windowEnd must be HH:MM", !windowStart ? "windowStart" : "windowEnd");
     }
     if (windowEnd <= windowStart) {
-      return badRequest(res, "windowEnd must be after windowStart");
+      return badRequest(res, "windowEnd must be after windowStart", "windowEnd");
     }
     if (enabled && !templateSummary) {
-      return badRequest(res, "template.summary is required when enabled");
+      return badRequest(res, "template.summary is required when enabled", "template.summary");
     }
 
     const MAX_PER_DAY = 10;
     if (frequency === "daily" && count > MAX_PER_DAY) {
-      return badRequest(res, `daily count too high (max ${MAX_PER_DAY})`);
+      return badRequest(res, `daily count too high (max ${MAX_PER_DAY})`, "count");
     }
 
     const rules = await getCollection("recurrence_rules");

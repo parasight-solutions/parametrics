@@ -61,7 +61,10 @@ afterEach(async () => {
 });
 
 test("create sends the location wall time as UTC and retains the input on error", async () => {
-  const add = vi.spyOn(postsEndpoints, "addPost").mockRejectedValue(new Error("Try again"));
+  const add = vi.spyOn(postsEndpoints, "addPost").mockRejectedValue({
+    message: "Image upload rejected",
+    errors: [{ field: "imageFile", code: "image_too_large", message: "Image is too large" }],
+  });
   await open("/posts/add", "Asia/Kolkata");
   await change("#summary", "Scheduled update");
   await change("#scheduleAt", "2026-11-30T18:00");
@@ -70,6 +73,7 @@ test("create sends the location wall time as UTC and retains the input on error"
     scheduleAt: "2026-11-30T12:30:00.000Z", scheduleTimezone: "Asia/Kolkata", publishNow: false,
   }));
   expect(container.querySelector("#scheduleAt").value).toBe("2026-11-30T18:00");
+  expect(container.querySelector("#imageUrl").closest(".col-span-2").textContent).toContain("Image is too large");
 });
 
 test("edit in a new zone displays the existing instant and preserves it until changed", async () => {

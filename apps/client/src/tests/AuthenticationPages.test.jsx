@@ -55,7 +55,7 @@ test("forgot password normalizes email, handles retry, and confirms generically"
   expect(container.textContent).not.toContain("Continue with Google");
   await act(async () => edit("email", " Person@Example.com "));
   await act(async () => submit());
-  expect(container.querySelector('[role="alert"]').textContent).toContain("Please try again");
+  expect(notify.msgError).toHaveBeenCalledWith("Unable to request a reset link. Please try again.", null, 5);
   await act(async () => submit());
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith({ email: "person@example.com" });
@@ -92,14 +92,22 @@ test("a directly loaded reset URL retains the token and submits only the reset f
   expect(login).not.toHaveBeenCalled();
 });
 
-test("a reused password shows an inline error and allows retry with the same reset token", async () => {
+test.each([
+  ["password_reused", "Choose a different password."],
+  ["invalid_password_reset_request", "Password policy rejected the new password."],
+])("reset field error %s allows retry with the same reset token", async (code, message) => {
   const request = vi.spyOn(authEndpoints, "resetPassword")
-    .mockRejectedValueOnce({ statusCode: 400, errors: [{ code: "password_reused" }] })
+    .mockRejectedValueOnce({
+      statusCode: 400,
+      errors: [{ field: "newPassword", code, message }],
+    })
     .mockResolvedValueOnce({ success: true });
   await render(`/reset-password?token=${resetToken}`);
   await fillReset("Oldpassword1!");
   await act(async () => submit());
-  expect(container.querySelector('[role="alert"]').textContent).toContain("Choose a different password.");
+  const password = container.querySelector("#new-password");
+  const error = document.getElementById(password.getAttribute("aria-describedby"));
+  expect(error.textContent).toBe(message);
   expect(location.search).toBe(`?token=${resetToken}`);
   await fillReset("Newpassword1!");
   await act(async () => submit());
@@ -181,19 +189,24 @@ test("signup validates input, prevents simultaneous submissions, and prefills on
   expect(login).not.toHaveBeenCalled();
 });
 
-test("signup retains inputs and shows duplicate and network errors inline", async () => {
+test("signup retains inputs, highlights duplicate email, and notifies on network errors", async () => {
   const register = vi.spyOn(authEndpoints, "register")
-    .mockRejectedValueOnce({ statusCode: 409, message: "An account already uses this email." })
+    .mockRejectedValueOnce({
+      statusCode: 409,
+      message: "An account already uses this email.",
+      errors: [{ field: "email", code: "email_already_registered", message: "An account already uses this email." }],
+    })
     .mockRejectedValueOnce({ message: "Service unavailable" });
   await render("/signup");
   await fillSignup();
   await act(async () => submit());
-  expect(container.querySelector('[role="alert"]').textContent).toContain("An account already uses this email.");
+  const email = container.querySelector("#email");
+  expect(document.getElementById(email.getAttribute("aria-describedby")).textContent).toContain("An account already uses this email.");
   expect(container.querySelector("#password").value).toBe("Example123!");
+  await act(async () => edit("email", "other@example.com"));
   await act(async () => submit());
   expect(register).toHaveBeenCalledTimes(2);
-  expect(container.querySelector('[role="alert"]').textContent).toContain("Service unavailable");
-  expect(notify.msgError).not.toHaveBeenCalled();
+  expect(notify.msgError).toHaveBeenLastCalledWith("Service unavailable", null, 5);
 });
 
 test("sign-in goes to the dashboard even when a previous destination is present", async () => {
@@ -207,7 +220,7 @@ test("sign-in goes to the dashboard even when a previous destination is present"
   expect(target.searchParams.get("returnOrigin")).toBe(location.origin);
   await act(async () => { edit("email", "ada@example.com"); edit("password", "Example123!"); });
   await act(async () => submit());
-  expect(container.querySelector('[role="alert"]').textContent).toContain("Invalid email or password.");
+  expect(notify.msgError).toHaveBeenCalledWith("Invalid email or password.", null, 5);
   await act(async () => submit());
   expect(send).toHaveBeenCalledTimes(2);
   expect(login).toHaveBeenCalledWith({ id: "fixture" });

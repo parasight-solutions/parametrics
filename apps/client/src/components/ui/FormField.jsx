@@ -22,9 +22,14 @@ export default function FormField({
 
   // const child = React.Children.only(children);
 
+  const errorId = React.useId();
   const child = React.isValidElement(children)
     ? React.cloneElement(children, {
         error,
+        ...(error && children.props.id === id && id && {
+          "aria-invalid": true,
+          "aria-describedby": [children.props["aria-describedby"], errorId].filter(Boolean).join(" "),
+        }),
       })
     : children;
 
@@ -60,7 +65,7 @@ export default function FormField({
       <div className="grow flex flex-col gap-1.5">
         {!isCheckbox && !isFile && child}
 
-        <FieldError variant={errorVariant} error={error} />
+        <FieldError id={errorId} variant={errorVariant} error={error} />
       </div>
     </div>
   );

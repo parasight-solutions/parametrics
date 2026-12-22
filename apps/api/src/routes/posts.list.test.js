@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { getPosts, listAuthorizedPostLocations } from "./posts.js";
+import postsRouter, { getPosts, listAuthorizedPostLocations } from "./posts.js";
 
 function response() {
   return {
@@ -20,6 +20,21 @@ function cursor(rows = []) {
     async toArray() { return rows; },
   };
 }
+
+test("post creation identifies invalid schedule and missing required inputs before lookup", async () => {
+  const create = postsRouter.stack.find(({ route }) => route?.path === "/" && route.methods.post).route.stack.at(-1).handle;
+  for (const [body, code, field] of [
+    [{ scheduleAt: "invalid" }, "invalid_schedule_at", "scheduleAt"],
+    [{ publishNow: true }, "bad_request", "locationId"],
+    [{ publishNow: true, locationId: "loc" }, "bad_request", "summary"],
+  ]) {
+    const res = response();
+    await create({ user: { user_id: "owner" }, body }, res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.errors[0].code, code);
+    assert.equal(res.body.errors[0].field, field);
+  }
+});
 
 test("missing or blank location returns an empty validated page without database reads", async () => {
   for (const query of [{ page: "2", perPage: "5" }, { locationId: "   ", page: "2", perPage: "5" }]) {

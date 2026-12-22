@@ -74,6 +74,24 @@ function ruleSaveFixture(initial = baseRule, beforeNoOpRead) {
   return { save, posts, stats: () => ({ writes, reconciliations }) };
 }
 
+test("recurrence save tags actionable inputs and leaves revision errors fieldless", async () => {
+  const { save, stats } = ruleSaveFixture();
+  for (const [patch, code, field] of [
+    [{ template: {} }, "bad_request", "template.summary"],
+    [{ windowEnd: "invalid" }, "bad_request", "windowEnd"],
+    [{ startDate: "2026-13-01" }, "invalid_recurrence_schedule", "startDate"],
+    [{ expectedRevision: 2 }, "recurrence_revision_conflict", undefined],
+  ]) {
+    const response = await save({ ...saveBody, ...patch });
+    assert.equal(response.code, field ? 400 : 409);
+    assert.equal(response.body.errors[0].code, code);
+    assert.equal(response.body.errors[0].field, field);
+  }
+  assert.deepEqual(stats(), { writes: 0, reconciliations: 0 });
+  assert.throws(() => parseLocationAiProfilePatch({ tone: 123 }), { field: "tone" });
+  assert.throws(() => parseLocationAiProfilePatch({ keywords: "text" }), { field: "keywords" });
+});
+
 test("identical and normalized saves leave generated posts, rule metadata and the cursor untouched", async () => {
   const { save, posts, stats } = ruleSaveFixture();
   const originalPosts = structuredClone(posts);

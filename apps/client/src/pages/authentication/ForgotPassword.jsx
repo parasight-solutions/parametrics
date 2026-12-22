@@ -8,7 +8,6 @@ import { useForm } from "react-hook-form";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
-import FieldError from "../../components/ui/FieldError";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 
@@ -17,8 +16,11 @@ import { emailValidation } from "../../utils/formValidations";
 import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
+import { useNotify } from "../../context/notification/useNotify";
 
 const ForgotPassword = () => {
+  const { notify } = useNotify();
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
 
@@ -33,19 +35,19 @@ const ForgotPassword = () => {
     mode: "onChange",
   });
 
+  const { addErrors } = useFieldErrors(setError);
+
   const onSubmit = (payload) => {
     setConfirmation(false);
 
     return callApi("submitting", () => authEndpoints.forgotPassword(payload), {
       onSuccess: () => setConfirmation(true),
       onError: (error) => {
-        setError("root.server", {
-          type: "server",
-          message:
-            error?.statusCode === 429
-              ? "Too many requests. Please try again later."
-              : "Unable to request a reset link. Please try again.",
-        });
+        const message = error?.statusCode === 429
+          ? "Too many requests. Please try again later."
+          : "Unable to request a reset link. Please try again.";
+        notify.msgError(message, null, 5);
+        addErrors(error, ["email"]);
       },
     });
   };
@@ -81,19 +83,6 @@ const ForgotPassword = () => {
               })}
             />
           </FormField>
-
-          <div className="sr-only" role="status">
-            {[errors.email]
-              .map((error) => error?.message)
-              .filter(Boolean)
-              .join(" ")}
-          </div>
-
-          {errors.root?.server && (
-            <div role="alert">
-              <FieldError error={errors.root.server.message} />
-            </div>
-          )}
 
           {confirmation && (
             <p role="status">
