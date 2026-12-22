@@ -189,9 +189,13 @@ test("invalid reference types and cross-parent IDs fail before any profile write
     const result = await request("PATCH", "", { ...profileDetails, address });
     assert.equal(result.status, 400, JSON.stringify(address));
     assert.equal(result.body.errors[0].code, "invalid_profile");
+    const offending = Object.keys(address).find((field) => address[field] !== null);
+    assert.equal(result.body.errors[0].field, `address.${offending}`);
     assert.deepEqual(user.address, india);
   }
   assert.equal((await request("PATCH", "", { ...profileDetails, addressOptions: {} })).status, 400);
+  const invalid = await request("PATCH", "", { first_name: "", mobile_no: "bad", address: { postal_code: 123 } });
+  assert.deepEqual(invalid.body.errors.map(({ field }) => field), ["first_name", "mobile_no", "address.postal_code"]);
 });
 
 test("changing a parent clears omitted descendants and explicit valid replacements are preserved", async (t) => {

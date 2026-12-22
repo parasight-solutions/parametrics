@@ -14,6 +14,7 @@ import {
 import { userEndpoints } from "../../services/user.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
@@ -30,8 +31,11 @@ const ChangePassword = () => {
     register,
     handleSubmit,
     reset,
+    setError,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = useForm({ mode: "onChange", shouldUnregister: true });
+  const { addErrors } = useFieldErrors(setError);
 
   const changePassword = ({ currentPassword, newPassword }) =>
     callApi(
@@ -70,8 +74,11 @@ const ChangePassword = () => {
               (hasPassword ? "Password changed" : "Password set"),
           );
         },
-        onError: (error) =>
-          notify.msgError(error?.message || "Unable to save your password"),
+        onError: (error) => {
+          notify.msgError(error?.message || "Unable to save your password");
+          addErrors(error);
+          if (!hasPassword) clearErrors("currentPassword");
+        },
       },
     );
 

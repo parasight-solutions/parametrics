@@ -86,8 +86,8 @@ function assertPostScope(post, location, env = process.env) {
   return assertDomainResourceScope("posts", post, location, "post", env);
 }
 
-function postError(res, statusCode, code, message = code) {
-  return sendError(res, { statusCode, message, errors: [{ code, message }] });
+function postError(res, statusCode, code, message = code, field) {
+  return sendError(res, { statusCode, message, errors: [{ code, message, field }] });
 }
 
 async function removePublishJob(postId, location) {
@@ -619,15 +619,16 @@ router.post(
             400,
             "invalid_schedule_at",
             "scheduleAt must be a future ISO 8601 timestamp with Z or an explicit UTC offset",
+            "scheduleAt",
           );
         }
       }
 
       if (!b.locationId) {
-        return postError(res, 400, "bad_request", "locationId required");
+        return postError(res, 400, "bad_request", "locationId required", "locationId");
       }
       if (!b.summary) {
-        return postError(res, 400, "bad_request", "summary required");
+        return postError(res, 400, "bad_request", "summary required", "summary");
       }
 
       const access = await requirePostLocationAccess({
@@ -771,10 +772,12 @@ router.post(
           "missing_file",
         ].includes(e?.code)
       ) {
-        return postError(res, 400, e.code, e.message);
+        const field = ["unsupported_image_type", "missing_file"].includes(e.code)
+          ? "imageFile" : req.file ? undefined : "imageUrl";
+        return postError(res, 400, e.code, e.message, field);
       }
       if (e?.code === "image_too_large") {
-        return postError(res, 413, e.code, e.message);
+        return postError(res, 413, e.code, e.message, "imageFile");
       }
       return toApiError(res, e);
     }
@@ -839,6 +842,7 @@ router.patch("/:id", authenticate, generationRateLimit, async (req, res) => {
             400,
             "invalid_schedule_at",
             "scheduleAt must be a future ISO 8601 timestamp with Z or an explicit UTC offset",
+            "scheduleAt",
           );
         }
         $set.status = "scheduled";

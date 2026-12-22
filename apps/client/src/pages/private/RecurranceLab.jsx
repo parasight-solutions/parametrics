@@ -22,6 +22,7 @@ import {
 } from "../../services/recurrence.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useLocation } from "../../context/location/useLocation";
 import { useNotify } from "../../context/notification/useNotify";
@@ -85,8 +86,10 @@ const RecurranceLab = () => {
     handleSubmit,
     control,
     getValues,
+    setError,
     formState: { errors, isDirty },
   } = useForm({ mode: "onChange", defaultValues: defaultRule });
+  const { addErrors } = useFieldErrors(setError);
 
   const draft = useWatch({ control, defaultValue: defaultRule });
   const period = periodNames[draft.frequency];
@@ -161,6 +164,18 @@ const RecurranceLab = () => {
         },
         onError: (error) => {
           notify.msgError(error?.message || "Unable to save the rule.");
+          addErrors(
+            Array.isArray(error?.errors)
+              ? {
+                  ...error,
+                  errors: error.errors.map((entry) =>
+                    entry?.field === "template.summary"
+                      ? { ...entry, field: "summary" }
+                      : entry,
+                  ),
+                }
+              : error,
+          );
         },
       },
     );
@@ -224,6 +239,7 @@ const RecurranceLab = () => {
           <FormField
             id="rule-enabled"
             label="Enable recurrence"
+            error={errors.enabled?.message}
             colSpan="col-span-2 sm:col-span-1"
             type="checkbox"
           >
@@ -233,6 +249,7 @@ const RecurranceLab = () => {
           <FormField
             id="rule-images"
             label="Enable AI images"
+            error={errors.ai_image_enabled?.message}
             colSpan="col-span-2 sm:col-span-1"
             type="checkbox"
           >

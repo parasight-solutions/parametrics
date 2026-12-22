@@ -16,6 +16,7 @@ import { requiredName, validateWebsite } from "../../utils/formValidations";
 import { recurrenceEndpoints } from "../../services/recurrence.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 import useTimezones from "../../hooks/useTimezones";
 
 import { useLocation } from "../../context/location/useLocation";
@@ -83,8 +84,10 @@ const AIProfile = () => {
     control,
     reset,
     handleSubmit,
+    setError,
     formState: { errors },
   } = useForm({ mode: "onChange" });
+  const { addErrors } = useFieldErrors(setError);
 
   const locked =
     timezoneLoading ||
@@ -118,6 +121,7 @@ const AIProfile = () => {
             return;
           }
           notify.msgError(error?.message || "Unable to save the AI profile.");
+          addErrors(error);
         },
       },
     );
@@ -292,6 +296,7 @@ const AIProfile = () => {
           id="tone"
           label="Writing tone"
           colSpan="col-span-2 sm:col-span-1"
+          error={errors.tone?.message}
         >
           <Controller
             name="tone"
@@ -310,7 +315,12 @@ const AIProfile = () => {
         </FormField>
 
         {/* Description */}
-        <FormField id="description" label="Description" colSpan="col-span-2">
+        <FormField
+          id="description"
+          label="Description"
+          colSpan="col-span-2"
+          error={errors.description?.message}
+        >
           <CustomTextarea
             id="description"
             rows={4}
@@ -324,6 +334,7 @@ const AIProfile = () => {
           id="keywords"
           label="Keywords (comma separated)"
           colSpan="col-span-2 sm:col-span-1"
+          error={errors.keywords?.message}
         >
           <CustomInput
             id="keywords"

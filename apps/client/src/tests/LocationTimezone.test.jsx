@@ -232,6 +232,19 @@ test("AI Profile shares the context request, searches the full list, and confirm
   expect(container.querySelector("#timezone").textContent).toContain("Select timezone");
 });
 
+test("AI Profile displays backend keyword validation on the comma-separated input", async () => {
+  vi.spyOn(recurrenceEndpoints, "getProfile").mockResolvedValue({
+    data: { timezone: "Asia/Kolkata", profile: { name: "Location A", timezone: "Asia/Kolkata", industry: "Retail", language_code: "en-US" } },
+  });
+  vi.spyOn(recurrenceEndpoints, "saveProfile").mockRejectedValue({
+    message: "Invalid keywords", errors: [{ field: "keywords", message: "Use shorter keywords" }],
+  });
+  await showProfile();
+  await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  const keywords = container.querySelector("#keywords");
+  expect(keywords.closest(".col-span-2").querySelector("p").textContent).toBe("Use shorter keywords");
+});
+
 test("AI Profile accepts a tapped IANA option found by resource name", async () => {
   vi.spyOn(recurrenceEndpoints, "getProfile").mockResolvedValue({ data: { timezone: null } });
   const select = await showProfile();

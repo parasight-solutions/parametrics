@@ -21,8 +21,8 @@ const uploadAvatar = createImageUploadMiddleware({ maxBytes: AVATAR_MAX_BYTES + 
 const passwordRateLimit = createRateLimiter({ action: "passwordChange", max: 8, windowSeconds: 60 });
 const updatedDocument = { returnDocument: "after", includeResultMetadata: false };
 
-function fail(res, statusCode, code, message) {
-  return sendError(res, { statusCode, message, errors: [{ code, message }] });
+function fail(res, statusCode, code, message, field) {
+  return sendError(res, { statusCode, message, errors: [{ code, message, field }] });
 }
 
 const missingUser = (res) => fail(res, 401, "unauthorized", "Authentication required");
@@ -62,7 +62,12 @@ export function createUsersRouter({
     try {
       changes = validateProfile(req.body);
     } catch (error) {
-      return fail(res, 400, "invalid_profile", error.message);
+      const problems = error.problems ?? [{ message: error.message }];
+      return sendError(res, {
+        statusCode: 400,
+        message: error.message,
+        errors: problems.map((problem) => ({ ...problem, code: "invalid_profile" })),
+      });
     }
     const users = await getUsers();
     const id = req.user.user_id;
@@ -77,7 +82,7 @@ export function createUsersRouter({
     try {
       geography = await resolveProfileAddress(current.address, address, getGeography);
     } catch (error) {
-      if (error instanceof InvalidProfileGeography) return fail(res, 400, "invalid_profile", error.message);
+      if (error instanceof InvalidProfileGeography) return fail(res, 400, "invalid_profile", error.message, error.field);
       throw error;
     }
     const update = Object.fromEntries(
@@ -169,9 +174,9 @@ export function createUsersRouter({
   router.patch("/password", passwordRateLimit, async (req, res) => {
     const id = req.user.user_id;
     const audit = { target_type: "user", target_id: id };
-    const reject = async (status, code, message) => {
+    const reject = async (status, code, message, field) => {
       await recordFailure(req, "user.password.change", { ...audit, metadata: { reason: code } });
-      return fail(res, status, code, message);
+      return fail(res, status, code, message, field);
     };
     const users = await getUsers();
     const user = await users.findOne({ id });
@@ -187,15 +192,15 @@ export function createUsersRouter({
     }
     const { currentPassword, newPassword } = req.body ?? {};
     if (hasPassword && (typeof currentPassword !== "string" || !currentPassword || Buffer.byteLength(currentPassword) > 1024)) {
-      return reject(400, "invalid_current_password", "Enter your current password");
+      return reject(400, "invalid_current_password", "Enter your current password", "currentPassword");
     }
     const passwordError = newPasswordError(newPassword);
-    if (passwordError) return reject(400, "invalid_new_password", passwordError);
+    if (passwordError) return reject(400, "invalid_new_password", passwordError, "newPassword");
     if (hasPassword && !(await comparePassword(currentPassword, user.password))) {
-      return reject(400, "incorrect_current_password", "Current password is incorrect");
+      return reject(400, "incorrect_current_password", "Current password is incorrect", "currentPassword");
     }
     if (hasPassword && await comparePassword(newPassword, user.password)) {
-      return reject(400, "password_reused", "Choose a different password");
+      return reject(400, "password_reused", "Choose a different password", "newPassword");
     }
 
     const password = await hashPassword(newPassword, 10);

@@ -7,7 +7,6 @@ import { LockKeyhole } from "lucide-react";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
-import FieldError from "../../components/ui/FieldError";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
 
@@ -19,6 +18,7 @@ import {
 import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useNotify } from "../../context/notification/useNotify";
 
@@ -48,6 +48,8 @@ const ResetPassword = () => {
     mode: "onChange",
   });
 
+  const { addErrors } = useFieldErrors(setError);
+
   const onSubmit = ({ newPassword }) =>
     callApi(
       "submitting",
@@ -58,20 +60,19 @@ const ResetPassword = () => {
           navigate("/signin", { replace: true });
         },
         onError: (error) => {
-          const code = error?.errors?.[0]?.code;
-          if (invalidLinkCodes.includes(code)) {
+          const { code, field } = error?.errors?.[0] ?? {};
+          if (invalidLinkCodes.includes(code) && !field) {
             setRejectedToken(token);
             return;
           }
-          setError("root.server", {
-            type: "server",
-            message:
-              code === "password_reused"
-                ? "Choose a different password."
-                : error?.statusCode === 429
-                  ? "Too many requests. Please try again later."
-                  : "Unable to reset your password. Please try again.",
-          });
+          const message =
+            code === "password_reused"
+              ? "Choose a different password."
+              : error?.statusCode === 429
+                ? "Too many requests. Please try again later."
+                : "Unable to reset your password. Please try again.";
+          notify.msgError(message);
+          addErrors(error);
         },
       },
     );
@@ -125,12 +126,6 @@ const ResetPassword = () => {
                 .filter(Boolean)
                 .join(" ")}
             </div>
-
-            {errors.root?.server && (
-              <div role="alert">
-                <FieldError error={errors.root.server.message} />
-              </div>
-            )}
 
             <CustomButton
               type="submit"

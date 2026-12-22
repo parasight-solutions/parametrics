@@ -61,7 +61,14 @@ afterEach(async () => {
 });
 
 test("create sends the location wall time as UTC and retains the input on error", async () => {
-  const add = vi.spyOn(postsEndpoints, "addPost").mockRejectedValue(new Error("Try again"));
+  const add = vi.spyOn(postsEndpoints, "addPost").mockRejectedValue({
+    message: "Image upload rejected",
+    errors: [
+      null,
+      { field: "imageFile", code: "image_too_large", message: "Image is too large" },
+      { field: "locationId", code: "bad_request", message: "Location is required" },
+    ],
+  });
   await open("/posts/add", "Asia/Kolkata");
   await change("#summary", "Scheduled update");
   await change("#scheduleAt", "2026-11-30T18:00");
@@ -70,6 +77,13 @@ test("create sends the location wall time as UTC and retains the input on error"
     scheduleAt: "2026-11-30T12:30:00.000Z", scheduleTimezone: "Asia/Kolkata", publishNow: false,
   }));
   expect(container.querySelector("#scheduleAt").value).toBe("2026-11-30T18:00");
+  const imageField = container.querySelector("#imageUrl").closest(".col-span-2");
+  expect(imageField.textContent).toContain("Image is too large");
+  expect(container.querySelector('label[for="locationId"]').parentElement.parentElement.textContent).toContain("Location is required");
+  const fileInput = container.querySelector("#imageFile");
+  Object.defineProperty(fileInput, "files", { value: [new File(["image"], "replacement.png", { type: "image/png" })] });
+  await act(async () => fileInput.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(imageField.textContent).not.toContain("Image is too large");
 });
 
 test("edit in a new zone displays the existing instant and preserves it until changed", async () => {

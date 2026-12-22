@@ -23,6 +23,7 @@ import useApi from "../../hooks/useApi";
 import useStates from "../../hooks/useStates";
 import useCities from "../../hooks/useCities";
 import useCountries from "../../hooks/useCountries";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useAuth } from "../../context/auth/useAuth";
 import { useNotify } from "../../context/notification/useNotify";
@@ -64,12 +65,15 @@ const UserProfile = () => {
     reset,
     control,
     setValue,
+    setError,
+    clearErrors,
     formState: { errors, isSubmitting, dirtyFields },
   } = useForm({
     mode: "onChange",
     defaultValues: profileFields(user),
   });
 
+  const { addErrors } = useFieldErrors(setError);
   const userId = user.id;
   const address = useWatch({ control, name: "address" });
   const {
@@ -108,6 +112,7 @@ const UserProfile = () => {
     for (const child of geography.slice(geography.indexOf(name) + 1)) {
       setValue(`address.${child}_id`, null, { shouldDirty: true });
       setValue(`address.${child}`, "", { shouldDirty: true });
+      clearErrors(`address.${child}_id`);
     }
   }
 
@@ -179,8 +184,10 @@ const UserProfile = () => {
         reset(profileFields(saved));
         notify.msgSuccess(response.message || "Profile saved");
       },
-      onError: (error) =>
-        notify.msgError(error?.message || "Unable to save your profile"),
+      onError: (error) => {
+        notify.msgError(error?.message || "Unable to save your profile");
+        addErrors(error);
+      },
     });
   };
 
@@ -256,7 +263,11 @@ const UserProfile = () => {
           </FormField>
 
           {/* Address Line 1 */}
-          <FormField id="address-line1" label="Address line 1">
+          <FormField
+            id="address-line1"
+            label="Address line 1"
+            error={errors.address?.line1?.message}
+          >
             <CustomInput
               id="address-line1"
               autoComplete="address-line1"
@@ -266,7 +277,11 @@ const UserProfile = () => {
           </FormField>
 
           {/* Address Line 2 */}
-          <FormField id="address-line2" label="Address line 2">
+          <FormField
+            id="address-line2"
+            label="Address line 2"
+            error={errors.address?.line2?.message}
+          >
             <CustomInput
               id="address-line2"
               autoComplete="address-line2"
@@ -374,7 +389,11 @@ const UserProfile = () => {
           </FormField>
 
           {/* Postal code */}
-          <FormField id="postal-code" label="Postal code">
+          <FormField
+            id="postal-code"
+            label="Postal code"
+            error={errors.address?.postal_code?.message}
+          >
             <CustomInput
               id="postal-code"
               autoComplete="postal-code"

@@ -145,6 +145,8 @@ test("forgot password enqueues the same public request for all addresses without
   assert.equal(jobs[0].email, "eligible@example.com");
   assert.equal(jobs.length, 5);
   assert.equal((await send({ email: "bad", extra: true })).body.errors[0].code, "invalid_password_reset_request");
+  assert.equal((await send({ email: "bad", extra: true })).body.errors[0].field, undefined);
+  assert.equal((await send({ email: "bad" })).body.errors[0].field, "email");
   assert.equal((await send({ email: "limited@example.com" })).statusCode, 429);
   const unavailable = await send({ email: "first@unavailable.test" });
   assert.equal(unavailable.statusCode, 503);
@@ -186,13 +188,15 @@ test("reset accepts a strict payload, clears the cookie only on success, and doe
     assert.equal(res.body.errors[0].code, "invalid_password_reset_request");
   }
   const body = { token, newPassword: "Valid1! password" };
+  assert.equal((await send({ ...body, newPassword: "short" })).body.errors[0].field, "newPassword");
+  assert.equal((await send({ ...body, token: "invalid" })).body.errors[0].field, undefined);
   const invalid = await send(body);
   assert.equal(invalid.body.errors[0].code, "invalid_or_expired_reset_token");
   assert.deepEqual(invalid.cleared, []);
   redemption = RESET_PASSWORD_REUSED;
   const reused = await send(body);
   assert.equal(reused.statusCode, 400);
-  assert.deepEqual(reused.body.errors[0], { code: "password_reused", message: "Choose a different password." });
+  assert.deepEqual(reused.body.errors[0], { code: "password_reused", message: "Choose a different password.", field: "newPassword" });
   assert.deepEqual(reused.cleared, []);
   redemption = { id: "fixture" };
   const successful = await send(body);
@@ -322,6 +326,12 @@ test("registration rejects invalid fields and oversized UTF-8 passwords before h
     assert.equal(result.statusCode, 400);
     assert.equal(result.body.errors[0].code, "invalid_registration");
   }
+  const invalid = response();
+  await register(bodyRequest({ first_name: "", last_name: 123, email: "invalid", password: "short" }), invalid);
+  assert.deepEqual(invalid.body.errors.map(({ field }) => field), ["first_name", "last_name", "email", "password"]);
+  const unknown = response();
+  await register(bodyRequest({ ...registration, unknown: true }), unknown);
+  assert.equal(unknown.body.errors[0].field, undefined);
 });
 
 test("registration covers normalized and legacy emails, concurrent insert races and unrelated duplicate keys", async () => {
@@ -342,11 +352,13 @@ test("registration covers normalized and legacy emails, concurrent insert races 
     await register(bodyRequest({ ...registration, email }), result);
     assert.equal(result.statusCode, 409);
     assert.equal(result.body.errors[0].code, "email_already_registered");
+    assert.equal(result.body.errors[0].field, "email");
   }
   assert.equal(hashed, 0);
   const outcomes = [response(), response()];
   await Promise.all(outcomes.map((res) => register(bodyRequest({ ...registration, email: "race@example.com" }), res)));
   assert.deepEqual(outcomes.map((res) => res.statusCode).sort(), [201, 409]);
+  assert.equal(outcomes.find((res) => res.statusCode === 409).body.errors[0].field, "email");
   assert.equal(users.records.filter((user) => user.email === "race@example.com").length, 1);
   users.insertOne = async () => { throw Object.assign(new Error("id conflict"), { code: 11000, keyPattern: { id: 1 } }); };
   const failed = response();
@@ -461,6 +473,10 @@ test("login keeps invalid credentials at 401 with a structured code", async () =
     success: false,
     errors: [{ code: "invalid", message: "Invalid email or password" }],
   });
+  const missing = response();
+  await routeHandler(router, "/login", "post")({ body: { email: "example@example.com" }, headers: {} }, missing);
+  assert.equal(missing.statusCode, 400);
+  assert.deepEqual(missing.body.errors.map(({ field, code }) => ({ field, code })), [{ field: "password", code: "bad_request" }]);
 });
 
 test("logout revokes when possible always clears the cookie and returns 204", async () => {

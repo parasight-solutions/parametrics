@@ -6,7 +6,6 @@ import { LockKeyhole, Mail } from "lucide-react";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
-import FieldError from "../../components/ui/FieldError";
 import CustomInput from "../../components/ui/CustomInput";
 import CustomButton from "../../components/ui/CustomButton";
 import CustomInputPassword from "../../components/ui/CustomInputPassword";
@@ -21,6 +20,7 @@ import {
 import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useNotify } from "../../context/notification/useNotify";
 
@@ -42,6 +42,8 @@ const SignUp = () => {
     mode: "onChange",
   });
 
+  const { addErrors } = useFieldErrors(setError);
+
   const onSubmit = (values) => {
     if (pending.current) return;
     pending.current = true;
@@ -61,11 +63,12 @@ const SignUp = () => {
           state: { email: values.email },
         });
       },
-      onError: (error) =>
-        setError("root.server", {
-          type: "server",
-          message: error?.message || "Unable to register. Please try again.",
-        }),
+      onError: (error) => {
+        notify.msgError(
+          error?.message || "Unable to register. Please try again.",
+        );
+        addErrors(error);
+      },
       atLast: () => {
         pending.current = false;
       },
@@ -177,12 +180,6 @@ const SignUp = () => {
               .filter(Boolean)
               .join(" ")}
           </div>
-
-          {errors.root?.server && (
-            <div role="alert">
-              <FieldError error={errors.root.server.message} />
-            </div>
-          )}
 
           <CustomButton
             type="submit"

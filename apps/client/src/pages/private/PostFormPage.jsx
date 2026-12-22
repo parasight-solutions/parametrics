@@ -23,6 +23,7 @@ import {
 import { postsEndpoints } from "../../services/posts.service";
 
 import useApi from "../../hooks/useApi";
+import useFieldErrors from "../../hooks/useFieldErrors";
 
 import { useNotify } from "../../context/notification/useNotify";
 import { useLocation } from "../../context/location/useLocation";
@@ -53,6 +54,8 @@ const PostFormPage = () => {
     handleSubmit,
     reset,
     setValue,
+    setError,
+    clearErrors,
     control,
     formState: { errors },
   } = useForm({
@@ -66,6 +69,7 @@ const PostFormPage = () => {
     mode: "onChange",
   });
 
+  const { addErrors } = useFieldErrors(setError);
   const scheduleDraft = useWatch({ control, name: "scheduleAt" });
   const imageUrl = useWatch({ control, name: "imageUrl" });
   const imagePreview = objectUrl || imageUrl;
@@ -137,6 +141,18 @@ const PostFormPage = () => {
         },
         onError: (error) => {
           notify.msgError(error?.message || "Failed to save post!");
+          addErrors(
+            Array.isArray(error?.errors)
+              ? {
+                  ...error,
+                  errors: error.errors.map((entry) =>
+                    entry?.field === "imageFile"
+                      ? { ...entry, field: "imageUrl" }
+                      : entry,
+                  ),
+                }
+              : error,
+          );
         },
       },
     );
@@ -290,6 +306,7 @@ const PostFormPage = () => {
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   selectImage(file);
+                  clearErrors("imageUrl");
                   setValue("imageUrl", "", { shouldValidate: true });
                 }}
               />
@@ -318,6 +335,7 @@ const PostFormPage = () => {
                   }
 
                   selectImage(null);
+                  clearErrors("imageUrl");
                   setValue("imageUrl", "");
                 }}
               />
