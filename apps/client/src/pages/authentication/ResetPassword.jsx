@@ -1,10 +1,9 @@
-import { useEffect } from "react";
+import { useRef, useState } from "react";
 
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { LockKeyhole } from "lucide-react";
 
-import NotFound from "../../components/common/NotFound";
 import AuthenticationWrapper from "../../components/authentication/AuthenticationWrapper";
 
 import FormField from "../../components/ui/FormField";
@@ -21,13 +20,16 @@ import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
 
-import { getLoginErrorMessage } from "./loginHelpers";
+import { useNotify } from "../../context/notification/useNotify";
 
 const ResetPassword = () => {
-  const [searchParams] = useSearchParams();
+  const { notify } = useNotify();
 
+  const [searchParams] = useSearchParams();
   const token = searchParams.get("token");
   const navigate = useNavigate();
+  const pending = useRef(false);
+  const [rejectedToken, setRejectedToken] = useState(null);
 
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
@@ -36,30 +38,55 @@ const ResetPassword = () => {
     register,
     handleSubmit,
     setError,
-    setValue,
     formState: { errors },
   } = useForm({
     mode: "onChange",
   });
 
-  const onSubmit = (payload) =>
-    callApi("submitting", () => authEndpoints.resetPassword(payload), {
-      onSuccess: () => {
-        navigate("/signin");
-      },
-      onError: (error) => {
-        setError("root.server", {
-          type: "server",
-          message: getLoginErrorMessage(error),
-        });
-      },
-    });
+  const onSubmit = ({ newPassword }) => {
+    if (pending.current) return;
+    pending.current = true;
 
-  useEffect(() => {
-    setValue("token", token);
-  }, [token, setValue]);
+    return callApi(
+      "submitting",
+      async () => {
+        try {
+          await authEndpoints.resetPassword({ token, newPassword });
+        } catch (error) {
+          if (
+            error?.errors?.[0]?.code === "invalid_or_expired_reset_token" ||
+            error?.errors?.[0]?.code === "invalid_password_reset_request"
+          ) {
+            setRejectedToken(token);
+          }
+          // useApi logs rejected values, so only pass fixed messages.
+          throw {
+            message:
+              error?.statusCode === 429
+                ? "Too many requests. Please try again later."
+                : "Unable to reset your password. Please try again.",
+          };
+        }
+      },
+      {
+        onSuccess: () => {
+          notify.msgSuccess("Password reset successfully. Please sign in.");
+          navigate("/signin", { replace: true });
+        },
+        onError: (error) => {
+          setError("root.server", {
+            type: "server",
+            message: error.message,
+          });
+        },
+        atLast: () => {
+          pending.current = false;
+        },
+      },
+    );
+  };
 
-  return token ? (
+  return token && token !== rejectedToken ? (
     <AuthenticationWrapper
       formHeading="Reset password"
       formSubHeading="Enter a new password for your account."
@@ -77,7 +104,12 @@ const ResetPassword = () => {
               id="new-password"
               icon={LockKeyhole}
               autoComplete="new-password"
-              {...register("newPassword", passwordValidation())}
+              {...register("newPassword", {
+                ...passwordValidation(),
+                validate: (value) =>
+                  new TextEncoder().encode(value).length <= 72 ||
+                  "Use at most 72 UTF-8 bytes.",
+              })}
             />
           </FormField>
 
@@ -117,12 +149,21 @@ const ResetPassword = () => {
           />
         </>
       }
-      onSubmit={handleSubmit(onSubmit)}
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />
   ) : (
-    <div className="min-h-screen p-10 flex items-center justify-center">
-      <NotFound />
-    </div>
+    <AuthenticationWrapper
+      formHeading="This reset link is unavailable"
+      formSubHeading="Request a new link to reset your password."
+      formSubContent={
+        <Link
+          className="text-[#7851A9] font-semibold hover:underline"
+          to="/forgot-password"
+        >
+          Request a new reset link
+        </Link>
+      }
+    />
   );
 };
 

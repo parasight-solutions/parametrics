@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { Mail } from "lucide-react";
 
 import { useForm } from "react-hook-form";
@@ -15,9 +17,9 @@ import { authEndpoints } from "../../services/auth.service";
 
 import useApi from "../../hooks/useApi";
 
-import { getLoginErrorMessage } from "./loginHelpers";
-
 const ForgotPassword = () => {
+  const pending = useRef(false);
+  const [confirmation, setConfirmation] = useState(false);
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
 
@@ -30,16 +32,40 @@ const ForgotPassword = () => {
     mode: "onChange",
   });
 
-  const onSubmit = (payload) =>
-    callApi("submitting", () => authEndpoints.forgotPassword(payload), {
-      onSuccess: () => {},
-      onError: (error) => {
-        setError("root.server", {
-          type: "server",
-          message: getLoginErrorMessage(error),
-        });
+  const onSubmit = ({ email }) => {
+    if (pending.current) return;
+    pending.current = true;
+    setConfirmation(false);
+
+    return callApi(
+      "submitting",
+      async () => {
+        try {
+          await authEndpoints.forgotPassword({ email });
+        } catch (error) {
+          // useApi logs rejected values, so only pass fixed messages.
+          throw {
+            message:
+              error?.statusCode === 429
+                ? "Too many requests. Please try again later."
+                : "Unable to request a reset link. Please try again.",
+          };
+        }
       },
-    });
+      {
+        onSuccess: () => setConfirmation(true),
+        onError: (error) => {
+          setError("root.server", {
+            type: "server",
+            message: error.message,
+          });
+        },
+        atLast: () => {
+          pending.current = false;
+        },
+      },
+    );
+  };
 
   return (
     <AuthenticationWrapper
@@ -62,7 +88,14 @@ const ForgotPassword = () => {
               placeholder="name@example.com"
               icon={Mail}
               disabled={submitting}
-              {...register("email", emailValidation())}
+              {...register("email", {
+                ...emailValidation(),
+                setValueAs: (value) => value.trim().toLowerCase(),
+                maxLength: {
+                  value: 254,
+                  message: "Use at most 254 characters.",
+                },
+              })}
             />
           </FormField>
 
@@ -79,6 +112,13 @@ const ForgotPassword = () => {
             </div>
           )}
 
+          {confirmation && (
+            <p role="status">
+              If an account exists for this email address, password reset
+              instructions will be sent.
+            </p>
+          )}
+
           <CustomButton
             type="submit"
             name={submitting ? "Sending..." : "Send reset Link"}
@@ -87,7 +127,15 @@ const ForgotPassword = () => {
           />
         </>
       }
-      onSubmit={handleSubmit(onSubmit)}
+      formSubContent={
+        <Link
+          className="text-[#7851A9] font-semibold hover:underline"
+          to="/signin"
+        >
+          Back to sign in
+        </Link>
+      }
+      onSubmit={(event) => handleSubmit(onSubmit)(event)}
     />
   );
 };

@@ -95,8 +95,11 @@ export function createApp({ configureApiRoutes, logger = console } = {}) {
 
   app.use((error, req, res, next) => {
     if (!req.originalUrl?.startsWith("/api/v1")) return next(error);
-    if (/^\/api\/v1\/users\/password\/?$/i.test(req.path)) {
-      logger.error?.("[api] unhandled password change error");
+    const isResetRequest = /^\/api\/v1\/auth\/(?:forgot-password|reset-password)\/?$/i.test(req.path);
+    if (isResetRequest || /^\/api\/v1\/users\/password\/?$/i.test(req.path)) {
+      logger.error?.(isResetRequest
+        ? "[api] unhandled password reset request error"
+        : "[api] unhandled password change error");
     } else {
       logger.error?.("[api] unhandled request error", error);
     }

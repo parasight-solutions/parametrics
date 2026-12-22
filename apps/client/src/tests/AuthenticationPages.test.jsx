@@ -46,6 +46,76 @@ const fillSignup = () => act(async () => {
   edit("password", "Example123!");
 });
 
+test("forgot password normalizes email, handles retry, and confirms generically", async () => {
+  const pending = Promise.withResolvers();
+  const request = vi.spyOn(authEndpoints, "forgotPassword")
+    .mockRejectedValueOnce({ statusCode: 503, message: "sensitive fixture" })
+    .mockReturnValueOnce(pending.promise);
+  await render("/forgot-password");
+  expect(container.textContent).not.toContain("Continue with Google");
+  await act(async () => edit("email", " Person@Example.com "));
+  await act(async () => submit());
+  expect(container.querySelector('[role="alert"]').textContent).toContain("Please try again");
+  expect(console.error).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ message: "sensitive fixture" }));
+  await act(async () => { submit(); submit(); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith({ email: "person@example.com" });
+  await act(async () => pending.resolve({ success: true, data: null }));
+  expect(container.textContent).toContain("If an account exists for this email address");
+  expect(container.querySelector('a[href="/signin"]')).toBeTruthy();
+});
+
+const resetToken = "A".repeat(43);
+const fillReset = (password, confirmation = password) => act(async () => {
+  edit("new-password", password);
+  edit("confirm-password", confirmation);
+});
+
+test("a directly loaded reset URL retains the token and submits only the reset fields", async () => {
+  const pending = Promise.withResolvers();
+  const request = vi.spyOn(authEndpoints, "resetPassword").mockReturnValue(pending.promise);
+  await render(`/reset-password?token=${resetToken}`);
+  expect(location.search).toBe(`?token=${resetToken}`);
+  expect(container.textContent).not.toContain("Continue with Google");
+  await fillReset("Aa1!password", "different");
+  await act(async () => submit());
+  expect(request).not.toHaveBeenCalled();
+  await fillReset(`Aa1!${"é".repeat(35)}`);
+  await act(async () => submit());
+  expect(request).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("72 UTF-8 bytes");
+  await fillReset("Aa1!password");
+  await act(async () => { submit(); submit(); });
+  expect(request).toHaveBeenCalledExactlyOnceWith({ token: resetToken, newPassword: "Aa1!password" });
+  await act(async () => pending.resolve({ success: true }));
+  expect(location.pathname).toBe("/signin");
+  expect(notify.msgSuccess).toHaveBeenCalledWith("Password reset successfully. Please sign in.");
+  expect(login).not.toHaveBeenCalled();
+});
+
+test.each(["", "?token=invalid", `?token=${resetToken}`])("reset link recovery is available for %s", async (query) => {
+  const request = vi.spyOn(authEndpoints, "resetPassword").mockRejectedValue({
+    statusCode: 400,
+    errors: [{ code: query.endsWith(resetToken) ? "invalid_or_expired_reset_token" : "invalid_password_reset_request" }],
+  });
+  await render(`/reset-password${query}`);
+  if (query) {
+    await fillReset("Aa1!password");
+    await act(async () => submit());
+    expect(request).toHaveBeenCalledOnce();
+  } else {
+    expect(request).not.toHaveBeenCalled();
+  }
+  expect(container.textContent).toContain("This reset link is unavailable");
+  expect(container.querySelector('a[href="/forgot-password"]')).toBeTruthy();
+});
+
+test.each(["/forgot-password", `/reset-password?token=${resetToken}`])("signed-in users are redirected to the dashboard from %s", async (path) => {
+  await render(path, null, true);
+  expect(location.pathname).toBe("/dashboard");
+  expect(container.querySelector("form")).toBeNull();
+});
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "log").mockImplementation(() => {});

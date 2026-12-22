@@ -118,7 +118,7 @@ export function checkRateLimit({
   };
 }
 
-function sendRateLimited(res, outcome) {
+export function sendRateLimited(res, outcome) {
   const retryAfter = Math.max(1, Number(outcome.retryAfterSeconds || 1));
   res.set?.("Retry-After", String(retryAfter));
   return sendError(res, {

@@ -52,6 +52,7 @@ async function fixture(t, overrides = {}, seed = {}) {
         if (Object.hasOwn(filter, key) && filter[key] !== (user[key] ?? null)) return { matchedCount: 0 };
       }
       Object.assign(user, update.$set);
+      for (const key of Object.keys(update.$currentDate ?? {})) user[key] = new Date();
       for (const key of Object.keys(update.$unset ?? {})) delete user[key];
       return { matchedCount: 1 };
     },
@@ -303,7 +304,7 @@ test("password change verifies a local hash and atomically invalidates other ses
   const first = "New1234!";
   const second = "New5678!";
   const password = await bcrypt.hash(current, 4);
-  const { request, user } = await fixture(t, {}, { password });
+  const { request, user } = await fixture(t, {}, { password, password_reset: { token_hash: "fixture" } });
   const change = (currentPassword, newPassword) => request("PATCH", "/password", { currentPassword, newPassword });
   assert.equal((await change("wrong password", first)).body.errors[0].code, "incorrect_current_password");
   assert.equal((await change(current, current)).body.errors[0].code, "password_reused");
@@ -319,6 +320,8 @@ test("password change verifies a local hash and atomically invalidates other ses
   assert.equal((await request("GET")).status, 200);
   assert.equal((await request("GET", "", undefined, "old-other-session")).status, 401);
   assert.ok(user.password_session_version);
+  assert.equal(user.password_reset, undefined);
+  assert.ok(user.password_changed_at instanceof Date);
 });
 
 test("new password follows the form pattern and retains the bcrypt byte limit", async (t) => {
