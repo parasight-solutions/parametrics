@@ -191,7 +191,6 @@ const Reviews = () => {
       <div className="flex flex-col gap-3">
         {loading?.syncingReviews || (activeLocation && !currentResult) ? (
           <div role="status" className="flex flex-col gap-3">
-            <span className="sr-only">Loading reviews</span>
             {Array.from({ length: params.perPage }, (_, index) => (
               <ReviewCardSkeleton key={index} />
             ))}

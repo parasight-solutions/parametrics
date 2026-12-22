@@ -40,6 +40,8 @@ const INDUSTRIES = [
   "Other",
 ];
 
+const INDUSTRIES_OPTIONS = INDUSTRIES?.map((i) => ({ value: i, label: i }));
+
 const LANGUAGE_OPTIONS = [
   { value: "en-IN", label: "English (India)" },
   { value: "en-US", label: "English (US)" },
@@ -211,7 +213,7 @@ const AIProfile = () => {
                 id="industry"
                 placeholder="Select"
                 value={field.value}
-                options={INDUSTRIES?.map((i) => ({ value: i, label: i }))}
+                options={INDUSTRIES_OPTIONS}
                 onChange={field.onChange}
                 disabled={!activeLocation}
               />
