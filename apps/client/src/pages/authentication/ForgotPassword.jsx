@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
+
 import { Link } from "react-router-dom";
 import { Mail } from "lucide-react";
 
@@ -18,10 +19,10 @@ import { authEndpoints } from "../../services/auth.service";
 import useApi from "../../hooks/useApi";
 
 const ForgotPassword = () => {
-  const pending = useRef(false);
-  const [confirmation, setConfirmation] = useState(false);
   const { loading, callApi } = useApi({ submitting: false });
   const submitting = loading?.submitting;
+
+  const [confirmation, setConfirmation] = useState(false);
 
   const {
     register,
@@ -32,39 +33,21 @@ const ForgotPassword = () => {
     mode: "onChange",
   });
 
-  const onSubmit = ({ email }) => {
-    if (pending.current) return;
-    pending.current = true;
+  const onSubmit = (payload) => {
     setConfirmation(false);
 
-    return callApi(
-      "submitting",
-      async () => {
-        try {
-          await authEndpoints.forgotPassword({ email });
-        } catch (error) {
-          // useApi logs rejected values, so only pass fixed messages.
-          throw {
-            message:
-              error?.statusCode === 429
-                ? "Too many requests. Please try again later."
-                : "Unable to request a reset link. Please try again.",
-          };
-        }
+    return callApi("submitting", () => authEndpoints.forgotPassword(payload), {
+      onSuccess: () => setConfirmation(true),
+      onError: (error) => {
+        setError("root.server", {
+          type: "server",
+          message:
+            error?.statusCode === 429
+              ? "Too many requests. Please try again later."
+              : "Unable to request a reset link. Please try again.",
+        });
       },
-      {
-        onSuccess: () => setConfirmation(true),
-        onError: (error) => {
-          setError("root.server", {
-            type: "server",
-            message: error.message,
-          });
-        },
-        atLast: () => {
-          pending.current = false;
-        },
-      },
-    );
+    });
   };
 
   return (

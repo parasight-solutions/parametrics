@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
@@ -22,13 +22,18 @@ import useApi from "../../hooks/useApi";
 
 import { useNotify } from "../../context/notification/useNotify";
 
+const invalidLinkCodes = [
+  "invalid_or_expired_reset_token",
+  "invalid_password_reset_request",
+];
+
 const ResetPassword = () => {
   const { notify } = useNotify();
 
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token");
   const navigate = useNavigate();
-  const pending = useRef(false);
+
   const [rejectedToken, setRejectedToken] = useState(null);
 
   const { loading, callApi } = useApi({ submitting: false });
@@ -43,48 +48,30 @@ const ResetPassword = () => {
     mode: "onChange",
   });
 
-  const onSubmit = ({ newPassword }) => {
-    if (pending.current) return;
-    pending.current = true;
-
-    return callApi(
+  const onSubmit = ({ newPassword }) =>
+    callApi(
       "submitting",
-      async () => {
-        try {
-          await authEndpoints.resetPassword({ token, newPassword });
-        } catch (error) {
-          if (
-            error?.errors?.[0]?.code === "invalid_or_expired_reset_token" ||
-            error?.errors?.[0]?.code === "invalid_password_reset_request"
-          ) {
-            setRejectedToken(token);
-          }
-          // useApi logs rejected values, so only pass fixed messages.
-          throw {
-            message:
-              error?.statusCode === 429
-                ? "Too many requests. Please try again later."
-                : "Unable to reset your password. Please try again.",
-          };
-        }
-      },
+      () => authEndpoints.resetPassword({ token, newPassword }),
       {
         onSuccess: () => {
           notify.msgSuccess("Password reset successfully. Please sign in.");
           navigate("/signin", { replace: true });
         },
         onError: (error) => {
+          if (invalidLinkCodes.includes(error?.errors?.[0]?.code)) {
+            setRejectedToken(token);
+            return;
+          }
           setError("root.server", {
             type: "server",
-            message: error.message,
+            message:
+              error?.statusCode === 429
+                ? "Too many requests. Please try again later."
+                : "Unable to reset your password. Please try again.",
           });
-        },
-        atLast: () => {
-          pending.current = false;
         },
       },
     );
-  };
 
   return token && token !== rejectedToken ? (
     <AuthenticationWrapper

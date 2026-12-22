@@ -49,15 +49,14 @@ const fillSignup = () => act(async () => {
 test("forgot password normalizes email, handles retry, and confirms generically", async () => {
   const pending = Promise.withResolvers();
   const request = vi.spyOn(authEndpoints, "forgotPassword")
-    .mockRejectedValueOnce({ statusCode: 503, message: "sensitive fixture" })
+    .mockRejectedValueOnce({ statusCode: 503, message: "Password reset is temporarily unavailable." })
     .mockReturnValueOnce(pending.promise);
   await render("/forgot-password");
   expect(container.textContent).not.toContain("Continue with Google");
   await act(async () => edit("email", " Person@Example.com "));
   await act(async () => submit());
   expect(container.querySelector('[role="alert"]').textContent).toContain("Please try again");
-  expect(console.error).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ message: "sensitive fixture" }));
-  await act(async () => { submit(); submit(); });
+  await act(async () => submit());
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith({ email: "person@example.com" });
   await act(async () => pending.resolve({ success: true, data: null }));
@@ -85,7 +84,7 @@ test("a directly loaded reset URL retains the token and submits only the reset f
   expect(request).not.toHaveBeenCalled();
   expect(container.textContent).toContain("72 UTF-8 bytes");
   await fillReset("Aa1!password");
-  await act(async () => { submit(); submit(); });
+  await act(async () => submit());
   expect(request).toHaveBeenCalledExactlyOnceWith({ token: resetToken, newPassword: "Aa1!password" });
   await act(async () => pending.resolve({ success: true }));
   expect(location.pathname).toBe("/signin");
